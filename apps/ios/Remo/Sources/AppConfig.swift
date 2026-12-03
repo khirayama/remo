@@ -16,12 +16,28 @@ enum AppConfig {
 
     /// The API authenticates with a bearer token. Keep Better Auth's session
     /// cookie out of requests: a leftover cookie makes it demand an Origin
-    /// header and reject the next sign-in with 403.
+    /// header and reject the next sign-in with 403. Refuse redirects so the
+    /// token is never sent to a host other than the configured API.
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: noRedirectDelegate, delegateQueue: nil)
     }()
+
+    private static let noRedirectDelegate = NoRedirectSessionDelegate()
+}
+
+private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void,
+    ) {
+        // A nil request hands the redirect response to the caller as-is.
+        completionHandler(nil)
+    }
 }

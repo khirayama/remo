@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFreshFix, isStationary, CaptureSample } from "./capture-policy";
+import { captureDecision, isFreshFix, isStationary, CaptureSample } from "./capture-policy";
 
 function sample(receivedAt: number, overrides: Partial<CaptureSample> = {}): CaptureSample {
   return {
@@ -17,6 +17,30 @@ describe("capture policy", () => {
     expect(isFreshFix(1_000, 2_000, 999)).toBe(true);
     expect(isFreshFix(999, 2_000, 999)).toBe(false);
     expect(isFreshFix(1_000, 32_001, 999)).toBe(false);
+  });
+
+  it("starts a new interval after a logged sample instead of keeping the first", () => {
+    const intervalMs = 10_000;
+    // The second record starts its own interval: the third sample is not
+    // logged just because the first record is long past.
+    const first = captureDecision({ receivedAt: 0, intervalMs, accuracyMeters: 10, sameFixWithBetterAccuracy: false, last: undefined });
+    expect(first).toEqual({ log: true, reuseId: false });
+    const second = captureDecision({ receivedAt: 10_000, intervalMs, accuracyMeters: 10, sameFixWithBetterAccuracy: false, last: { receivedAt: 0, accuracyMeters: 10 } });
+    expect(second).toEqual({ log: true, reuseId: false });
+    const third = captureDecision({ receivedAt: 15_000, intervalMs, accuracyMeters: 10, sameFixWithBetterAccuracy: false, last: { receivedAt: 10_000, accuracyMeters: 10 } });
+    expect(third).toEqual({ log: false, reuseId: false });
+    const fourth = captureDecision({ receivedAt: 20_000, intervalMs, accuracyMeters: 10, sameFixWithBetterAccuracy: false, last: { receivedAt: 10_000, accuracyMeters: 10 } });
+    expect(fourth).toEqual({ log: true, reuseId: false });
+  });
+
+  it("updates the record it just wrote only for a clearly better accuracy", () => {
+    const last = { receivedAt: 10_000, accuracyMeters: 20 };
+    expect(captureDecision({ receivedAt: 11_000, intervalMs: 10_000, accuracyMeters: 12, sameFixWithBetterAccuracy: false, last })).toEqual({ log: true, reuseId: true });
+    expect(captureDecision({ receivedAt: 11_000, intervalMs: 10_000, accuracyMeters: 18, sameFixWithBetterAccuracy: false, last })).toEqual({ log: false, reuseId: false });
+    // The improvement window is short; later in the interval it is a new point.
+    expect(captureDecision({ receivedAt: 19_000, intervalMs: 10_000, accuracyMeters: 5, sameFixWithBetterAccuracy: false, last }).log).toBe(false);
+    // The same GPS fix reported again with better accuracy is always applied.
+    expect(captureDecision({ receivedAt: 11_000, intervalMs: 10_000, accuracyMeters: 18, sameFixWithBetterAccuracy: true, last })).toEqual({ log: true, reuseId: true });
   });
 
   it("requires continuous accurate evidence before stationary mode", () => {

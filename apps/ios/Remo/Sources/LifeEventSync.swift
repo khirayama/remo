@@ -36,6 +36,17 @@ actor BackupCoordinator {
 enum LifeEventSync {
     /// The server takes up to 500 records per request.
     private static let batchSize = 400
+    /// Server times are milliseconds. Clamp them to 1900-2100: a malformed or
+    /// hostile value could otherwise trap when exported back to milliseconds.
+    private static func date(fromMilliseconds value: Double) -> Date {
+        let seconds = value / 1000
+        return Date(timeIntervalSince1970: min(max(seconds.isFinite ? seconds : 0, -2_208_988_800), 4_102_444_800))
+    }
+
+    private static func safeInt64(_ value: Double) -> Int64? {
+        guard value.isFinite, value >= Double(Int64.min), value <= Double(Int64.max) else { return nil }
+        return Int64(value.rounded())
+    }
 
     struct SyncCursor: Equatable {
         let updatedAt: Int64
@@ -76,7 +87,7 @@ enum LifeEventSync {
         var entry: LogEntry {
             LogEntry(
                 id: id,
-                startedAt: Date(timeIntervalSince1970: startedAt / 1000),
+                startedAt: LifeEventSync.date(fromMilliseconds: startedAt),
                 latitude: latitude,
                 longitude: longitude,
                 originalLatitude: originalLatitude,
@@ -87,19 +98,26 @@ enum LifeEventSync {
                 mediaType: mediaType,
                 photoCount: photoCount,
                 source: source,
-                updatedAt: Date(timeIntervalSince1970: updatedAt / 1000),
+                updatedAt: LifeEventSync.date(fromMilliseconds: updatedAt),
             )
         }
     }
 
+    /// Decodes one element and yields nil when it does not fit, so one record
+    /// the client cannot read never stops the whole page (and its cursor).
+    private struct FailableDecodable<Wrapped: Decodable>: Decodable {
+        let value: Wrapped?
+        init(from decoder: Decoder) throws { value = try? Wrapped(from: decoder) }
+    }
+
     private struct EventsResponse: Decodable {
-        let data: [RemoteEvent]
+        let data: [FailableDecodable<RemoteEvent>]
         let meta: Metadata?
 
         struct Metadata: Decodable {
             /// Records deleted one by one on another device. "Delete everything"
             /// on another device never removes this device's records.
-            let deletions: [Deletion]?
+            let deletions: [FailableDecodable<Deletion>]?
             let cursor: String?
             let nextPage: String?
             let nextCursorToken: String?
@@ -112,7 +130,7 @@ enum LifeEventSync {
     }
 
     private struct PlacesResponse: Decodable {
-        let data: [RemotePlace]
+        let data: [FailableDecodable<RemotePlace>]
 
         struct RemotePlace: Decodable {
             let id: String
@@ -135,7 +153,7 @@ enum LifeEventSync {
                     anchors: anchors,
                     mergedInto: mergedInto,
                     // The server keeps whole milliseconds; so does the local copy, or it would never compare equal.
-                    updatedAt: Date(timeIntervalSince1970: updatedAt / 1000),
+                    updatedAt: LifeEventSync.date(fromMilliseconds: updatedAt),
                     deleted: deleted,
                 )
             }
@@ -156,9 +174,9 @@ enum LifeEventSync {
             TimelineCorrection(
                 id: id,
                 kind: kind,
-                startedAt: Date(timeIntervalSince1970: startedAt / 1000),
-                endedAt: Date(timeIntervalSince1970: endedAt / 1000),
-                createdAt: Int64(createdAt.rounded()),
+                startedAt: LifeEventSync.date(fromMilliseconds: startedAt),
+                endedAt: LifeEventSync.date(fromMilliseconds: endedAt),
+                createdAt: LifeEventSync.safeInt64(createdAt) ?? TimelineCorrection.now,
                 source: source ?? .app,
                 deleted: deleted ?? false,
             )
@@ -172,6 +190,17 @@ enum LifeEventSync {
             let corrections: [RemoteCorrection]
             let cursor: Double
             let hasMore: Bool
+
+            private enum CodingKeys: String, CodingKey { case corrections, cursor, hasMore }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                // Drop a correction the client cannot read instead of failing
+                // the page and stalling the cursor.
+                corrections = try container.decode([FailableDecodable<RemoteCorrection>].self, forKey: .corrections).compactMap(\.value)
+                cursor = try container.decode(Double.self, forKey: .cursor)
+                hasMore = try container.decode(Bool.self, forKey: .hasMore)
+            }
         }
     }
 
@@ -277,7 +306,13 @@ enum LifeEventSync {
         var page = stored == nil ? UserDefaults.standard.string(forKey: fullPageKey(account)) : nil
         var cursor = stored
         var reached: SyncCursor?
+        // A server that repeats a page would otherwise loop forever. A long
+        // restore needs ~1,700 pages; this only stops one that never advances.
+        var previousToken: String?
+        var pages = 0
         while true {
+            pages += 1
+            if pages > 10_000 { throw SyncError.unavailable }
             var components = URLComponents(url: AppConfig.apiBaseURL.appendingPathComponent("api/v1/events"), resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "v", value: "2")]
             if let page { components.queryItems?.append(URLQueryItem(name: "page", value: page)) }
@@ -287,14 +322,18 @@ enum LifeEventSync {
             // Never apply an old account's response after sign-out or an account change.
             guard KeychainToken.load() == token else { throw SyncError.unavailable }
             database.applyRemote(
-                events: decoded.data.map(\.entry),
-                deletions: (decoded.meta?.deletions ?? []).map { RemoteDeletion(id: $0.id, deletedAt: Date(timeIntervalSince1970: $0.deletedAt / 1000)) },
+                events: decoded.data.compactMap(\.value).map(\.entry),
+                deletions: (decoded.meta?.deletions ?? []).compactMap(\.value).map { RemoteDeletion(id: $0.id, deletedAt: Date(timeIntervalSince1970: $0.deletedAt / 1000)) },
             )
             reached = SyncCursor.parse(decoded.meta?.cursor) ?? reached
             if let nextPage = decoded.meta?.nextPage {
+                if nextPage == previousToken { throw SyncError.unavailable }
+                previousToken = nextPage
                 page = nextPage
                 UserDefaults.standard.set(nextPage, forKey: fullPageKey(account))
             } else if let next = SyncCursor.parse(decoded.meta?.nextCursorToken) {
+                if next.token == previousToken { throw SyncError.unavailable }
+                previousToken = next.token
                 page = nil
                 cursor = next
             } else {
@@ -318,7 +357,7 @@ enum LifeEventSync {
         guard pull else { return }
         let data = try await request(AppConfig.apiBaseURL.appendingPathComponent("api/v1/places"), token: token)
         let places = try JSONDecoder().decode(PlacesResponse.self, from: data).data
-        database.applyRemotePlaces(places.map(\.place))
+        database.applyRemotePlaces(places.compactMap(\.value).map(\.place))
     }
 
     /// Every field of an edited place: an item left out keeps the server's
@@ -353,7 +392,10 @@ enum LifeEventSync {
         }
         guard pull else { return }
         var cursor = correctionCursor(account: account)
+        var pages = 0
         while true {
+            pages += 1
+            if pages > 100 { throw SyncError.unavailable }
             var components = URLComponents(url: AppConfig.apiBaseURL.appendingPathComponent("api/v1/corrections"), resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "after", value: String(cursor))]
             let data = try await request(components.url!, token: token)
@@ -361,7 +403,11 @@ enum LifeEventSync {
             guard KeychainToken.load() == token else { throw SyncError.unavailable }
             let page = try decodeCorrectionsPage(data)
             database.applyRemoteCorrections(page.corrections.map(\.correction))
-            cursor = Int64(page.cursor)
+            // A malformed cursor must not trap the conversion.
+            guard let next = LifeEventSync.safeInt64(page.cursor) else { throw SyncError.unavailable }
+            // hasMore with a cursor that did not move would loop forever.
+            if page.hasMore && next == cursor { throw SyncError.unavailable }
+            cursor = next
             UserDefaults.standard.set(String(cursor), forKey: correctionCursorKey(account))
             if !page.hasMore { break }
         }

@@ -68,7 +68,9 @@ export function normalizePlace(value: unknown): Place | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const raw = value as Record<string, unknown>;
   if (typeof raw.id !== "string" || !raw.id || !finiteNumber(raw.updatedAt)) return undefined;
-  if (!finiteNumber(raw.latitude) || !finiteNumber(raw.longitude)) return undefined;
+  // Match the server: a coordinate outside the valid range would put a place
+  // off the map and could never be uploaded.
+  if (!validCoordinate(raw.latitude, -90, 90) || !validCoordinate(raw.longitude, -180, 180)) return undefined;
   const deleted = raw.deleted === true;
   const name = typeof raw.name === "string" ? raw.name : "";
   if (!deleted && !name.trim()) return undefined;
@@ -394,8 +396,9 @@ export async function summarizeRange(storageId: string, range: ExportRange, sign
 export async function buildExport(storageId: string, range: ExportRange): Promise<Blob> {
   const parts: string[] = [`{\n  "schemaVersion": 1,\n  "exportedAt": ${JSON.stringify(new Date().toISOString())},\n  "range": ${JSON.stringify(range)},\n  "events": [`];
   const days = daysOf(range);
-  const rangeStart = days.length ? dayRange(days[0]).from : 0;
-  const rangeEnd = days.length ? dayRange(days[days.length - 1]).to : 0;
+  // The range itself, not the day list: the list is capped for very long spans.
+  const rangeStart = days.length ? dayRange(range.from).from : 0;
+  const rangeEnd = days.length ? dayRange(range.to).to : 0;
   const summary = { eventCount: 0, photoRecordCount: 0, photoCount: 0 };
   for (const day of days) {
     const events = await loadDayEvents(storageId, day);

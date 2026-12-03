@@ -244,11 +244,47 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
             } else if manager.authorizationStatus == .authorizedWhenInUse {
                 if isEnabled { start(); requestAlwaysUpgrade() }
             } else if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted {
-                isEnabled = false
-                status = "設定から位置情報を許可してください"
-                UserDefaults.standard.set(false, forKey: enabledKey)
+                // Stop the timer, motion updates and significant-change
+                // monitoring, but keep the user's preference: if access is
+                // granted again while the app is open, the next authorization
+                // change starts recording without another tap.
+                stopForDeniedAuthorization()
             }
         }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // `requestLocation()` (used by the stationary timer) requires this
+        // delegate method. A single "location unknown" is normal and the next
+        // tick retries it; a denial is handled like any other permission loss.
+        Task { @MainActor in
+            if let error = error as? CLError {
+                if error.code == .locationUnknown { return }
+                if error.code == .denied {
+                    self.stopForDeniedAuthorization()
+                    return
+                }
+            }
+            self.status = "位置情報を取得できませんでした"
+        }
+    }
+
+    /// Stops every monitor when location access was revoked, keeping the user's
+    /// enabled preference so granting access again resumes recording.
+    private func stopForDeniedAuthorization() {
+        manager.stopUpdatingLocation()
+        manager.stopMonitoringSignificantLocationChanges()
+        stationaryTimer?.invalidate()
+        stationaryTimer = nil
+        stopActivityMonitoring()
+        mode = .normal
+        locationHistory.removeAll()
+        lastObservedLocation = nil
+        lastAcceptedFixTimestamp = 0
+        lastAcceptedAccuracy = Double.greatestFiniteMagnitude
+        lastLoggedUptime = nil
+        lastLoggedEntry = nil
+        status = "設定から位置情報を許可してください"
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {

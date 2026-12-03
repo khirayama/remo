@@ -163,17 +163,26 @@ class BackupReader {
   async events(from: number, to: number): Promise<LifeEvent[]> {
     const firstBucket = Math.floor(from / CHUNK_MS);
     const lastBucket = Math.floor((to - 1) / CHUNK_MS);
-    for (const bucket of this.chunks.keys()) if (bucket < firstBucket) this.chunks.delete(bucket);
-    const missingFrom = Math.max(firstBucket, ...[...this.chunks.keys()].map((bucket) => bucket + 1));
+    // Keep only the windows this range can use; windows outside it are never
+    // read again, whether the caller moves forward or back.
+    for (const bucket of this.chunks.keys()) {
+      if (bucket < firstBucket || bucket > lastBucket) this.chunks.delete(bucket);
+    }
+    const missing: number[] = [];
+    for (let bucket = firstBucket; bucket <= lastBucket; bucket += 1) {
+      if (!this.chunks.has(bucket)) missing.push(bucket);
+    }
+    // One bounded read covers the missing windows (and, harmlessly, any cached
+    // window between them).
     const [chunkResult, photoResult] = await this.db.batch<Record<string, unknown>>([
       this.db.prepare("SELECT bucket, payload FROM location_chunk WHERE user_id = ?1 AND bucket BETWEEN ?2 AND ?3")
-        .bind(this.userId, missingFrom, lastBucket),
+        .bind(this.userId, missing.length ? missing[0] : firstBucket, missing.length ? missing[missing.length - 1] : firstBucket - 1),
       this.db.prepare(
         `SELECT ${EVENT_COLUMNS} FROM life_event
          WHERE user_id = ?1 AND source = 'photo' AND deleted_at IS NULL AND started_at >= ?2 AND started_at < ?3`,
       ).bind(this.userId, from, to),
     ]);
-    for (let bucket = missingFrom; bucket <= lastBucket; bucket += 1) this.chunks.set(bucket, []);
+    for (const bucket of missing) this.chunks.set(bucket, []);
     for (const row of chunkResult?.results ?? []) {
       this.chunks.set(Number(row.bucket), parseChunk(row.payload).map(sampleEvent));
     }

@@ -114,9 +114,9 @@ export function placeFromRow(row: Record<string, unknown>): Place {
 
 export async function readPlaces(db: D1Database, userId: string): Promise<Place[]> {
   // Tombstones (deleted places) are listed until they are purged, so the limit
-  // has to leave room for them: with only MAX_PLACES rows a full account could
-  // push its own live places out of the list.
-  const { results } = await db.prepare(`SELECT ${PLACE_COLUMNS} FROM place WHERE user_id = ?1 ORDER BY id LIMIT ?2`)
+  // has to leave room for them. Ordering live places first means any number of
+  // tombstones can never push a live place out of the list.
+  const { results } = await db.prepare(`SELECT ${PLACE_COLUMNS} FROM place WHERE user_id = ?1 ORDER BY deleted, id LIMIT ?2`)
     .bind(userId, MAX_PLACES * 2).all<Record<string, unknown>>();
   return results.map(placeFromRow);
 }

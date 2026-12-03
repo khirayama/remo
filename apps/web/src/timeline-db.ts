@@ -63,6 +63,8 @@ function copySyncState(stored: Partial<SyncState> | undefined): SyncState {
   return {
     ...emptySyncState(),
     ...stored,
+    cursors: { ...stored?.cursors },
+    fullSync: { ...stored?.fullSync },
     correctionCursors: { ...stored?.correctionCursors },
     rejected: { ...stored?.rejected },
   };
@@ -175,6 +177,9 @@ function openDatabase(): Promise<IDBDatabase> {
       const database = request.result;
       // Another tab upgrading the schema closes this connection; reopen lazily.
       database.onversionchange = () => { database.close(); databasePromise = undefined; };
+      // Safari can drop the connection ("Connection to Indexed Database server
+      // lost") without a version change. Forget it so the next call reopens.
+      database.onclose = () => { databasePromise = undefined; };
       resolve(database);
     };
     request.onerror = () => reject(request.error ?? new Error("Could not open timeline storage"));

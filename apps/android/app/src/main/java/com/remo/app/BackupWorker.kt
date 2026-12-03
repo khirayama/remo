@@ -15,11 +15,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** The stored session is no longer accepted: the user has to sign in again. */
 class SessionExpiredException : Exception("セッションの有効期限が切れました")
 
+/** A restore of a long history needs ~1,700 pages; this only stops a server that never advances. */
+private const val MAX_PULL_PAGES = 10_000
 private const val SLEEP_BACKUP_OVERLAP_MS = 7 * 24 * 60 * 60 * 1000L
 private const val SLEEP_BACKUP_AHEAD_MS = 24 * 60 * 60 * 1000L
 
@@ -305,11 +308,19 @@ object BackupCoordinator {
         var page: String? = if (stored == null) preferences.getString(fullPageKey(token), null) else null
         var cursor = stored
         var reached: SyncCursor? = null
+        // A server that repeats a page would otherwise loop forever while
+        // holding the sync mutex. A long restore needs ~1,700 pages.
+        var previousToken: String? = null
+        var pages = 0
         while (true) {
+            if (++pages > MAX_PULL_PAGES) throw IOException("sync did not advance")
             val result = ApiClient.fetchEventPage(token, cursor, page)
             if (SecureTokenStore.get() != token) return false
             store.applyRemote(result.events, result.deletions)
             reached = result.cursor ?: reached
+            val next = result.nextPage ?: result.nextCursorToken
+            if (next != null && next == previousToken) throw IOException("sync did not advance")
+            previousToken = next
             if (result.nextPage != null) {
                 page = result.nextPage
                 preferences.edit { putString(fullPageKey(token), page) }

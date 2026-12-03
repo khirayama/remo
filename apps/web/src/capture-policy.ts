@@ -19,6 +19,30 @@ function distanceMeters(first: CaptureSample, second: CaptureSample): number {
   return earthRadius * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
 }
 
+/** The last record written on this device, and when its interval started. */
+export type LastLoggedSample = { receivedAt: number; accuracyMeters?: number };
+
+/**
+ * Whether a received fix becomes (or updates) a record, and whether it reuses
+ * the previous record's id instead of adding a new point. A fix inside the
+ * current interval is dropped unless it is the same fix with better accuracy,
+ * or it noticeably sharpens a record logged moments ago.
+ */
+export function captureDecision(input: {
+  receivedAt: number;
+  intervalMs: number;
+  accuracyMeters: number | null;
+  sameFixWithBetterAccuracy: boolean;
+  last: LastLoggedSample | undefined;
+}): { log: boolean; reuseId: boolean } {
+  const { receivedAt, intervalMs, accuracyMeters, sameFixWithBetterAccuracy, last } = input;
+  const withinInterval = last !== undefined && receivedAt - last.receivedAt < intervalMs;
+  const improvesAccuracy = withinInterval && last?.accuracyMeters !== undefined && accuracyMeters !== null
+    && accuracyMeters < last.accuracyMeters * 0.75 && receivedAt - last.receivedAt <= 2_000;
+  const log = !withinInterval || improvesAccuracy || sameFixWithBetterAccuracy;
+  return { log, reuseId: log && withinInterval };
+}
+
 export function isFreshFix(fixTimestamp: number, nowTimestamp: number, lastFixTimestamp: number): boolean {
   return Number.isFinite(fixTimestamp)
     && fixTimestamp > lastFixTimestamp

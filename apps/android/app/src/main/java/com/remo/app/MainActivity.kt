@@ -185,8 +185,12 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var showLocationIntro by remember { mutableStateOf(false) }
     var syncInFlight by remember { mutableStateOf(false) }
     var syncQueued by remember { mutableStateOf(false) }
+    // A forced request made while a sync runs must stay forced when it is rerun.
+    var syncQueuedForce by remember { mutableStateOf(false) }
     var photoRevision by remember { mutableIntStateOf(0) }
     var photoIndexing by remember { mutableStateOf(false) }
+    // A library change during a scan requests one more scan after it finishes.
+    var photoIndexQueued by remember { mutableStateOf(false) }
     var photoRefreshJob by remember { mutableStateOf<Job?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -296,6 +300,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     suspend fun sync(force: Boolean = false) {
         if (syncInFlight) {
             syncQueued = true
+            syncQueuedForce = syncQueuedForce || force
             return
         }
         syncInFlight = true
@@ -318,7 +323,9 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             syncInFlight = false
             if (syncQueued) {
                 syncQueued = false
-                scope.launch { sync() }
+                val queuedForce = syncQueuedForce
+                syncQueuedForce = false
+                scope.launch { sync(queuedForce) }
             }
         }
     }
@@ -345,7 +352,13 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
 
     suspend fun indexPhotos(syncAfter: Boolean = true) {
-        if (!photoAccess || photoIndexing) return
+        if (!photoAccess) return
+        // A scan started from the composition scope must not be cancelled by a
+        // key change (that loses the newest change); queue one more instead.
+        if (photoIndexing) {
+            photoIndexQueued = true
+            return
+        }
         photoIndexing = true
         val generation = store.generation
         try {
@@ -366,6 +379,10 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             status = "写真を読み込めませんでした。次に開いたときに再試行します"
         } finally {
             photoIndexing = false
+        }
+        if (photoIndexQueued) {
+            photoIndexQueued = false
+            indexPhotos(syncAfter)
         }
     }
 
@@ -409,7 +426,11 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         refreshPhotos()
         sync()
     }
-    LaunchedEffect(photoRevision, photoAccess) { indexPhotos() }
+    // Run the scan outside this effect's scope: a key change (a new library
+    // revision) then requests another scan instead of cancelling the running one.
+    LaunchedEffect(photoRevision, photoAccess) {
+        if (photoIndexing) photoIndexQueued = true else scope.launch { indexPhotos() }
+    }
     LaunchedEffect(Unit) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
@@ -473,6 +494,10 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             locationAccess = currentLocationAccess(context)
+            // The service turns itself off when permission is revoked or the
+            // system refuses a foreground start; reflect that instead of
+            // keeping the stale "記録中" state from the first composition.
+            autoCapture = AutomaticCaptureService.isEnabled(context)
             sleepAccess = SleepData.hasAccess(context)
             sleepRevision++
         }
@@ -1106,7 +1131,8 @@ private fun OwnershipDialog(email: String, onMerge: () -> Unit, onReplace: () ->
         return
     }
     androidx.compose.material3.AlertDialog(
-        onDismissRequest = onSignOut,
+        // Escape, back or a tap outside must not sign the user out.
+        onDismissRequest = {},
         title = { Text("別のアカウントの記録があります", style = MaterialTheme.typography.dialogTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

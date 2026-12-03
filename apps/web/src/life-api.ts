@@ -150,6 +150,8 @@ async function fetchEventHead(): Promise<SyncCursor | null> {
 
 /** The server takes up to 500 records per request. */
 const BATCH_SIZE = 400;
+/** A restore of a long history needs ~1,700 pages; this only stops a server that never advances. */
+const MAX_PULL_PAGES = 10_000;
 
 // A 2xx response means every item was handled: applied, or rejected by the
 // server. A refused deletion is malformed and can never succeed, so it is
@@ -208,12 +210,19 @@ async function pull(storageId: string, userId: string, epoch: number, outcome: S
     if (!head || compareCursors(head, stored) <= 0) return false;
   }
   let reached: SyncCursor | undefined;
-  for (;;) {
+  let previousToken: string | undefined;
+  for (let pageCount = 0; ; pageCount += 1) {
+    // A server that repeats a page or never ends would otherwise loop forever
+    // (and keep the client from reporting a failure).
+    if (pageCount >= MAX_PULL_PAGES) throw new RequestError("server");
     const result: EventPage = await fetchEventPage(page !== undefined ? { page } : { cursor });
     const applied = await applyRemoteChanges(storageId, result.events, result.deletions, epoch);
     outcome.changed ||= applied.changed;
     outcome.removedIds.push(...applied.removedIds);
     reached = result.cursor ?? reached;
+    const token = result.nextPage ?? result.nextCursorToken;
+    if (token !== undefined && token === previousToken) throw new RequestError("server");
+    previousToken = token;
     if (result.nextPage) {
       const resume = result.nextPage;
       page = resume;

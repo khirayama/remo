@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&family=Roboto:wght@400;500;600;700&display=swap');
-
 /*
  * Design tokens mirror apps/android RemoTheme.kt (AppColors, RemoTypography, RemoShapes).
  * Deep forest green carries the brand; movement, stays and photos each own one hue
@@ -75,6 +73,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Kept in the layout for screen readers and the keyboard, out of sight. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 html, body, #root { width: 100%; min-width: 320px; height: 100%; margin: 0; }
 html, body { overflow: hidden; background: var(--background); }
 body { overscroll-behavior: none; }
@@ -259,6 +259,9 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .photo-marker-glyph { display: grid; place-items: center; }
 .photo-marker-count { position: absolute; top: 1px; right: 1px; display: grid; min-width: 17px; height: 17px; place-items: center; padding: 0 4px; border: 1.5px solid #fff; border-radius: 9px; background: var(--green); color: #fff; font: 700 10px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
 .leaflet-interactive.current-location-marker { filter: drop-shadow(0 1px 3px rgba(26, 115, 232, .4)); }
+/* Leaflet's popup is white by default; follow the app's surface so the text
+   stays readable in dark mode. */
+.remo-popup .leaflet-popup-content-wrapper, .remo-popup .leaflet-popup-tip { background: var(--surface); color: var(--ink); }
 .remo-popup .leaflet-popup-content-wrapper { border-radius: var(--shape-m); box-shadow: var(--elevation-3); }
 .remo-popup .leaflet-popup-content { margin: 10px 14px; }
 .map-popup { display: grid; gap: 2px; }
@@ -282,9 +285,11 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .day-title input { position: absolute; bottom: 0; left: 8px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .day-header > .icon-button { margin-left: -4px; }
 
-.day-summary { display: flex; height: 46px; align-items: center; gap: 8px; padding: 2px 20px 12px; }
+/* Four chips exceed a narrow phone's width: scroll them instead of clipping. */
+.day-summary { display: flex; height: 46px; align-items: center; gap: 8px; overflow-x: auto; padding: 2px 20px 12px; scrollbar-width: none; }
+.day-summary::-webkit-scrollbar { display: none; }
 .day-summary-empty { color: var(--ink-3); }
-.summary-chip { display: inline-flex; height: 32px; align-items: center; gap: 6px; padding: 0 10px; border-radius: var(--shape-s); background: var(--surface-muted); color: var(--ink); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.summary-chip { display: inline-flex; height: 32px; flex: 0 0 auto; align-items: center; gap: 6px; padding: 0 10px; border-radius: var(--shape-s); background: var(--surface-muted); color: var(--ink); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
 
 .section-label-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 20px 4px; }
 .section-label-row span { color: var(--ink-2); font-size: 14px; font-weight: 500; }
@@ -374,7 +379,7 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .timeline-home.desktop .map-controls-start { left: 424px; }
 
 .snackbar-host { position: fixed; right: 16px; bottom: calc(16px + var(--safe-bottom)); left: 16px; z-index: 1400; display: grid; justify-items: center; gap: 8px; pointer-events: none; }
-.snackbar { width: fit-content; max-width: min(560px, 100%); padding: 14px 16px; border-radius: var(--shape-m); background: var(--ink); color: var(--on-night); box-shadow: var(--elevation-3); font-size: 14px; line-height: 20px; pointer-events: auto; animation: rise-in .2s ease; }
+.snackbar { width: fit-content; max-width: min(560px, 100%); padding: 14px 16px; border-radius: var(--shape-m); background: var(--ink); color: var(--background); box-shadow: var(--elevation-3); font-size: 14px; line-height: 20px; pointer-events: auto; animation: rise-in .2s ease; }
 
 /* ---- Photos (PhotoScreens.kt) -------------------------------------------- */
 
