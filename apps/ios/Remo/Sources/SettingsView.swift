@@ -2,6 +2,9 @@ import SwiftUI
 
 struct SettingsState {
     let autoCapture: Bool
+    /// Location capture itself never needs this; it only changes what the
+    /// screen says about place names and relaunching.
+    let isOnline: Bool
     let locationAccess: LocationAccess
     let photoAccess: Bool
     let sleepAccess: SleepData.Access
@@ -48,12 +51,21 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     SettingsGroup("記録") {
-                        ActionRow(systemName: RemoGlyphName.place, title: "位置情報の記録", subtitle: state.autoCapture ? "移動中は10秒、静止時は5分ごとに記録" : "停止中", action: actions.onCapture) {
+                        ActionRow(systemName: RemoGlyphName.place, title: "位置情報の記録", subtitle: CaptureStatusText.settingsSubtitle(isCapturing: state.autoCapture, isOnline: state.isOnline), action: actions.onCapture) {
                             Toggle("", isOn: Binding(get: { state.autoCapture }, set: { _ in actions.onCapture() }))
                                 .labelsHidden()
                                 .tint(RemoStyle.green)
                                 // The whole row toggles, so the switch only mirrors state.
                                 .allowsHitTesting(false)
+                        }
+                        if state.autoCapture && !state.isOnline {
+                            GroupDivider()
+                            Text(CaptureStatusText.offlineFooter)
+                                .font(RemoFont.bodySmall)
+                                .foregroundStyle(RemoStyle.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
                         }
                         GroupDivider()
                         // Anything short of "always" still records, so it is a warning rather than an error.
