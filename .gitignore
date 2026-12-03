@@ -26,6 +26,9 @@ apps/ios/LocalSecrets.plist
 *.p8
 *.mobileprovision
 
+# Verification runs (scratch state + proof artifacts)
+.verification/
+
 # Runtime logs and generated screenshots
 *.log
 android_*.png
