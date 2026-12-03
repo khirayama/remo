@@ -34,6 +34,8 @@ struct TimelineHomeView: View {
     let logs: [LogEntry]
     /// The day `logs` belong to; it trails `date` while a day is being read.
     let logsDate: Date?
+    /// Changes whenever `logs` is replaced.
+    let logsRevision: Int
     /// The library organized once per change; rows and markers look up their photo here.
     let assetIndex: PhotoAssetIndex<PHAsset>
     /// Sleep that ended on `date`, read from HealthKit.
@@ -82,14 +84,18 @@ struct TimelineHomeView: View {
     @State private var allPlacesCamera = AllPlacesCamera()
     /// Bumped when the network returns so lazily resolved rows retry.
     @State private var labelRevision = 0
+    /// Bumped when the corrections or named places change, so rebuilding the
+    /// timeline does not depend on a signature built from every record.
+    @State private var adjustmentsRevision = 0
 
     private var loaded: Bool { loadedDate == date }
 
-    /// Changes to the corrections or the named places change the day's timeline.
-    private var adjustmentsSignature: String {
-        let corrections = corrections.map { "\($0.id):\($0.deleted)" }.sorted().joined(separator: ",")
-        let places = namedPlaces.places.map { "\($0.id):\($0.updatedAt.timeIntervalSince1970):\($0.deleted):\($0.radiusMeters ?? -1):\($0.anchors?.count ?? -1):\($0.mergedInto ?? "")" }.sorted().joined(separator: ",")
-        return corrections + "#" + places
+    /// Everything a rebuild depends on, as cheap values.
+    private struct SnapshotKey: Equatable {
+        let date: Date
+        let logsDate: Date?
+        let logsRevision: Int
+        let adjustmentsRevision: Int
     }
 
     var body: some View {
@@ -201,7 +207,7 @@ struct TimelineHomeView: View {
         // Picking an activity in the sheet hands the map back to that activity.
         .onChange(of: focus) { _, focus in if focus != nil { stopReplay() } }
         .onChange(of: snapshotRevision) { _, _ in if snapshot.replay == nil { stopReplay() } }
-        .task(id: logs.map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" }.joined(separator: "|") + "@\(date.timeIntervalSince1970)@\(logsDate?.timeIntervalSince1970 ?? 0)@\(adjustmentsSignature)") {
+        .task(id: SnapshotKey(date: date, logsDate: logsDate, logsRevision: logsRevision, adjustmentsRevision: adjustmentsRevision)) {
             // The records of the previous day are still shown while the new day is read.
             guard logsDate == date else { return }
             let requestedDate = date
@@ -221,8 +227,13 @@ struct TimelineHomeView: View {
             focus = nil
             stopReplay()
         }
+        // A correction changes the day's stays and route.
+        .onChange(of: corrections) { _, _ in
+            adjustmentsRevision += 1
+        }
         // A renamed place shows its new name everywhere at once.
         .onChange(of: namedPlaces.places) { _, _ in
+            adjustmentsRevision += 1
             allPlaceLabels = [:]
             Task { await placeResolver.resolve(snapshot.stayPlaces) }
         }
@@ -239,7 +250,7 @@ struct TimelineHomeView: View {
             cameraRequest = nil
             stopReplay()
         }
-        .task(id: "\(stayIndex.revision)@\(period.rawValue)@\(adjustmentsSignature)") {
+        .task(id: "\(stayIndex.revision)@\(period.rawValue)@\(adjustmentsRevision)") {
             guard let stays = stayIndex.stays else { return }
             let period = period
             let namedPlaces = namedPlaces.places

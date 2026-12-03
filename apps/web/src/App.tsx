@@ -15,7 +15,7 @@ import { loadRemotePhotoPreview, loadRemotePhotoPreviews, uploadPhotoPreview } f
 import { buildTimelineSnapshot, DEFAULT_PLACE_RADIUS_METERS, distanceMeters, findOutlierCandidates, matchPlace, MAX_PLACE_ANCHORS, OutlierCandidate, placeAnchors, TimelineCorrectionKind, PHOTO_LOCATION_SUGGESTION_WINDOW_MS, PhotoCluster, StayCluster, StayPlace, StayVisit, StayVisitHistory, STAY_PLACE_RADIUS_METERS, TimelineActivity, TimelineRenderSnapshot, UNTRACKED_GAP_MS, isMostlyUntracked, stayCircleRadiusMeters, suggestPhotoLocation } from "./timeline-map";
 import { allStays, AllTimeStayPlace, buildAllTimeStayPlaces, detectDayStays, historyOf, parseStayIndexCache, refreshStayIndex, StayIndexCache, StaySummary, stayVisitHistoryFromStays } from "./stay-index";
 import { deleteStayIndexCache, loadStayIndexCache, saveStayIndexCache } from "./stay-index-storage";
-import { isFreshFix, isStationary } from "./capture-policy";
+import { captureDecision, isFreshFix, isStationary } from "./capture-policy";
 import { IconName } from "./icons";
 import { activityDurationLabel, AppMark, ConfirmDeleteDialog, Dialog, dayDate, elapsedStayLabel, formatBackupTime, formatDate, formatDayTime, formatDayTitle, formatDistance, formatTime, Icon, IconBadge, IconButton, mediaSummary, SheetHandle, Spinner, Switch, TextField, useEscape, useModalFocus } from "./ui";
 
@@ -283,6 +283,9 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
   const mapElementRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  // Thousands of route segments and stay circles draw far faster on one canvas
+  // than as individual SVG path nodes.
+  const routeRendererRef = useRef<L.Renderer | null>(null);
   const placeRendererRef = useRef<L.Renderer | null>(null);
   const currentLocationLayerRef = useRef<L.LayerGroup | null>(null);
   const currentLocationMarkerRef = useRef<L.CircleMarker | null>(null);
@@ -311,6 +314,7 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
     L.tileLayer(TILE_URL, { maxZoom: MAP_MAX_ZOOM, attribution: TILE_ATTRIBUTION }).addTo(map);
     mapRef.current = map;
     layerRef.current = L.layerGroup().addTo(map);
+    routeRendererRef.current = L.canvas({ padding: 0.5 });
     // Hundreds of place circles draw far faster on one canvas than as SVG nodes.
     placeRendererRef.current = L.canvas({ padding: 0.5 });
     currentLocationLayerRef.current = L.layerGroup().addTo(map);
@@ -318,7 +322,7 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
       if (focusedViewKeyRef.current === "all:ready") allPlacesViewRef.current = { center: map.getCenter(), zoom: map.getZoom() };
     });
     setReady(true);
-    return () => { map.remove(); mapRef.current = null; layerRef.current = null; placeRendererRef.current = null; currentLocationLayerRef.current = null; currentLocationMarkerRef.current = null; };
+    return () => { map.remove(); mapRef.current = null; layerRef.current = null; routeRendererRef.current = null; placeRendererRef.current = null; currentLocationLayerRef.current = null; currentLocationMarkerRef.current = null; };
   }, []);
 
   useEffect(() => {
@@ -354,15 +358,17 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
     layer.clearLayers();
     let popupToRestore: L.Layer | undefined;
     const dimmed = Boolean(focus);
+    const renderer = routeRendererRef.current ?? undefined;
     movementSegments.forEach((segment) => {
       // Nothing was recorded along this segment: it only connects two known points.
       const untracked = segment.gapMs >= UNTRACKED_GAP_MS;
       // Deepens in shade as well as opacity toward the end of the day, so the line shows its direction.
-      L.polyline([segment.from, segment.to], { color: mixColor(ROUTE_COLOR, FOCUS_ROUTE_COLOR, segment.opacity), weight: untracked ? 2 : 4, dashArray: untracked ? "2 8" : undefined, opacity: dimmed ? segment.opacity * 0.2 : segment.opacity, lineCap: "round", lineJoin: "round", interactive: false }).addTo(layer);
+      L.polyline([segment.from, segment.to], { renderer, color: mixColor(ROUTE_COLOR, FOCUS_ROUTE_COLOR, segment.opacity), weight: untracked ? 2 : 4, dashArray: untracked ? "2 8" : undefined, opacity: dimmed ? segment.opacity * 0.2 : segment.opacity, lineCap: "round", lineJoin: "round", interactive: false }).addTo(layer);
     });
     stayClusters.forEach((stay) => {
       const selected = focus?.kind === "stay" && focus.activityId === stay.id;
       const circle = L.circle([stay.latitude, stay.longitude], {
+        renderer,
         radius: stayCircleRadiusMeters(stay.durationMs) + (selected ? 8 : 0),
         color: STAY_COLOR,
         weight: selected ? 2.5 : 1.5,
@@ -376,7 +382,7 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
       if (openPopupKey === popupKey) popupToRestore = circle;
     });
     if (focus?.kind === "movement" && focus.path.length > 1) {
-      L.polyline(focus.path, { color: FOCUS_ROUTE_COLOR, weight: 6, opacity: 1, lineCap: "round", lineJoin: "round", interactive: false }).addTo(layer);
+      L.polyline(focus.path, { renderer, color: FOCUS_ROUTE_COLOR, weight: 6, opacity: 1, lineCap: "round", lineJoin: "round", interactive: false }).addTo(layer);
     }
     photoClusters.forEach((cluster: PhotoCluster) => {
       const first = cluster.events[0];
@@ -797,6 +803,8 @@ function TimelineHome({ dayEvents, sleep, loadedDate, stayIndex, placeNames, cor
   const [focus, setFocus] = useState<MapFocus>();
   const [historyPlace, setHistoryPlace] = useState<MapCoordinate>();
   const [selectedPlaceId, setSelectedPlaceId] = useState<string>();
+  // Naming a place changes its grouped id, so remember where it was selected.
+  const selectedPlaceCoordRef = useRef<MapCoordinate | undefined>(undefined);
   const [showPlaceHistory, setShowPlaceHistory] = useState(false);
   const sheetRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -805,8 +813,17 @@ function TimelineHome({ dayEvents, sleep, loadedDate, stayIndex, placeNames, cor
     const from = periodStart(period);
     return from === undefined ? stayIndex.stays : stayIndex.stays?.filter((stay) => stay.startedAt >= from);
   }, [period, stayIndex.stays]);
-  const places = useMemo(() => periodStays && buildAllTimeStayPlaces(periodStays, placeNames), [periodStays, placeNames]);
-  const allTimePlaces = useMemo(() => stayIndex.stays && buildAllTimeStayPlaces(stayIndex.stays, placeNames), [placeNames, stayIndex.stays]);
+  // Both groupings are expensive (every stay against every named anchor), so
+  // each is built only while the view that shows it is open.
+  const places = useMemo(
+    () => mode === "all" && periodStays ? buildAllTimeStayPlaces(periodStays, placeNames) : undefined,
+    [mode, periodStays, placeNames],
+  );
+  const historyOpen = Boolean(historyPlace) || (mode === "all" && showPlaceHistory);
+  const allTimePlaces = useMemo(
+    () => historyOpen && stayIndex.stays ? buildAllTimeStayPlaces(stayIndex.stays, placeNames) : undefined,
+    [historyOpen, placeNames, stayIndex.stays],
+  );
   const mergeCandidates = useCallback((target: Place): MergeCandidate[] => {
     const unnamed = (allTimePlaces ?? []).filter((place) => !place.placeId).map((place): MergeCandidate => ({
       id: place.id,
@@ -830,7 +847,13 @@ function TimelineHome({ dayEvents, sleep, loadedDate, stayIndex, placeNames, cor
       .sort((first, second) => first.distanceMeters - second.distanceMeters)
       .slice(0, 30);
   }, [allTimePlaces, placeNames]);
-  const selectedPlace = places?.find((place) => place.id === selectedPlaceId);
+  // Naming or merging changes the grouped id (`place:…` → `named:…`); keep the
+  // open history sheet on the place at the coordinate it was selected at.
+  const selectedPlaceCoord = selectedPlaceCoordRef.current;
+  const selectedPlace = places?.find((place) => place.id === selectedPlaceId)
+    ?? (selectedPlaceCoord
+      ? places?.find((place) => distanceMeters(place, selectedPlaceCoord) <= STAY_PLACE_RADIUS_METERS)
+      : undefined);
   // A day's stay history is read from the index, so it matches the all-places
   // map; until the index is ready the sheet shows that it is being prepared.
   const dayHistory = useMemo(() => {
@@ -870,6 +893,7 @@ function TimelineHome({ dayEvents, sleep, loadedDate, stayIndex, placeNames, cor
 
   function selectPlace(place: AllTimeStayPlace) {
     setSelectedPlaceId(place.id);
+    selectedPlaceCoordRef.current = { latitude: place.latitude, longitude: place.longitude };
     setShowPlaceHistory(true);
   }
 
@@ -972,6 +996,7 @@ function PhotoListSheet({ photos, previews, signedIn, onClose, onEditLocation }:
     // Without an account there is no backup to read the other previews from.
     if (!signedIn) return;
     let cancelled = false;
+    const controller = new AbortController();
     const urls: string[] = [];
     // A record that already has a preview needs no request; only the others
     // are read from the backup, a few at a time.
@@ -980,7 +1005,7 @@ function PhotoListSheet({ photos, previews, signedIn, onClose, onEditLocation }:
       for (let index = 0; index < missing.length && !cancelled; index += REMOTE_PREVIEW_CONCURRENCY) {
         await Promise.all(missing.slice(index, index + REMOTE_PREVIEW_CONCURRENCY).map(async (photo) => {
           // Videos back up their poster-frame preview like photos.
-          const blobs = await loadRemotePhotoPreviews(photo.id).catch(() => []);
+          const blobs = await loadRemotePhotoPreviews(photo.id, controller.signal).catch(() => []);
           if (cancelled) return;
           const images = blobs.map((blob) => URL.createObjectURL(blob));
           urls.push(...images);
@@ -988,7 +1013,7 @@ function PhotoListSheet({ photos, previews, signedIn, onClose, onEditLocation }:
         }));
       }
     })();
-    return () => { cancelled = true; urls.forEach((url) => URL.revokeObjectURL(url)); };
+    return () => { cancelled = true; controller.abort(); urls.forEach((url) => URL.revokeObjectURL(url)); };
   }, [signedIn, sorted]);
   const first = formatTime(sorted[0].startedAt);
   const last = formatTime(sorted.at(-1)!.startedAt);
@@ -1240,7 +1265,7 @@ function SettingsScreen({ user, captureEnabled, captureIssue, syncState, rejecte
     <div className="settings-content">
       <SettingsGroup title="記録">
         <ActionRow icon="locationOn" title="位置情報の記録" subtitle={captureEnabled ? captureIssue ?? "移動中は10秒、静止時は5分ごとに記録（タブの表示中のみ）" : "停止中"} as="div" onClick={onToggleCapture} trailing={<Switch checked={captureEnabled} onChange={onToggleCapture} label="位置情報の記録"/>}/>
-        <ActionRow icon="addPhotoAlternate" title="写真と動画を追加" subtitle="撮影日時と位置をタイムラインに表示します" as="label" trailing={<Chevron/>}><input type="file" accept="image/*,video/*" multiple hidden onChange={onAddPhotos}/></ActionRow>
+        <ActionRow icon="addPhotoAlternate" title="写真と動画を追加" subtitle="撮影日時と位置をタイムラインに表示します" as="label" trailing={<Chevron/>}><input type="file" accept="image/*,video/*" multiple className="sr-only" aria-label="写真と動画を追加" onChange={onAddPhotos}/></ActionRow>
       </SettingsGroup>
       {user ? <SettingsGroup title="バックアップ">
         <ActionRow icon={lastBackupAt ? "cloudDone" : "cloudUpload"} title={syncState} subtitle={lastBackupAt ? `最終バックアップ ${formatBackupTime(lastBackupAt)}` : "まだバックアップされていません"} trailing={<button type="button" className="text-button" onClick={onBackup}>今すぐ</button>}/>
@@ -1255,7 +1280,7 @@ function SettingsScreen({ user, captureEnabled, captureIssue, syncState, rejecte
       <SettingsGroup title="データ">
         <ActionRow icon="storage" title="このブラウザの保存容量" subtitle={storageSubtitle(storage, eventCount)}/>
         <ActionRow icon="iosShare" title="JSONをエクスポート" subtitle="期間を指定して位置と写真の情報を書き出します" trailing={<Chevron/>} onClick={onExport}/>
-        <ActionRow icon="fileOpen" title="JSONをインポート" subtitle="書き出したファイルから記録を読み込みます" as="label" trailing={<Chevron/>}><input type="file" accept="application/json,.json" hidden onChange={onImport}/></ActionRow>
+        <ActionRow icon="fileOpen" title="JSONをインポート" subtitle="書き出したファイルから記録を読み込みます" as="label" trailing={<Chevron/>}><input type="file" accept="application/json,.json" className="sr-only" aria-label="JSONをインポート" onChange={onImport}/></ActionRow>
       </SettingsGroup>
       <SettingsGroup title="削除">
         <ActionRow icon="deleteOutline" title="すべての記録を削除" danger onClick={onDeleteAll}/>
@@ -1446,7 +1471,8 @@ function OwnershipDialog({ email, onMerge, onReplace, onSignOut }: { email: stri
   if (confirmReplace) {
     return <ConfirmDeleteDialog title="このブラウザの記録を削除しますか？" message="別のアカウントで使っていた記録をこのブラウザから削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。" confirmLabel="削除して切り替える" onDismiss={() => setConfirmReplace(false)} onConfirm={onReplace}/>;
   }
-  return <Dialog title="別のアカウントの記録があります" onDismiss={onSignOut} actions={<>
+  // Escape or a tap outside must not sign the user out: only the buttons decide.
+  return <Dialog title="別のアカウントの記録があります" dismissable={false} onDismiss={onSignOut} actions={<>
     <button type="button" className="text-button" onClick={onSignOut}>ログアウト</button>
     <button type="button" className="text-button danger" onClick={() => setConfirmReplace(true)}>記録を削除して切り替える</button>
     <button type="button" className="text-button" onClick={onMerge}>このアカウントに保存</button>
@@ -1516,6 +1542,9 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
   const lastAcceptedFixRef = useRef<{ timestamp: number; accuracyMeters: number } | undefined>(undefined);
   const lastLoggedRef = useRef<{ receivedAt: number; event: LifeEvent } | undefined>(undefined);
   const syncInFlightRef = useRef(false);
+  // A change made during a sync sets this so its upload is not deferred to the
+  // next periodic pass (up to five minutes).
+  const syncAgainRef = useRef(false);
   const lastSyncAttemptRef = useRef<{ accountId: string; at: number } | undefined>(undefined);
   const lastPullAtRef = useRef<{ accountId: string; at: number } | undefined>(undefined);
   const photoPreviewsRef = useRef(photoPreviews);
@@ -1674,6 +1703,8 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
     const missing = visiblePhotosRef.current.filter((event) => !photoPreviewsRef.current.has(event.id) && !attempted.has(event.id));
     if (!missing.length) return;
     missing.forEach((event) => attempted.add(event.id));
+    // Leaving the day stops its downloads instead of letting them finish unseen.
+    const controller = new AbortController();
     const settled = new Set<string>();
     const publish = (loaded: { id: string; blob?: Blob }[]) => {
       if (cancelled) return;
@@ -1695,11 +1726,12 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
       if (!previewAccountId) { publish(remote.map((event) => ({ id: event.id }))); return; }
       for (let index = 0; index < remote.length && !cancelled; index += REMOTE_PREVIEW_CONCURRENCY) {
         publish(await Promise.all(remote.slice(index, index + REMOTE_PREVIEW_CONCURRENCY)
-          .map(async (event) => ({ id: event.id, blob: await loadRemotePhotoPreview(event.id).catch(() => undefined) }))));
+          .map(async (event) => ({ id: event.id, blob: await loadRemotePhotoPreview(event.id, controller.signal).catch(() => undefined) }))));
       }
     })();
     return () => {
       cancelled = true;
+      controller.abort();
       // Records not finished before cancellation are tried again next time.
       missing.forEach((event) => { if (!settled.has(event.id)) attempted.delete(event.id); });
     };
@@ -1725,7 +1757,10 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
 
   const syncNow = useCallback(async (force = false) => {
     if (!accountId || ownership !== "owned") return;
-    if (syncInFlightRef.current) return;
+    if (syncInFlightRef.current) {
+      if (force) syncAgainRef.current = true;
+      return;
+    }
     const now = Date.now();
     const lastAttempt = lastSyncAttemptRef.current;
     // A local change, "今すぐ" or the tab becoming visible syncs right away;
@@ -1795,6 +1830,11 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
       setSyncState(SYNC_STATUS_TEXT.offline);
     } finally {
       syncInFlightRef.current = false;
+      // Run again for a change that arrived while this pass was uploading.
+      if (syncAgainRef.current) {
+        syncAgainRef.current = false;
+        void syncNow(true);
+      }
     }
   // forgetPreviews only touches refs and stable setters.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1895,24 +1935,31 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
 
         const lastLogged = lastLoggedRef.current;
         const intervalMs = (captureModeRef.current === "stationary" ? STATIONARY_INTERVAL_SECONDS : NORMAL_INTERVAL_SECONDS) * 1000;
-        const withinInterval = lastLogged !== undefined && receivedAt - lastLogged.receivedAt < intervalMs;
-        const improvesAccuracy = withinInterval && lastLogged.event.accuracyMeters !== undefined && accuracyMeters !== null
-          && accuracyMeters < lastLogged.event.accuracyMeters * 0.75 && receivedAt - lastLogged.receivedAt <= 2_000;
-        if (withinInterval && !improvesAccuracy && !sameFixWithBetterAccuracy) {
+        const decision = captureDecision({
+          receivedAt,
+          intervalMs,
+          accuracyMeters,
+          sameFixWithBetterAccuracy,
+          last: lastLogged ? { receivedAt: lastLogged.receivedAt, accuracyMeters: lastLogged.event.accuracyMeters } : undefined,
+        });
+        if (!decision.log) {
           sampleInFlight = false;
           setCaptureStatus("通常10秒／静止時5分で記録中");
           scheduleNext(nextMode === "stationary" ? STATIONARY_INTERVAL_SECONDS * 1000 : NORMAL_INTERVAL_SECONDS * 1000);
           return;
         }
         const event: LifeEvent = {
-          id: withinInterval && lastLogged ? lastLogged.event.id : crypto.randomUUID(),
+          id: decision.reuseId && lastLogged ? lastLogged.event.id : crypto.randomUUID(),
           startedAt: new Date(fixTimestamp).toISOString(),
           ...location,
           photoCount: 0,
           source: "location",
           updatedAt: new Date().toISOString(),
         };
-        lastLoggedRef.current = { receivedAt: lastLogged?.receivedAt ?? receivedAt, event };
+        // A new record starts the next interval from this sample; only an
+        // accuracy improvement of the same record keeps its original time, so
+        // the 2-second improvement window cannot extend indefinitely.
+        lastLoggedRef.current = { receivedAt: decision.reuseId && lastLogged ? lastLogged.receivedAt : receivedAt, event };
         void commit(() => putLocalEvents(storageId, [event]), true);
         sampleInFlight = false;
         setCaptureStatus("通常10秒／静止時5分で記録中");
@@ -2220,11 +2267,19 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
 export function App() {
   const { data: session, isPending } = authClient.useSession();
   const [showAuth, setShowAuth] = useState(false);
+  // Show the loading screen only until the first session result. Better Auth
+  // reports isPending again on every refetch (window focus, reconnect, another
+  // tab), and returning the loading screen then would unmount the screen the
+  // user is on and lose its state.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!isPending) setReady(true);
+  }, [isPending]);
   useEffect(() => {
     if (session) setShowAuth(false);
   }, [session]);
   const closeAuth = useCallback(() => setShowAuth(false), []);
-  if (isPending) return <main className="loading-screen"><Spinner size={32}/></main>;
+  if (!ready) return <main className="loading-screen"><Spinner size={32}/></main>;
   // Auth sits on top so closing it returns to the same screen and day.
   return <>
     <Home key={session?.user.id ?? "device"} user={session ? { id: session.user.id, email: session.user.email } : undefined} onOpenAuth={() => setShowAuth(true)}/>

@@ -148,11 +148,17 @@ object ApiClient {
         val deleted = meta?.optJSONArray("deletions")
         fun text(name: String) = meta?.let { if (it.isNull(name)) null else it.optString(name).takeIf(String::isNotBlank) }
         EventPage(
-            events = List(values.length()) { decodeEvent(values.getJSONObject(it)) },
+            // One record the client cannot read must not fail the whole page
+            // and stall the cursor for every other record.
+            events = (0 until values.length()).mapNotNull { index ->
+                runCatching { decodeEvent(values.getJSONObject(index)) }.getOrNull()
+            },
             // Only records deleted one by one are listed; "delete everything"
             // on another device never removes this device's records.
-            deletions = List(deleted?.length() ?: 0) { index ->
-                deleted!!.getJSONObject(index).let { RemoteDeletion(it.getString("id"), it.optLong("deletedAt")) }
+            deletions = (0 until (deleted?.length() ?: 0)).mapNotNull { index ->
+                val item = deleted?.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optString("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+                RemoteDeletion(id, item.optLong("deletedAt"))
             },
             cursor = SyncCursor.parse(text("cursor")),
             nextPage = text("nextPage"),

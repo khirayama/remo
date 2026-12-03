@@ -287,6 +287,9 @@ private struct TrackerHomeView: View {
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
     /// Only the selected day is kept in memory; it is read again whenever the stored records change.
     @State private var dayRecords: (date: Date, logs: [LogEntry])?
+    /// Bumped whenever `dayRecords` is replaced, so the timeline rebuilds from
+    /// a cheap key instead of comparing every record on each body evaluation.
+    @State private var logsRevision = 0
     @State private var selectedLog: LogEntry?
     @State private var showingSettings = false
     @State private var locationAccess = LocationAccess.current
@@ -308,6 +311,9 @@ private struct TrackerHomeView: View {
     @State private var exportEndDate = Calendar.current.startOfDay(for: Date())
     @State private var syncInFlight = false
     @State private var syncQueued = false
+    // A forced request made while a sync runs must stay forced when it is rerun,
+    // or the five-minute throttle would drop it.
+    @State private var syncQueuedForce = false
     @State private var lastSyncAttemptAt: Date?
     @State private var lastPullAt: Date?
     @State private var lastBackupAt: Date? = UserDefaults.standard.object(forKey: "remo.last-backup-at") as? Date
@@ -335,6 +341,7 @@ private struct TrackerHomeView: View {
                 date: $selectedDate,
                 logs: dayRecords?.logs ?? [],
                 logsDate: dayRecords?.date,
+                logsRevision: logsRevision,
                 assetIndex: photoLibrary.assetIndex,
                 // Another day's sleep is not shown while the selected day is being read.
                 sleep: daySleep.flatMap { $0.date == selectedDate ? $0.sessions : nil } ?? [],
@@ -391,6 +398,7 @@ private struct TrackerHomeView: View {
             let logs = await Task.detached(priority: .userInitiated) { database.entries(onDayOf: date) }.value
             guard !Task.isCancelled else { return }
             dayRecords = (date, logs)
+            logsRevision += 1
         }
         .onChange(of: photoLibrary.status) { _, _ in Task { await indexPhotos() } }
         .onReceive(photoLibrary.$revision.dropFirst()) { _ in Task { await indexPhotos() } }
@@ -655,14 +663,23 @@ private struct TrackerHomeView: View {
         if !force, let lastSyncAttemptAt, now.timeIntervalSince(lastSyncAttemptAt) < 5 * 60 {
             return
         }
-        guard !syncInFlight else { syncQueued = true; return }
+        guard !syncInFlight else {
+            syncQueued = true
+            syncQueuedForce = syncQueuedForce || force
+            return
+        }
         lastSyncAttemptAt = now
         let shouldPull = force || (lastPullAt.map { now.timeIntervalSince($0) >= 2 * 60 } ?? true)
         syncInFlight = true
         syncStatus = "バックアップ中…"
         defer {
             syncInFlight = false
-            if syncQueued { syncQueued = false; Task { await sync() } }
+            if syncQueued {
+                syncQueued = false
+                let queuedForce = syncQueuedForce
+                syncQueuedForce = false
+                Task { await sync(force: queuedForce) }
+            }
         }
         do {
             switch try await BackupCoordinator.shared.synchronize(pull: shouldPull, database: store.database) {
@@ -980,6 +997,16 @@ enum TimelineImport {
         return formatter
     }()
     private static let ISO8601 = ISO8601DateFormatter()
+    /// Imported times outside this range (1900-2100) are rejected: a value
+    /// outside Int64's range would otherwise trap when exported to milliseconds.
+    private static let minimumTimestamp: TimeInterval = -2_208_988_800
+    private static let maximumTimestamp: TimeInterval = 4_102_444_800
+
+    private static func int64(_ value: Any?) -> Int64? {
+        guard let double = number(value)?.doubleValue, double.isFinite,
+              double >= Double(Int64.min), double <= Double(Int64.max) else { return nil }
+        return Int64(double.rounded())
+    }
 
     static func decode(data: Data, importedAt: Date = Date()) throws -> [LogEntry] {
         try decodeDocument(data: data, importedAt: importedAt).entries
@@ -1067,19 +1094,26 @@ enum TimelineImport {
             id: String(id.prefix(120)),
             kind: kind,
             startedAt: startedAt,
-            endedAt: endedAt,
-            createdAt: number(raw["createdAt"]).map { Int64($0.doubleValue.rounded()) } ?? TimelineCorrection.now,
+            // A correction covers at most a day, like the API and the other apps.
+            endedAt: min(endedAt, startedAt.addingTimeInterval(maxCorrectionSpan)),
+            createdAt: int64(raw["createdAt"]) ?? TimelineCorrection.now,
             source: TimelineCorrectionSource(rawValue: raw["source"] as? String ?? "") ?? .app,
             deleted: raw["deleted"] as? Bool ?? false,
         )
     }
 
     private static func date(_ value: Any?) -> Date? {
+        let parsed: Date?
         if let text = value as? String {
-            return fractionalISO8601.date(from: text) ?? ISO8601.date(from: text)
+            parsed = fractionalISO8601.date(from: text) ?? ISO8601.date(from: text)
+        } else if let numeric = number(value)?.doubleValue, numeric.isFinite {
+            parsed = Date(timeIntervalSince1970: abs(numeric) < 10_000_000_000 ? numeric : numeric / 1_000)
+        } else {
+            parsed = nil
         }
-        guard let numeric = number(value)?.doubleValue, numeric.isFinite else { return nil }
-        return Date(timeIntervalSince1970: abs(numeric) < 10_000_000_000 ? numeric : numeric / 1_000)
+        guard let parsed, parsed.timeIntervalSince1970 >= minimumTimestamp,
+              parsed.timeIntervalSince1970 <= maximumTimestamp else { return nil }
+        return parsed
     }
 
     private static func coordinates(_ latitude: Any?, _ longitude: Any?) -> CLLocationCoordinate2D? {

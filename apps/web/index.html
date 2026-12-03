@@ -7,6 +7,12 @@
     <meta name="theme-color" content="#0f1512" media="(prefers-color-scheme: dark)" />
     <meta name="description" content="設定した間隔の位置情報と写真を、日付ごとの地図Timelineにまとめるアプリ。" />
     <link rel="icon" type="image/svg+xml" href="/remo-logo.svg" />
+    <!-- Loaded here rather than with a CSS @import so the fonts and the app
+         stylesheet are fetched in parallel; display=swap keeps text visible
+         while they arrive. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&family=Roboto:wght@400;500;600;700&display=swap" />
     <meta name="color-scheme" content="light dark" />
     <title>Remo — Your life, remembered</title>
   </head>

@@ -8,6 +8,8 @@ const escapeStack: { current: () => void }[] = [];
 if (typeof window !== "undefined") {
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !escapeStack.length) return;
+    // Escape during IME composition cancels the conversion, not the overlay.
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     event.preventDefault();
     escapeStack[escapeStack.length - 1].current();
   });
@@ -19,7 +21,10 @@ export function useEscape(onEscape: () => void) {
   useEffect(() => {
     const entry = { current: () => handler.current() };
     escapeStack.push(entry);
-    return () => { escapeStack.splice(escapeStack.indexOf(entry), 1); };
+    return () => {
+      const index = escapeStack.indexOf(entry);
+      if (index >= 0) escapeStack.splice(index, 1);
+    };
   }, []);
 }
 

@@ -130,10 +130,17 @@ class AutomaticCaptureService : Service(), SensorEventListener {
         if (!hasLocationPermission()) {
             diagnose("service_stop", mapOf("reason" to "no_location_permission"))
             preferences(this).edit { putBoolean(KEY_ENABLED, false) }
+            // The service may have been started with startForegroundService().
+            // Post a notification before stopping, or the platform treats the
+            // missing startForeground() as a failure (ANR/RemoteServiceException).
+            startForegroundWithCurrentMode()
+            stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
         if (!isEnabled(this)) {
+            startForegroundWithCurrentMode()
+            stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -905,7 +912,16 @@ class AutomaticCaptureService : Service(), SensorEventListener {
         fun setEnabled(context: Context, enabled: Boolean) {
             preferences(context).edit { putBoolean(KEY_ENABLED, enabled) }
             val intent = Intent(context, AutomaticCaptureService::class.java)
-            if (enabled) ContextCompat.startForegroundService(context, intent) else context.stopService(intent)
+            if (!enabled) {
+                context.stopService(intent)
+                return
+            }
+            // A location foreground service started without the permission is
+            // refused by the system before it can call startForeground, which
+            // shows up as a missing startForeground (ANR/RemoteServiceException).
+            val permitted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (permitted) ContextCompat.startForegroundService(context, intent)
         }
 
         private fun Float.formatForReason(): String = "%.1f".format(Locale.US, this)
