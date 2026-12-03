@@ -263,7 +263,7 @@ internal fun TimelineSheetContent(
         }
     }
     // Resolve stay names once per day so rows and the places section agree.
-    LaunchedEffect(timeline) {
+    LaunchedEffect(timeline, placeLabelRevision) {
         timeline.activities.filter { it.kind == TimelineActivityKind.STAY }.forEach { stay ->
             val coordinate = stay.coordinate ?: return@forEach
             if (stay.id !in placeLabels) resolveStayPlaceLabel(context, coordinate)?.let { onLabel(stay.id, it) }
@@ -697,7 +697,7 @@ private fun LazyListScope.stayPlacesSection(
 private fun StayPlaceRow(place: StayPlace, resolvedLabel: StayPlaceLabel?, onLabel: (StayPlaceLabel) -> Unit, onClick: () -> Unit) {
     val context = LocalContext.current
     // Lazily resolved, so only places scrolled into view hit the geocoder.
-    LaunchedEffect(place.id, place.coordinate) {
+    LaunchedEffect(place.id, place.coordinate, placeLabelRevision) {
         if (resolvedLabel == null) resolveStayPlaceLabel(context, place.coordinate)?.let(onLabel)
     }
     val label = resolvedLabel.named(place.coordinate)

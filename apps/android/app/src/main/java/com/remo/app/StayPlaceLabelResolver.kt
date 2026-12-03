@@ -2,22 +2,40 @@ package com.remo.app
 
 import android.content.Context
 import android.location.Geocoder
+import android.net.ConnectivityManager
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import com.google.android.gms.maps.model.LatLng
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.text.Normalizer
 import java.util.Locale
-import android.os.SystemClock
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 
 private data class CachedPlaceLabel(val label: StayPlaceLabel?, val expiresAt: Long)
 private val labelMutex = Mutex()
 private val labelCache = object : LinkedHashMap<String, CachedPlaceLabel>(256, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedPlaceLabel>): Boolean = size > 256
 }
+
+/** Bumped when failed lookups become worth retrying, so visible rows resolve again. */
+internal var placeLabelRevision by mutableIntStateOf(0)
+    private set
+
+/** Clears failed lookups so the next display retries them after connectivity returns. */
+internal suspend fun invalidatePlaceLabelFailures() {
+    labelMutex.withLock {
+        labelCache.entries.removeAll { it.value.label == null }
+    }
+    placeLabelRevision++
+}
+
+/** Coordinates this close (~11 m) share a label, like the photo grouping does. */
+internal fun placeLabelCacheKey(locale: Locale, latitude: Double, longitude: Double): String =
+    "${locale.language}|${String.format(Locale.US, "%.4f,%.4f", latitude, longitude)}"
 
 data class StayPlaceLabel(
     val placeName: String?,
@@ -43,8 +61,11 @@ fun StayPlaceLabel?.named(coordinate: LatLng): StayPlaceLabel? {
 /** Resolve labels locally through the device's configured geocoder. */
 @Suppress("DEPRECATION")
 suspend fun resolveStayPlaceLabel(context: Context, coordinate: LatLng): StayPlaceLabel? = withContext(Dispatchers.IO) {
+    // The geocoder needs the network. Skip the request while offline instead of
+    // waiting for a timeout on every visible row.
+    if (!context.getSystemService(ConnectivityManager::class.java).isOnline()) return@withContext null
     labelMutex.withLock {
-        val key = "${Locale.getDefault()}|${coordinate.latitude}|${coordinate.longitude}"
+        val key = placeLabelCacheKey(Locale.getDefault(), coordinate.latitude, coordinate.longitude)
         val now = SystemClock.elapsedRealtime()
         labelCache[key]?.takeIf { it.expiresAt > now }?.let { return@withLock it.label }
         val label = lookupStayPlaceLabel(context, coordinate)

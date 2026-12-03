@@ -340,7 +340,7 @@ private fun PeriodSelector(period: PlacePeriod, onChange: (PlacePeriod) -> Unit)
 private fun AllTimePlaceRow(place: AllTimeStayPlace, resolvedLabel: StayPlaceLabel?, selected: Boolean, onLabel: (StayPlaceLabel) -> Unit, onClick: () -> Unit) {
     val context = LocalContext.current
     // Lazily resolved, so only places scrolled into view hit the geocoder.
-    LaunchedEffect(place.id) {
+    LaunchedEffect(place.id, placeLabelRevision) {
         if (resolvedLabel == null) resolveStayPlaceLabel(context, place.coordinate)?.let(onLabel)
     }
     val label = resolvedLabel.named(place.coordinate)

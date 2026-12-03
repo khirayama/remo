@@ -149,19 +149,36 @@ final class StayPlaceLabelResolver: ObservableObject {
     /// Keyed by `StayPlace.id` and by every visit's `StayCluster.id`.
     @Published private(set) var labels: [String: StayPlaceLabel] = [:]
     private static var cache: [String: StayPlaceLabel] = [:]
+    /// Offline lookups fail without an answer; don't retry every row for a minute.
+    private static var failureGate = GeocodeFailureGate()
 
     /// One place's label, shared with the per-day cache; used by lazily shown rows.
     static func label(for coordinate: CLLocationCoordinate2D) async -> StayPlaceLabel? {
-        // A name the user gave to the place replaces the geocoder's.
+        // A name the user gave to the place replaces the geocoder's, and still
+        // shows while offline because it is stored on the device.
         NamedPlaces.shared.label(await geocoded(coordinate), at: coordinate)
+    }
+
+    /// Lets the next display retry the places the geocoder could not name offline.
+    static func invalidateFailures() {
+        failureGate.reset()
     }
 
     private static func geocoded(_ coordinate: CLLocationCoordinate2D) async -> StayPlaceLabel? {
         let key = String(format: "%.4f,%.4f", coordinate.latitude, coordinate.longitude)
         if let cached = cache[key] { return cached }
+        // CLGeocoder needs the network. Skip the request entirely while offline
+        // so a row does not wait for a timeout.
+        guard ConnectivityMonitor.shared.isOnline else { return nil }
+        let now = Date()
+        guard failureGate.shouldAttempt(key, now: now) else { return nil }
         let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
         guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location, preferredLocale: RemoFormat.locale).first,
-              let label = stayPlaceLabel(placemark) else { return nil }
+              let label = stayPlaceLabel(placemark) else {
+            failureGate.recordFailure(key, now: Date())
+            return nil
+        }
+        failureGate.recordSuccess(key)
         cache[key] = label
         return label
     }
@@ -305,6 +322,7 @@ private struct TrackerHomeView: View {
     @State private var confirmingReplace = false
     @State private var showingIntro = !UserDefaults.standard.bool(forKey: introShownKey) && CLLocationManager().authorizationStatus == .notDetermined
     @StateObject private var stayIndex = StayIndexStore()
+    @StateObject private var connectivity = ConnectivityMonitor.shared
 
     private static let introShownKey = "remo.intro.shown"
     private var canLocate: Bool { locationAccess != .none }
@@ -322,6 +340,7 @@ private struct TrackerHomeView: View {
                 sleep: daySleep.flatMap { $0.date == selectedDate ? $0.sessions : nil } ?? [],
                 sleepMoments: daySleep.flatMap { $0.date == selectedDate ? $0.moments : nil } ?? [],
                 isCapturing: capturing,
+                isOnline: connectivity.isOnline,
                 canLocate: canLocate,
                 onEditPhoto: { selectedLog = $0 },
                 onOpenSettings: { withAnimation(.easeOut(duration: 0.25)) { showingSettings = true } },
@@ -348,6 +367,7 @@ private struct TrackerHomeView: View {
             if !Task.isCancelled { status = nil }
         }
         .task {
+            connectivity.start()
             // The system prompts appear without context of their own: on a first
             // launch the intro explains them and starts recording from there.
             if !showingIntro { automaticCapture.startIfPossible(); photoLibrary.requestAccess() }
@@ -493,7 +513,7 @@ private struct TrackerHomeView: View {
     private let sessionExpiredStatus = "再ログインが必要です"
 
     private var settingsState: SettingsState {
-        SettingsState(autoCapture: capturing, locationAccess: locationAccess, photoAccess: photoLibrary.hasAccess, sleepAccess: sleepAccess, syncStatus: syncStatus, lastBackupAt: lastBackupAt, rejectedRecords: rejectedRecords, email: auth.phase == .signedIn ? auth.user.flatMap { $0.email.isEmpty ? nil : $0.email } ?? "ログイン中" : nil)
+        SettingsState(autoCapture: capturing, isOnline: connectivity.isOnline, locationAccess: locationAccess, photoAccess: photoLibrary.hasAccess, sleepAccess: sleepAccess, syncStatus: syncStatus, lastBackupAt: lastBackupAt, rejectedRecords: rejectedRecords, email: auth.phase == .signedIn ? auth.user.flatMap { $0.email.isEmpty ? nil : $0.email } ?? "ログイン中" : nil)
     }
 
     private var settingsActions: SettingsActions {

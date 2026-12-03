@@ -41,6 +41,8 @@ struct TimelineHomeView: View {
     /// Bedtimes and wake-ups on `date`, including tonight's bedtime.
     let sleepMoments: [SleepMoment]
     let isCapturing: Bool
+    /// Recording continues offline; this only changes what the pill says.
+    let isOnline: Bool
     let canLocate: Bool
     let onEditPhoto: (LogEntry) -> Void
     let onOpenSettings: () -> Void
@@ -78,6 +80,8 @@ struct TimelineHomeView: View {
     @State private var selectedPlaceID: String?
     @State private var allPlaceLabels: [String: StayPlaceLabel] = [:]
     @State private var allPlacesCamera = AllPlacesCamera()
+    /// Bumped when the network returns so lazily resolved rows retry.
+    @State private var labelRevision = 0
 
     private var loaded: Bool { loadedDate == date }
 
@@ -222,6 +226,14 @@ struct TimelineHomeView: View {
             allPlaceLabels = [:]
             Task { await placeResolver.resolve(snapshot.stayPlaces) }
         }
+        // Place names need the network. Retry the ones that failed offline as
+        // soon as it is back, instead of waiting for the next day to be opened.
+        .onReceive(NotificationCenter.default.publisher(for: .remoConnectivityRestored)) { _ in
+            StayPlaceLabelResolver.invalidateFailures()
+            allPlaceLabels = [:]
+            labelRevision += 1
+            Task { await placeResolver.resolve(snapshot.stayPlaces) }
+        }
         // A camera request belongs to the map it was made on.
         .onChange(of: mode) { _, _ in
             cameraRequest = nil
@@ -299,7 +311,7 @@ struct TimelineHomeView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     MapControlButton(systemName: "gearshape", label: "設定", action: onOpenSettings)
-                    RecordingPill(recording: isCapturing, action: onOpenSettings)
+                    RecordingPill(recording: isCapturing, online: isOnline, action: onOpenSettings)
                 }
                 ModeToggle(mode: $mode)
             }
@@ -353,6 +365,7 @@ struct TimelineHomeView: View {
                     places: places ?? [],
                     selectedPlaceID: selectedPlaceID,
                     labels: $allPlaceLabels,
+                    labelRevision: labelRevision,
                     expanded: expanded,
                     bottomPadding: safeBottom + 24,
                     onSelect: { place in
@@ -525,13 +538,14 @@ private struct ReplayBar: View {
 
 private struct RecordingPill: View {
     let recording: Bool
+    let online: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Circle().fill(recording ? RemoStyle.mint : RemoStyle.outlineStrong).frame(width: 8, height: 8)
-                Text(recording ? "記録中" : "記録を停止中").font(RemoFont.labelLarge).foregroundStyle(RemoStyle.ink)
+                Text(CaptureStatusText.pill(isRecording: recording, isOnline: online)).font(RemoFont.labelLarge).foregroundStyle(RemoStyle.ink)
             }
             .padding(.leading, 12)
             .padding(.trailing, 14)
@@ -1564,6 +1578,8 @@ private struct AllPlacesList: View {
     let places: [AllTimeStayPlace]
     let selectedPlaceID: String?
     @Binding var labels: [String: StayPlaceLabel]
+    /// Changes when connectivity returns, so failed lookups run again.
+    let labelRevision: Int
     let expanded: Bool
     let bottomPadding: CGFloat
     let onSelect: (AllTimeStayPlace) -> Void
@@ -1590,7 +1606,7 @@ private struct AllPlacesList: View {
                         .buttonStyle(RowButtonStyle())
                         .accessibilityHint("訪問履歴を表示")
                         // Lazily resolved, so only places scrolled into view hit the geocoder.
-                        .task(id: place.id) {
+                        .task(id: "\(place.id)@\(labelRevision)") {
                             guard labels[place.id] == nil, let label = await StayPlaceLabelResolver.label(for: place.coordinate) else { return }
                             labels[place.id] = label
                         }

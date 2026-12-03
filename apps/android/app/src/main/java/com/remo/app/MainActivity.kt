@@ -150,6 +150,15 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var selectedPlaceId by remember { mutableStateOf<String?>(null) }
     val savedAllPlacesCamera = remember { SavedCamera() }
     var autoCapture by remember { mutableStateOf(AutomaticCaptureService.isEnabled(context)) }
+    val online = rememberOnlineState()
+    var lastOnline by remember { mutableStateOf(online) }
+    LaunchedEffect(online) {
+        // Place names need the network; retry the ones that failed offline as
+        // soon as it is back so the visible timeline fills in. The initial
+        // composition is not a transition.
+        if (online && !lastOnline) invalidatePlaceLabelFailures()
+        lastOnline = online
+    }
     var locationAccess by remember { mutableStateOf(currentLocationAccess(context)) }
     var locationAccessRequestedAt by remember { mutableLongStateOf(0L) }
     var photoAccess by remember { mutableStateOf(PhotoLibrary.hasAnyAccess(context)) }
@@ -570,7 +579,18 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     Box(Modifier.fillMaxSize()) {
         if (showSettings) {
             SettingsScreen(
-                SettingsState(autoCapture, locationAccess, photoAccess, photoLocationAccess, sleepAccess.takeIf { sleepAvailable }, syncStatus, lastBackupAt, rejectedCount, user),
+                SettingsState(
+                    autoCapture = autoCapture,
+                    online = online,
+                    locationAccess = locationAccess,
+                    photoAccess = photoAccess,
+                    photoLocationAccess = photoLocationAccess,
+                    sleepAccess = sleepAccess.takeIf { sleepAvailable },
+                    syncStatus = syncStatus,
+                    lastBackupAt = lastBackupAt,
+                    rejectedCount = rejectedCount,
+                    user = user,
+                ),
                 SettingsActions(
                     onBack = { showSettings = false },
                     onCapture = ::requestLocation,
@@ -609,6 +629,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                 sleep = sleep,
                 sleepMoments = sleepMoments,
                 autoCapture = autoCapture,
+                online = online,
                 focus = mapFocusTarget,
                 corrections = corrections,
                 onDateChange = { selectedDate = it; mapFocusTarget = null },
@@ -790,6 +811,7 @@ private fun TimelineHome(
     sleep: List<SleepSession>,
     sleepMoments: List<SleepMoment>,
     autoCapture: Boolean,
+    online: Boolean,
     focus: TimelineMapFocus?,
     corrections: List<TimelineCorrection>,
     onDateChange: (String) -> Unit,
@@ -885,7 +907,7 @@ private fun TimelineHome(
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         MapControlButton(Icons.Outlined.Settings, "設定", onClick = onOpenSettings)
-                        RecordingPill(autoCapture, onOpenSettings)
+                        RecordingPill(autoCapture, online, onOpenSettings)
                     }
                     ModeToggle(mode, onModeChange)
                 }
@@ -925,11 +947,11 @@ private const val SLEEP_LOOKAHEAD_MS = 24 * 60 * 60 * 1000L
 private val MapTopInset = 112.dp
 
 @Composable
-private fun RecordingPill(recording: Boolean, onClick: () -> Unit) {
+private fun RecordingPill(recording: Boolean, online: Boolean, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = CircleShape, color = AppColors.surface, shadowElevation = 3.dp) {
         Row(Modifier.padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.size(8.dp).background(if (recording) AppColors.mint else AppColors.outlineStrong, CircleShape))
-            Text(if (recording) "記録中" else "記録を停止中", style = MaterialTheme.typography.labelLarge, color = AppColors.ink)
+            Text(CaptureStatusText.pill(recording, online), style = MaterialTheme.typography.labelLarge, color = AppColors.ink)
         }
     }
 }
