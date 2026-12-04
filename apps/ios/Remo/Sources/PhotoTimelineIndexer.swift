@@ -34,6 +34,12 @@ func stalePhotoDeletions(candidates: Set<String>, current: Set<String>, previous
     return StalePhotoDeletion(delete: candidates.union(confirmed), deferred: [])
 }
 
+/// "Delete everything" excludes the photos already taken by then: they are
+/// still in the library, and importing them again would undo the deletion.
+func isImportablePhoto(takenAt: Date, cutoff: Date?) -> Bool {
+    cutoff.map { takenAt > $0 } ?? true
+}
+
 @MainActor
 final class PhotoTimelineIndexer: ObservableObject {
     @Published private(set) var isIndexing = false
@@ -51,6 +57,20 @@ final class PhotoTimelineIndexer: ObservableObject {
     private(set) static var generation = 0
     /// The last scan held deletions back until another scan confirms them.
     static var hasDeferredDeletions: Bool { !deferredStale.isEmpty }
+
+    /// Changes whenever the assignments are thrown away; a scan that started before must not write.
+    private(set) static var deletionGeneration = 0
+    private static let cutoffKey = "remo.photos.cutoff"
+
+    /// Kept outside the photo index, which "delete everything" empties. Only a
+    /// later "delete everything" moves it.
+    static func photoCutoff(defaults: UserDefaults = .standard) -> Date? {
+        defaults.object(forKey: cutoffKey) as? Date
+    }
+
+    static func excludePhotos(takenUpTo date: Date, defaults: UserDefaults = .standard) {
+        defaults.set(date, forKey: cutoffKey)
+    }
 
     init(index: PhotoIndexDatabase = .shared) {
         self.index = index
@@ -89,20 +109,26 @@ final class PhotoTimelineIndexer: ObservableObject {
         if !archive.restored.isEmpty { index.removeArchived(assetIDs: Array(archive.restored.keys)) }
         index.archive(archive.added)
 
+        let cutoff = Self.photoCutoff()
+        let generation = Self.deletionGeneration
         var photos: [GroupablePhoto] = []
         photos.reserveCapacity(assets.count + archive.archived.count)
         for asset in assets {
-            if Task.isCancelled { return PhotoImportResult(entries: []) }
+            if Task.isCancelled || generation != Self.deletionGeneration { return PhotoImportResult(entries: []) }
             let id = asset.localIdentifier
             // An asset restored from Recently Deleted keeps the record it had
             // while it was archived.
-            photos.append(Self.groupable(asset, previousEventID: previous[id]?.eventID ?? archive.restored[id], previousTakenAt: previous[id]?.takenAt))
+            let photo = Self.groupable(asset, previousEventID: previous[id]?.eventID ?? archive.restored[id], previousTakenAt: previous[id]?.takenAt)
+            if isImportablePhoto(takenAt: photo.takenAt, cutoff: cutoff) { photos.append(photo) }
             progress += 1
             if progress.isMultiple(of: 500) {
                 status = "写真をタイムラインに追加中… (\(progress))/\(total)"
                 await Task.yield()
             }
         }
+        // The scan yields while it reads the library; a deletion can run then.
+        guard generation == Self.deletionGeneration else { return PhotoImportResult(entries: []) }
+        let importedCount = photos.count
         // Archived photos group exactly like library photos, so their record
         // keeps the same id, start time, location and count.
         for photo in archive.archived.values {
@@ -143,7 +169,7 @@ final class PhotoTimelineIndexer: ObservableObject {
             Self.generation += 1
         }
         Self.assignments = assigned
-        status = "\(assets.count)件（写真と動画）をタイムラインに追加しました"
+        status = "\(importedCount)件（写真と動画）をタイムラインに追加しました"
         var inherited: [String: String] = [:]
         for group in groups { if let origin = group.inheritsFrom { inherited[group.eventID] = origin } }
         return PhotoImportResult(entries: entries, staleEventIDs: deletion.delete, inheritedCorrections: inherited)
@@ -172,6 +198,7 @@ final class PhotoTimelineIndexer: ObservableObject {
         assignments = [:]
         deferredStale = []
         generation += 1
+        deletionGeneration += 1
         PhotoIndexDatabase.shared.clear()
     }
 }

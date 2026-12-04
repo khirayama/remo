@@ -274,9 +274,16 @@ final class LogDatabase: @unchecked Sendable {
         }
     }
 
-    /// Records the backup cannot hold.
+    /// Records, places and corrections the backup cannot hold. A place or
+    /// correction counts only in the epoch it was refused in: for another
+    /// account it is waiting to be sent again.
     func rejectedCount() -> Int {
-        read(0) { try $0.query("SELECT COUNT(*) FROM entries WHERE upload_rejected = 1") { $0.integer(0) }.first.map(Int.init) ?? 0 }
+        read(0) { connection in
+            try connection.query(
+                "SELECT (SELECT COUNT(*) FROM entries WHERE upload_rejected = 1) + (SELECT COUNT(*) FROM places WHERE refused_epoch = ?1) + (SELECT COUNT(*) FROM corrections WHERE refused_epoch = ?1)",
+                [.integer(self.epoch)],
+            ) { $0.integer(0) }.first.map(Int.init) ?? 0
+        }
     }
 
     /// The ids of records the server refused; their previews are not uploaded.
@@ -414,10 +421,13 @@ final class LogDatabase: @unchecked Sendable {
         read([]) { try $0.query("SELECT \(Self.placeColumns) FROM places WHERE synced_epoch < ?", [.integer(self.epoch)], row: Self.place) }
     }
 
-    func markPlacesSynced(_ sent: [NamedPlace]) {
+    /// Marks sent places as handled, unless they were edited while the request
+    /// was in flight. One the server `refused` is not sent again either, and is
+    /// counted as not backed up until it changes here.
+    func markPlacesSynced(_ sent: [NamedPlace], refused: Set<String> = []) {
         guard !sent.isEmpty else { return }
         write { connection in
-            try connection.run("UPDATE places SET synced_epoch = ? WHERE id = ? AND updated_at = ?", sent.map { [.integer(self.epoch), .text($0.id), .real($0.updatedAt.timeIntervalSince1970)] })
+            try connection.run("UPDATE places SET synced_epoch = ?, refused_epoch = ? WHERE id = ? AND updated_at = ?", sent.map { [.integer(self.epoch), refused.contains($0.id) ? .integer(self.epoch) : .null, .text($0.id), .real($0.updatedAt.timeIntervalSince1970)] })
             return false
         }
     }
@@ -487,7 +497,7 @@ final class LogDatabase: @unchecked Sendable {
     func deleteCorrection(id: String) {
         write { connection in
             guard let correction = try Self.correction(connection, id: id), !correction.deleted else { return false }
-            try connection.run("UPDATE corrections SET deleted = 1, synced_epoch = 0 WHERE id = ?", [.text(id)])
+            try connection.run("UPDATE corrections SET deleted = 1, synced_epoch = 0, refused_epoch = NULL WHERE id = ?", [.text(id)])
             try self.markCorrectionDays(connection, from: correction.startedAt, to: correction.endedAt)
             return true
         }
@@ -513,10 +523,11 @@ final class LogDatabase: @unchecked Sendable {
         read([]) { try $0.query("SELECT \(Self.correctionColumns) FROM corrections WHERE synced_epoch < ? LIMIT ?", [.integer(self.epoch), .integer(Int64(limit))], row: Self.correction) }
     }
 
-    func markCorrectionsSynced(_ sent: [TimelineCorrection]) {
+    /// Like `markPlacesSynced`.
+    func markCorrectionsSynced(_ sent: [TimelineCorrection], refused: Set<String> = []) {
         guard !sent.isEmpty else { return }
         write { connection in
-            try connection.run("UPDATE corrections SET synced_epoch = ? WHERE id = ? AND deleted = ?", sent.map { [.integer(self.epoch), .text($0.id), .integer($0.deleted ? 1 : 0)] })
+            try connection.run("UPDATE corrections SET synced_epoch = ?, refused_epoch = ? WHERE id = ? AND deleted = ?", sent.map { [.integer(self.epoch), refused.contains($0.id) ? .integer(self.epoch) : .null, .text($0.id), .integer($0.deleted ? 1 : 0)] })
             return false
         }
     }
@@ -530,7 +541,7 @@ final class LogDatabase: @unchecked Sendable {
             for remote in corrections {
                 if let local = try Self.correction(connection, id: remote.id) {
                     guard remote.deleted, !local.deleted else { continue }
-                    try connection.run("UPDATE corrections SET deleted = 1, synced_epoch = ? WHERE id = ?", [.integer(self.epoch), .text(remote.id)])
+                    try connection.run("UPDATE corrections SET deleted = 1, synced_epoch = ?, refused_epoch = NULL WHERE id = ?", [.integer(self.epoch), .text(remote.id)])
                     try self.markCorrectionDays(connection, from: local.startedAt, to: local.endedAt)
                     changed = true
                     continue
@@ -800,6 +811,17 @@ final class LogDatabase: @unchecked Sendable {
                     ALTER TABLE entries ADD COLUMN upload_error TEXT;
                     CREATE INDEX IF NOT EXISTS entries_rejected ON entries(upload_rejected);
                     PRAGMA user_version = 4;
+                    """)
+            }
+        }
+        if version < 5 {
+            // A place or correction the server refused keeps the epoch it was
+            // refused in. Writing the row again clears it.
+            try connection.transaction {
+                try connection.execute("""
+                    ALTER TABLE places ADD COLUMN refused_epoch INTEGER;
+                    ALTER TABLE corrections ADD COLUMN refused_epoch INTEGER;
+                    PRAGMA user_version = 5;
                     """)
             }
         }
