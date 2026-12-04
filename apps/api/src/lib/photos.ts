@@ -198,7 +198,8 @@ photoRoutes.put("/photos/:eventId", async (c) => {
     const group = stale.slice(index, index + 50);
     const placeholders = group.map((_, offset) => `?${offset + 3}`).join(", ");
     // The rows go first: once they are gone the images are no longer listed.
-    // The images are queued in the same transaction.
+    // The record is queued in the same transaction, once for all its dropped
+    // images: the cleanup job keeps every image photo_preview still lists.
     await c.env.DB.batch([
       c.env.DB.prepare(
         `UPDATE user_sync_state SET preview_count = MAX(0, preview_count
@@ -207,7 +208,7 @@ photoRoutes.put("/photos/:eventId", async (c) => {
       ).bind(userId, eventId, ...group),
       c.env.DB.prepare(`DELETE FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 AND digest IN (${placeholders})`)
         .bind(userId, eventId, ...group),
-      ...group.map((digest) => queuePhotoCleanup(c.env.DB, key(userId, eventId, digest), removedAt)),
+      queuePhotoCleanup(c.env.DB, `${userId}/${eventId}/`, removedAt),
     ]);
   }
   return c.json({ data: { removed: stale.length } });
