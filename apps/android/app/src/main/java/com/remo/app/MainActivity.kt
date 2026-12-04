@@ -1,10 +1,13 @@
 package com.remo.app
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -164,13 +167,19 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var photoAccess by remember { mutableStateOf(PhotoLibrary.hasAnyAccess(context)) }
     var photoLocationAccess by remember { mutableStateOf(PhotoLibrary.hasMediaLocationAccess(context)) }
     var libraryPhotos by remember { mutableStateOf<List<LibraryPhoto>>(emptyList()) }
+    // The library [libraryPhotos] was read from; null until the first read.
+    var shownLibrary by remember { mutableStateOf<String?>(null) }
     val sleepAvailable = remember { SleepData.isAvailable(context) }
     var sleepAccess by remember { mutableStateOf(false) }
     var sleepRevision by remember { mutableIntStateOf(0) }
     var syncStatus by remember { mutableStateOf(if (user == null) "端末に保存済み" else "バックアップ待ち") }
     var lastBackupAt by remember { mutableStateOf<Long?>(BackupCoordinator.lastSuccessAt(context)) }
     // Read again after a sync, which is when the server can refuse a record.
-    val rejectedCount by produceState(0, store.revision, syncStatus) { value = store.rejectedCount() }
+    val rejectedCount by produceState(0, store.revision, syncStatus) { value = ignoringDatabaseError(value) { store.rejectedCount() + BackupCoordinator.rejectedExtraCount() } }
+    // The database could not be opened: nothing is stored, and the screen says so once.
+    var showingStorageError by remember { mutableStateOf(false) }
+    // Changes when the system time zone moves, so the selected day's boundaries are read again.
+    var timeZoneRevision by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showAccountDeletion by remember { mutableStateOf(false) }
@@ -247,14 +256,6 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         sleepAccess = SleepData.permission in granted
         if (!sleepAccess) status = "睡眠の表示にはヘルスコネクトでの許可が必要です"
     }
-    val photoPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        refreshPhotoState(context, scope) { access, locationAccess, photos ->
-            photoAccess = access
-            photoLocationAccess = locationAccess
-            libraryPhotos = photos
-            photoRevision += 1
-        }
-    }
 
     fun requestLocation() {
         val permissions = requiredLocationPermissions(context)
@@ -283,21 +284,34 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         locationAccessPermission.launch(permissions)
     }
 
+    fun refreshPhotos() {
+        photoAccess = PhotoLibrary.hasAnyAccess(context)
+        photoLocationAccess = PhotoLibrary.hasMediaLocationAccess(context)
+        scope.launch {
+            // Re-reading and re-scanning the whole library on every foreground
+            // is wasted work when nothing changed.
+            val library = PhotoLibrary.librarySignature(context)
+            if (library == shownLibrary && !PhotoLibrary.needsScan(context)) return@launch
+            refreshPhotoState(context, scope) { access, locationAccess, photos ->
+                photoAccess = access
+                photoLocationAccess = locationAccess
+                libraryPhotos = photos
+                shownLibrary = library
+                photoRevision += 1
+            }
+        }
+    }
+
+    val photoPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshPhotos()
+    }
+
     fun requestPhotos() {
         val missing = PhotoLibrary.missingPermissions(context)
         if (missing.isNotEmpty()) {
             photoPermission.launch(missing)
         } else {
             openAppSettings(context)
-        }
-    }
-
-    fun refreshPhotos() {
-        refreshPhotoState(context, scope) { access, locationAccess, photos ->
-            photoAccess = access
-            photoLocationAccess = locationAccess
-            libraryPhotos = photos
-            photoRevision += 1
         }
     }
 
@@ -357,6 +371,8 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
 
     suspend fun indexPhotos(syncAfter: Boolean = true) {
         if (!photoAccess) return
+        // The scan only reruns when the library changed (or was never scanned).
+        if (!PhotoLibrary.needsScan(context)) return
         // A scan started from the composition scope must not be cancelled by a
         // key change (that loses the newest change); queue one more instead.
         if (photoIndexing) {
@@ -373,6 +389,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             store.upsertAll(inheritPhotoCorrections(result.entries, result.inheritedCorrections, photoRecords), generation)
             val present = store.photoEntries().mapTo(HashSet()) { it.id }
             store.deleteAll(result.staleEventIds.filter { it in present }, generation)
+            PhotoLibrary.markScanned(result)
             if (result.entries.isNotEmpty() && !hadSelectedDay) {
                 result.entries.maxByOrNull(LogEntry::startedAt)?.let { selectedDate = dayKey(it.startedAt) }
             }
@@ -406,12 +423,25 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     DisposableEffect(context) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
+                // The library changed while the app was running: the next read
+                // must scan it even where MediaStore cannot tell it (old APIs).
+                PhotoLibrary.noteLibraryChange()
                 photoRefreshJob?.cancel()
                 photoRefreshJob = scope.launch { delay(750); refreshPhotos() }
             }
         }
         context.contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, observer)
         onDispose { photoRefreshJob?.cancel(); context.contentResolver.unregisterContentObserver(observer) }
+    }
+
+    DisposableEffect(context) {
+        // A moved time zone changes every local day boundary; the selected day
+        // is read again under the new zone.
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) { timeZoneRevision++ }
+        }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
     }
 
     LaunchedEffect(user?.id) {
@@ -455,7 +485,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     // Keep derived lists stable across unrelated sheet/dialog recompositions.
     // This prevents the embedded map from treating every recomposition as a
     // new data set and rebuilding all of its overlays.
-    val dayRange = remember(selectedDate) {
+    val dayRange = remember(selectedDate, timeZoneRevision) {
         val start = parseDate(selectedDate)
         val end = (start.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1) }
         start.timeInMillis until end.timeInMillis
@@ -521,23 +551,35 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     // Location samples around the photo being corrected: the suggestion reads the track near it.
     val nearbyLogs by produceState(emptyList<LogEntry>(), selectedLog?.id, selectedLog?.startedAt, store.revision) {
         val entry = selectedLog
-        value = if (entry == null) emptyList() else store.entriesBetween(entry.startedAt - NEARBY_WINDOW_MS, entry.startedAt + NEARBY_WINDOW_MS)
+        value = if (entry == null) emptyList() else ignoringDatabaseError(emptyList()) { store.entriesBetween(entry.startedAt - NEARBY_WINDOW_MS, entry.startedAt + NEARBY_WINDOW_MS) }
     }
     val persistenceFailed = RemoApplication.persistenceFailed
     LaunchedEffect(persistenceFailed) {
         if (persistenceFailed) {
-            status = "記録を保存できませんでした。端末の空き容量を確認してください"
+            status = SAVE_FAILED_MESSAGE
             RemoApplication.persistenceFailed = false
         }
+    }
+    LaunchedEffect(store.storageAvailable) {
+        if (!store.storageAvailable) showingStorageError = true
     }
     val periodStays = remember(stayIndex.stays, placePeriod) { stayIndex.stays?.let { staysInPeriod(it, placePeriod) } }
     val allPlaces by produceState<List<AllTimeStayPlace>?>(null, periodStays, NamedPlaces.places) {
         value = periodStays?.let { stays -> withContext(Dispatchers.Default) { buildAllTimeStayPlaces(stays, NamedPlaces.places) } }
     }
+    /** A change the user made. When it cannot be stored the screen says so, as on iOS. */
+    fun launchStoreWrite(block: suspend () -> Unit) = scope.launch {
+        try {
+            block()
+        } catch (error: SQLiteException) {
+            android.util.Log.e("RemoLogStore", "could not save timeline changes", error)
+            status = SAVE_FAILED_MESSAGE
+        }
+    }
     fun addCorrection(kind: TimelineCorrectionKind, startedAt: Long, endedAt: Long) {
         val start = minOf(startedAt, endedAt)
         val end = maxOf(startedAt, endedAt).coerceAtMost(start + MAX_CORRECTION_SPAN_MS)
-        scope.launch {
+        launchStoreWrite {
             store.putCorrection(TimelineCorrection(
                 id = java.util.UUID.randomUUID().toString(),
                 kind = kind,
@@ -551,7 +593,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
     fun excludeOutliers(candidates: List<OutlierCandidate>) {
         if (candidates.isEmpty()) return
-        scope.launch {
+        launchStoreWrite {
             val createdAt = System.currentTimeMillis()
             candidates.forEachIndexed { index, candidate ->
                 store.putCorrection(TimelineCorrection(
@@ -568,20 +610,20 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
     fun undoCorrection(correction: TimelineCorrection) {
         if (correction.deleted) return
-        scope.launch {
+        launchStoreWrite {
             store.putCorrection(correction.copy(deleted = true))
             sync()
         }
     }
     fun savePlace(place: NamedPlace) {
-        scope.launch {
+        launchStoreWrite {
             store.putPlace(place.copy(updatedAt = System.currentTimeMillis()))
             sync(force = true)
         }
     }
     fun mergePlace(target: NamedPlace, other: NamedPlace) {
         if (target.id == other.id) return
-        scope.launch {
+        launchStoreWrite {
             val now = System.currentTimeMillis()
             store.putPlace(target.copy(
                 anchors = (target.anchors + placeAnchors(other)).take(MAX_PLACE_ANCHORS),
@@ -593,7 +635,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
     fun updateLog(updated: LogEntry) {
         selectedLog = updated
-        scope.launch { store.upsert(updated); sync() }
+        launchStoreWrite { store.upsert(updated); sync() }
     }
     fun openExportDialog() {
         exportStartDate = selectedDate
@@ -692,7 +734,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             allPlaces = allPlaces,
             onDismiss = { historyTarget = null },
             onRename = { current, name ->
-                scope.launch {
+                launchStoreWrite {
                     store.putPlace(NamedPlace(
                         id = current?.id ?: java.util.UUID.randomUUID().toString(),
                         name = name,
@@ -721,14 +763,14 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     selectedLog?.let { entry ->
         DetailDialog(entry, nearbyLogs, { selectedLog = null }, ::updateLog) {
             selectedLog = null
-            scope.launch {
+            launchStoreWrite {
                 store.delete(entry)
+                status = "記録を削除しました"
                 // The tombstone stops this scan from recreating the record;
                 // forgetting the archive stops a later scan from resurrecting it.
                 if (entry.source == EventSource.PHOTO) withContext(Dispatchers.IO) { PhotoIndexStore.get(context).deleteArchived(entry.id) }
                 sync()
             }
-            status = "記録を削除しました"
         }
     }
     if (showApiTokens && user != null) {
@@ -757,6 +799,20 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             },
         )
     }
+    if (showingStorageError) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showingStorageError = false },
+            title = { Text("記録を保存できません", style = MaterialTheme.typography.dialogTitle) },
+            text = {
+                Text(
+                    "端末の記録用データベースを開けませんでした。空き容量を確認してから、Remoを開き直してください。記録は保存されません。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AppColors.inkSecondary,
+                )
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { showingStorageError = false }) { Text("OK") } },
+        )
+    }
     if (confirmDelete) {
         ConfirmDeleteDialog(
             title = "すべての記録を削除しますか？",
@@ -776,10 +832,10 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     if (ownershipConflict && user != null) {
         OwnershipDialog(
             email = user.email,
-            onMerge = { ownershipConflict = false; scope.launch { BackupCoordinator.adoptRecords(context); sync(force = true) } },
+            onMerge = { ownershipConflict = false; launchStoreWrite { BackupCoordinator.adoptRecords(context); sync(force = true) } },
             onReplace = {
                 ownershipConflict = false
-                scope.launch {
+                launchStoreWrite {
                     BackupCoordinator.replaceRecords(context)
                     refreshPhotos()
                     sync(force = true)
@@ -808,7 +864,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         val to = maxOf(exportStartDate, exportEndDate)
         // Counted by the database; the records themselves are not loaded.
         val summary by produceState<RangeSummary?>(null, from, to, store.revision) {
-            value = store.summarize(parseDate(from).timeInMillis, parseDate(to).apply { add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis)
+            value = ignoringDatabaseError(null) { store.summarize(parseDate(from).timeInMillis, parseDate(to).apply { add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis) }
         }
         ExportRangeDialog(
             startDate = exportStartDate,
@@ -822,6 +878,8 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         )
     }
 }
+
+private const val SAVE_FAILED_MESSAGE = "記録を保存できませんでした。端末の空き容量を確認してください"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

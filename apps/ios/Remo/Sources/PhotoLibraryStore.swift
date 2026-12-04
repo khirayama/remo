@@ -65,6 +65,22 @@ struct PhotoAssetIndex<Asset: PhotoAssetLike> {
     }
 }
 
+/// The state of the library a read saw.
+struct PhotoLibraryMarker {
+    let status: PHAuthorizationStatus
+    /// The position in the persistent change history; nil without access.
+    let token: PHPersistentChangeToken?
+
+    func isOutdated(status current: PHAuthorizationStatus, hasChanges: (PHPersistentChangeToken) -> Bool) -> Bool {
+        if current != status { return true }
+        // A changed selection of "limited" access is not reliably in the history.
+        if current == .limited { return true }
+        guard current == .authorized else { return false }
+        guard let token else { return true }
+        return hasChanges(token)
+    }
+}
+
 @MainActor
 final class PhotoLibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
     @Published private(set) var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -75,6 +91,8 @@ final class PhotoLibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeO
 
     private var observing = false
     private var reloadTask: Task<Void, Never>?
+    /// What `assets` was read from; nil before the first read.
+    private var loaded: PhotoLibraryMarker?
 
     override init() {
         super.init()
@@ -110,25 +128,52 @@ final class PhotoLibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeO
         default:
             assets = []
             assetIndex = PhotoAssetIndex(assets: [])
+            loaded = nil
         }
     }
+
+    /// Reads the library again only when it, or the access to it, differs from
+    /// the last read. The persistent history covers changes made while the app
+    /// was suspended and the observer missed them.
+    func reloadIfChanged() {
+        let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if let loaded, !loaded.isOutdated(status: current, hasChanges: Self.hasChanges(since:)) { return }
+        reload()
+    }
+
+    private static func hasChanges(since token: PHPersistentChangeToken) -> Bool {
+        // An expired token, or history that cannot be read, counts as changed.
+        guard let history = try? PHPhotoLibrary.shared().fetchPersistentChanges(since: token) else { return true }
+        return history.contains { _ in true }
+    }
+
+    /// Organizes the assets again after the time zone moved their local days.
+    func rebuildIndex() { assetIndex = PhotoAssetIndex(assets: assets) }
 
     func reload() {
         status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard hasAccess else {
             assets = []
             assetIndex = PhotoAssetIndex(assets: [])
+            loaded = PhotoLibraryMarker(status: status, token: nil)
             revision += 1
             return
         }
+        // Taken before the fetch: a change made during it is seen next time.
+        loaded = PhotoLibraryMarker(status: status, token: PHPhotoLibrary.shared().currentChangeToken)
+        assets = Self.fetchAssets()
+        assetIndex = PhotoAssetIndex(assets: assets)
+        revision += 1
+    }
+
+    /// Every photo and video the app may see, newest first.
+    static func fetchAssets() -> [PHAsset] {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        assets = [PHAssetMediaType.image, .video].flatMap { mediaType in
+        return [PHAssetMediaType.image, .video].flatMap { mediaType in
             let result = PHAsset.fetchAssets(with: mediaType, options: options)
             return (0..<result.count).map { result.object(at: $0) }
         }.sorted { ($0.creationDate ?? $0.modificationDate ?? .distantPast) > ($1.creationDate ?? $1.modificationDate ?? .distantPast) }
-        assetIndex = PhotoAssetIndex(assets: assets)
-        revision += 1
     }
 
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {

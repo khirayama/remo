@@ -373,10 +373,12 @@ struct RemoDatePickerSheet: View {
 
 enum RemoFormat {
     static let locale = Locale(identifier: "ja_JP")
+    /// Follows the system time zone: these live as long as the app, which can
+    /// be carried into another zone.
     static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = locale
-        calendar.timeZone = .current
+        calendar.timeZone = .autoupdatingCurrent
         return calendar
     }()
 
@@ -384,7 +386,7 @@ enum RemoFormat {
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.calendar = calendar
-        formatter.timeZone = .current
+        formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat = format
         return formatter
     }
@@ -395,6 +397,19 @@ enum RemoFormat {
     static let dayTime = formatter("M月d日（E） HH:mm")
     static let dateTime = formatter("yyyy年M月d日 HH:mm")
     static let backup = formatter("M月d日 HH:mm")
+}
+
+/// The start, in `calendar`'s zone, of the calendar day `date` fell on in
+/// `zone`. A selected day stays the same day when the time zone moves, instead
+/// of sliding to a neighbour; it never ends up after today.
+func sameCalendarDay(_ date: Date, from zone: TimeZone, calendar: Calendar = .current, now: Date = Date()) -> Date {
+    var previous = Calendar(identifier: .gregorian)
+    previous.timeZone = zone
+    var next = Calendar(identifier: .gregorian)
+    next.timeZone = calendar.timeZone
+    let components = previous.dateComponents([.year, .month, .day], from: date)
+    guard let moved = next.date(from: components) else { return calendar.startOfDay(for: date) }
+    return min(next.startOfDay(for: moved), next.startOfDay(for: now))
 }
 
 /// "9月1日（火）"

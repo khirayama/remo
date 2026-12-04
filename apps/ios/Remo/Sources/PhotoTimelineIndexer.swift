@@ -49,6 +49,8 @@ final class PhotoTimelineIndexer: ObservableObject {
     private static var deferredStale: Set<String> = []
     /// Changes whenever a scan found the library different from the stored index.
     private(set) static var generation = 0
+    /// The last scan held deletions back until another scan confirms them.
+    static var hasDeferredDeletions: Bool { !deferredStale.isEmpty }
 
     init(index: PhotoIndexDatabase = .shared) {
         self.index = index
