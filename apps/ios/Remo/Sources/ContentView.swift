@@ -290,6 +290,12 @@ private struct TrackerHomeView: View {
     /// Bumped whenever `dayRecords` is replaced, so the timeline rebuilds from
     /// a cheap key instead of comparing every record on each body evaluation.
     @State private var logsRevision = 0
+    /// Bumped when the system clock or time zone changes.
+    @State private var timeRevision = 0
+    /// The zone `selectedDate` and the export range are days of.
+    @State private var dayZone = TimeZone.current
+    /// The library revision whose records the last completed scan stored; nil asks for a scan.
+    @State private var scannedLibraryRevision: Int?
     @State private var selectedLog: LogEntry?
     @State private var showingSettings = false
     @State private var locationAccess = LocationAccess.current
@@ -342,6 +348,7 @@ private struct TrackerHomeView: View {
                 logs: dayRecords?.logs ?? [],
                 logsDate: dayRecords?.date,
                 logsRevision: logsRevision,
+                timeRevision: timeRevision,
                 assetIndex: photoLibrary.assetIndex,
                 // Another day's sleep is not shown while the selected day is being read.
                 sleep: daySleep.flatMap { $0.date == selectedDate ? $0.sessions : nil } ?? [],
@@ -360,6 +367,7 @@ private struct TrackerHomeView: View {
             )
             if showingSettings {
                 SettingsView(state: settingsState, actions: settingsActions)
+                    .id(timeRevision)
                     .transition(.move(edge: .trailing))
                     .zIndex(1)
             }
@@ -379,12 +387,12 @@ private struct TrackerHomeView: View {
             // launch the intro explains them and starts recording from there.
             if !showingIntro { automaticCapture.startIfPossible(); photoLibrary.requestAccess() }
             if !store.storageAvailable { showingStorageError = true }
-            rejectedRecords = store.database.rejectedCount()
+            refreshRejectedCount()
             await refreshSleep()
             await indexPhotos(syncAfter: false)
             await sync(force: true)
         }
-        .task(id: "\(sleepRevision)@\(selectedDate.timeIntervalSince1970)") {
+        .task(id: "\(sleepRevision)@\(selectedDate.timeIntervalSince1970)@\(timeRevision)") {
             let date = selectedDate
             guard sleepAccess.requested, let end = Calendar.current.date(byAdding: .day, value: 1, to: date),
                   let lookahead = Calendar.current.date(byAdding: .day, value: 1, to: end) else { daySleep = nil; return }
@@ -393,7 +401,7 @@ private struct TrackerHomeView: View {
             guard !Task.isCancelled else { return }
             daySleep = (date, sessions.filter { (date..<end).contains($0.endedAt) }, sleepMoments(sessions, in: date..<end))
         }
-        .task(id: "\(store.revision)@\(selectedDate.timeIntervalSince1970)") {
+        .task(id: "\(store.revision)@\(selectedDate.timeIntervalSince1970)@\(timeRevision)") {
             let date = selectedDate, database = store.database
             let logs = await Task.detached(priority: .userInitiated) { database.entries(onDayOf: date) }.value
             guard !Task.isCancelled else { return }
@@ -407,12 +415,14 @@ private struct TrackerHomeView: View {
             stayIndex.schedule(database: store.database)
             namedPlaces.reload(from: store.database)
             corrections.reload(from: store.database)
-            rejectedRecords = store.database.rejectedCount()
+            refreshRejectedCount()
         }
         .onChange(of: store.writeFailed) { _, failed in
             guard failed else { return }
             status = "記録を保存できませんでした。端末の空き容量を確認してください"
             store.writeFailed = false
+            // The scanned photo records may be what was lost.
+            scannedLibraryRevision = nil
         }
         .alert("記録を保存できません", isPresented: $showingStorageError) {
             Button("OK", role: .cancel) {}
@@ -422,10 +432,15 @@ private struct TrackerHomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             locationAccess = .current
             if !showingIntro { automaticCapture.startIfPossible() }
-            photoLibrary.reload()
+            // A change of zone that was not announced while suspended is picked up here.
+            NSTimeZone.resetSystemTimeZone()
+            if TimeZone.current.identifier != dayZone.identifier { systemTimeChanged() }
+            photoLibrary.reloadIfChanged()
             // While the app is in the background the access can be taken away and last night's sleep can arrive.
             Task { await auth.refreshUserIfNeeded(); await refreshSleep(); await indexPhotos(syncAfter: false); await sync(force: true) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in systemTimeChanged() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange).receive(on: DispatchQueue.main)) { _ in systemTimeChanged() }
         .onReceive(NotificationCenter.default.publisher(for: .remoAutomaticLogSaved)) { _ in Task { await sync() } }
         .fullScreenCover(item: $selectedLog) { log in
             PhotoLocationEditor(
@@ -546,6 +561,27 @@ private struct TrackerHomeView: View {
         )
     }
 
+    /// Day boundaries and labels follow the system clock and time zone.
+    private func systemTimeChanged() {
+        NSTimeZone.resetSystemTimeZone()
+        let zone = TimeZone.current
+        if zone.identifier != dayZone.identifier {
+            selectedDate = sameCalendarDay(selectedDate, from: dayZone)
+            exportStartDate = sameCalendarDay(exportStartDate, from: dayZone)
+            exportEndDate = sameCalendarDay(exportEndDate, from: dayZone)
+            dayZone = zone
+            photoLibrary.rebuildIndex()
+            scannedLibraryRevision = nil
+        }
+        timeRevision += 1
+        stayIndex.schedule(database: store.database)
+    }
+
+    /// Records the server refused, plus the places and corrections the last sync run had refused.
+    private func refreshRejectedCount() {
+        rejectedRecords = store.database.rejectedCount() + LifeEventSync.refusedItems.count
+    }
+
     private func dayRange(_ start: Date, _ end: Date) -> (from: Date, to: Date) {
         let from = Calendar.current.startOfDay(for: min(start, end))
         let to = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: max(start, end))) ?? from
@@ -647,6 +683,9 @@ private struct TrackerHomeView: View {
     private func clearDevice() {
         store.clearAll()
         PhotoTimelineIndexer.forgetAssignments()
+        scannedLibraryRevision = nil
+        PhotoBackup.clearRemoteCache()
+        LifeEventSync.refusedItems.reset()
         stayIndex.clear()
     }
 
@@ -695,7 +734,7 @@ private struct TrackerHomeView: View {
             }
             if shouldPull { lastPullAt = Date() }
             let photoBackup = try await PhotoBackup.uploadPending(assets: photoLibrary.assets, database: store.database)
-            rejectedRecords = store.database.rejectedCount()
+            refreshRejectedCount()
             // A refused record is not backed up: the status says so instead of
             // claiming everything is in the backup.
             syncStatus = photoBackup.pending
@@ -754,12 +793,17 @@ private struct TrackerHomeView: View {
         // A change during a scan is not lost: one rerun follows it.
         guard !photoIndexer.isIndexing else { photoIndexQueued = true; return }
         photoIndexQueued = false
+        // Scanning an unchanged library again on every foreground is wasted work.
+        let revision = photoLibrary.revision
+        guard scannedLibraryRevision != revision else { return }
         let database = store.database
         let photoRecords = database.photoEntries()
         let result = await photoIndexer.indexAll(existingEventIDs: Set(photoRecords.map(\.id)))
         store.upsertScanned(inheritPhotoCorrections(result.entries, inheritedFrom: result.inheritedCorrections, current: photoRecords))
         let present = Set(database.photoEntries().map(\.id))
         store.deleteAll(result.staleEventIDs.intersection(present))
+        // A cancelled scan, and one that held deletions back for a second look, has to run again.
+        if !Task.isCancelled, !PhotoTimelineIndexer.hasDeferredDeletions { scannedLibraryRevision = revision }
         if photoIndexQueued {
             photoIndexQueued = false
             await indexPhotos(syncAfter: false)

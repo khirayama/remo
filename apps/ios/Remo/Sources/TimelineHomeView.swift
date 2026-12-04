@@ -36,6 +36,8 @@ struct TimelineHomeView: View {
     let logsDate: Date?
     /// Changes whenever `logs` is replaced.
     let logsRevision: Int
+    /// Changes when the system clock or time zone does: every day and time on screen is formatted again.
+    let timeRevision: Int
     /// The library organized once per change; rows and markers look up their photo here.
     let assetIndex: PhotoAssetIndex<PHAsset>
     /// Sleep that ended on `date`, read from HealthKit.
@@ -277,6 +279,7 @@ struct TimelineHomeView: View {
                 mode = .day
                 date = day
             }
+            .id(timeRevision)
         }
     }
 
@@ -364,7 +367,7 @@ struct TimelineHomeView: View {
                     AllPlacesHeader(period: $period)
                     AllPlacesSummaryRow(places: places, stays: periodStays, progress: stayIndex.progress)
                 } else {
-                    DayHeader(date: $date)
+                    DayHeader(date: $date).id(timeRevision)
                     DaySummaryRow(summary: DaySummary(snapshot: snapshot, sleep: sleep), loaded: loaded)
                 }
             }
@@ -384,6 +387,7 @@ struct TimelineHomeView: View {
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { expanded = false }
                     },
                 )
+                .id(timeRevision)
                 .gesture(drag, including: expanded ? .subviews : .all)
             } else {
             TimelineSheetList(
@@ -407,6 +411,7 @@ struct TimelineHomeView: View {
                 onSelectPhotos: { photoSelection = PhotoSelection(entries: $0) },
                 onOpenHistory: { historyTarget = $0 },
             )
+            .id(timeRevision)
             // Collapsed, the whole sheet drags; open, the list scrolls instead.
             .gesture(drag, including: expanded ? .subviews : .all)
             }

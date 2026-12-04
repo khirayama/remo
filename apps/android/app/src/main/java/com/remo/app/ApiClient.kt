@@ -248,11 +248,14 @@ object ApiClient {
         List(values.length()) { index -> decodePlace(values.getJSONObject(index)) }
     }
 
-    suspend fun pushPlaces(places: List<NamedPlace>, token: String?) = withContext(Dispatchers.IO) {
+    suspend fun pushPlaces(places: List<NamedPlace>, token: String?): List<BatchRejection> = withContext(Dispatchers.IO) {
         val body = JSONObject().put("places", JSONArray().apply {
             places.forEach { put(placePayload(it)) }
         })
-        requireSuccess(request("PUT", "/api/v1/places", body.toString(), token))
+        val response = request("PUT", "/api/v1/places", body.toString(), token)
+        requireSuccess(response)
+        // The server can answer 2xx and still refuse items, like /events/batch.
+        parseBatchRejections(response.body)
     }
 
     private fun placePayload(place: NamedPlace): JSONObject = JSONObject()
@@ -299,7 +302,7 @@ object ApiClient {
     /** The server takes up to 200 corrections per request. */
     const val CORRECTION_BATCH_SIZE = 200
 
-    suspend fun pushCorrections(corrections: List<TimelineCorrection>, token: String?) = withContext(Dispatchers.IO) {
+    suspend fun pushCorrections(corrections: List<TimelineCorrection>, token: String?): List<BatchRejection> = withContext(Dispatchers.IO) {
         require(corrections.isNotEmpty() && corrections.size <= CORRECTION_BATCH_SIZE)
         val body = JSONObject().put("corrections", JSONArray().apply {
             corrections.forEach { correction ->
@@ -313,7 +316,10 @@ object ApiClient {
                     .put("deleted", correction.deleted))
             }
         })
-        requireSuccess(request("PUT", "/api/v1/corrections", body.toString(), token))
+        val response = request("PUT", "/api/v1/corrections", body.toString(), token)
+        requireSuccess(response)
+        // The server can answer 2xx and still refuse items, like /events/batch.
+        parseBatchRejections(response.body)
     }
 
     /** Writes after [after], in the order they were written; follow up while [CorrectionPage.hasMore]. */

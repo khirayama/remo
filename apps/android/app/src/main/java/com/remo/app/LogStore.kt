@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -160,22 +162,36 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
     /** Records and deletions that still have to be uploaded. */
     var hasPendingChanges: Boolean by mutableStateOf(false)
         private set
+    /** False when the database could not be opened (disk full, corrupt file): nothing is stored and the home screen says so. */
+    var storageAvailable: Boolean by mutableStateOf(true)
+        private set
 
     // One owner for UI and capture writes. Disk work never runs on the UI thread.
     private suspend fun <T> access(block: (SQLiteDatabase) -> T): T = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val db = helper.writableDatabase
-            if (!loaded) {
-                migrateLegacy(db)
-                epoch = metadata(db, EPOCH_KEY)?.toLongOrNull() ?: 1L
-                loaded = true
-                refreshPending(db)
-            }
-            block(db)
+            block(openDatabase())
         }
     }
 
-    suspend fun reload() = access { Unit }
+    private fun openDatabase(): SQLiteDatabase = try {
+        val db = helper.writableDatabase
+        if (!loaded) {
+            migrateLegacy(db)
+            epoch = metadata(db, EPOCH_KEY)?.toLongOrNull() ?: 1L
+            loaded = true
+            refreshPending(db)
+        }
+        if (!storageAvailable) Snapshot.withMutableSnapshot { storageAvailable = true }
+        db
+    } catch (error: Exception) {
+        Log.e("RemoLogStore", "timeline database unavailable", error)
+        Snapshot.withMutableSnapshot { storageAvailable = false }
+        // A failed legacy migration is the same to callers: there is no usable database.
+        throw error as? SQLiteException ?: SQLiteException("timeline database unavailable", error)
+    }
+
+    /** Opens the database ahead of use. A failure is reported by [storageAvailable]. */
+    suspend fun reload() = ignoringDatabaseError(Unit) { access { } }
     internal suspend fun close() = withContext(Dispatchers.IO) { mutex.withLock { helper.close() } }
 
     // ---- Reading ----------------------------------------------------------------
@@ -892,4 +908,17 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
             )
         }
     }
+}
+
+/**
+ * Runs [block], answering [fallback] when SQLite fails: a full disk or a corrupt
+ * file must not take the app down. Only for callers that can safely go on
+ * without the result; the backup has to see the failure, or it would advance
+ * past records that were never stored.
+ */
+internal inline fun <T> ignoringDatabaseError(fallback: T, block: () -> T): T = try {
+    block()
+} catch (error: SQLiteException) {
+    Log.e("RemoLogStore", "timeline database error", error)
+    fallback
 }
