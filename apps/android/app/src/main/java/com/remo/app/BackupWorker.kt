@@ -41,6 +41,10 @@ internal fun decodeSentSleep(value: String?): Map<Long, Long> = runCatching {
     }
 }.getOrElse { emptyMap() }
 
+/** The ids of the refused items of a batch; an id the server could not read is found by its position. */
+internal fun refusedIds(rejected: List<BatchRejection>, sentIds: List<String>): Set<String> =
+    rejected.mapNotNullTo(HashSet()) { it.id ?: sentIds.getOrNull(it.index) }
+
 internal fun encodeSentSleep(sent: Map<Long, Long>): String = JSONObject().apply {
     sent.forEach { (startedAt, endedAt) -> put(startedAt.toString(), endedAt) }
 }.toString()
@@ -59,6 +63,7 @@ object BackupCoordinator {
     const val STATUS_WAITING = "バックアップ待ち"
     const val STATUS_DONE = "バックアップ済み"
     const val STATUS_PHOTOS_WAITING = "写真バックアップ待ち"
+    const val STATUS_STORAGE_LIMIT = "保存上限に達しました · 端末に保存済み"
     const val STATUS_OTHER_ACCOUNT = "別のアカウントの記録があります"
 
     private val mutex = Mutex()
@@ -69,15 +74,6 @@ object BackupCoordinator {
     private var syncedRevision = -1L
     private var accountToken: String? = null
     private var status = STATUS_WAITING
-    /**
-     * Places and corrections the server refused in the last sync run. They are
-     * marked as synced (they can never be accepted) but are counted with the
-     * rejected records the user sees.
-     */
-    @Volatile private var rejectedExtras = 0
-
-    /** Rejected places and corrections of the last sync run; reset when a new run starts. */
-    fun rejectedExtraCount(): Int = rejectedExtras
 
     private const val PULL_INTERVAL_MS = 2 * 60_000L
     /** Sleep changes a few times a day; reading Health Connect every minute is wasted work. */
@@ -100,7 +96,6 @@ object BackupCoordinator {
         lastPullAt = null
         lastSleepAt = null
         syncedRevision = -1L
-        rejectedExtras = 0
         status = STATUS_LOCAL
     }
 
@@ -201,20 +196,22 @@ object BackupCoordinator {
         }
         val now = SystemClock.elapsedRealtime()
         if (!force && lastAttemptAt?.let { now - it < 60_000L } == true) {
-            return@withLock if (store.revision != syncedRevision || store.hasPendingChanges) STATUS_WAITING else status
+            // What a full account leaves pending is not waiting for the next run alone.
+            return@withLock if (store.revision != syncedRevision || (store.hasPendingChanges && status != STATUS_STORAGE_LIMIT)) STATUS_WAITING else status
         }
         if (!force && store.revision == syncedRevision && !store.hasPendingChanges
             && lastSuccessAt?.let { now - it < 15 * 60_000L } == true) return@withLock status
         lastAttemptAt = now
-        rejectedExtras = 0
         status = STATUS_WAITING
         try {
+            // A kind the account has no room for stays pending; the others go on.
+            var full = false
             while (true) {
                 val deletions = store.pendingDeletions(ApiClient.BATCH_SIZE)
                 if (deletions.isEmpty()) break
                 // A refused deletion is malformed and can never succeed, so it
                 // is dropped like an accepted one.
-                ApiClient.pushDeletions(deletions, token)
+                if (!withinStorageLimit { ApiClient.pushDeletions(deletions, token) }) { full = true; break }
                 store.markDeletionsSynced(deletions)
             }
             // Each batch is marked as it is acknowledged, so an interrupted
@@ -223,7 +220,9 @@ object BackupCoordinator {
             while (true) {
                 val batch = store.dirtyEntries(ApiClient.BATCH_SIZE)
                 if (batch.isEmpty()) break
-                val rejected = ApiClient.pushEvents(batch, token)
+                var refused = emptyList<BatchRejection>()
+                if (!withinStorageLimit { refused = ApiClient.pushEvents(batch, token) }) { full = true; break }
+                val rejected = refused
                     .filter { it.kind == "event" }
                     .mapNotNull { item -> item.id?.let { it to (item.message ?: "送信できませんでした") } }
                     .toMap()
@@ -251,19 +250,19 @@ object BackupCoordinator {
                 // corrections, places and sleep), so an unchanged head means
                 // the places and corrections are unchanged too.
                 val pulled = pull(context, store, token)
-                syncPlaces(store, token, pullRemote = pulled)
-                syncCorrections(context, store, token, pullRemote = pulled)
+                if (!syncPlaces(store, token, pullRemote = pulled)) full = true
+                if (!syncCorrections(context, store, token, pullRemote = pulled)) full = true
                 // Never keep an old account's response after sign-out/account change.
                 if (SecureTokenStore.get() != token) return@withLock STATUS_WAITING
                 lastPullAt = SystemClock.elapsedRealtime()
             }
-            val photosPending = try {
+            val photos = try {
                 PhotoBackup.uploadPending(context, token)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (isSessionRejected(error)) throw error
-                true
+                PhotoBackup.Outcome.PENDING
             }
             // Records the download wrote do not need another backup round.
             syncedRevision = if (store.hasPendingChanges) revisionAfterPush else store.revision
@@ -271,9 +270,10 @@ object BackupCoordinator {
             preferences(context).edit { putLong("sync_last_success_${accountKey(token)}", System.currentTimeMillis()) }
             // A record the server refused is not in the backup, so everything
             // else being uploaded must not be reported as a complete backup.
-            val rejectedCount = store.rejectedCount() + rejectedExtras
+            val rejectedCount = store.rejectedCount()
             status = when {
-                photosPending -> STATUS_PHOTOS_WAITING
+                full || photos == PhotoBackup.Outcome.STORAGE_LIMIT -> STATUS_STORAGE_LIMIT
+                photos == PhotoBackup.Outcome.PENDING -> STATUS_PHOTOS_WAITING
                 rejectedCount > 0 -> "$STATUS_DONE（${rejectedCount}件は送信できません）"
                 else -> STATUS_DONE
             }
@@ -351,38 +351,43 @@ object BackupCoordinator {
         return true
     }
 
-    /** Sends this device's places; the account's are read only when a download ran. */
-    private suspend fun syncPlaces(store: LogStore, token: String, pullRemote: Boolean) {
-        store.dirtyPlaces().chunked(200).forEach { batch ->
-            // Counted per batch: a later failure must not lose what was refused.
-            val refused = ApiClient.pushPlaces(batch, token).size
-            store.markPlacesSynced(batch)
-            rejectedExtras += refused
+    /** Sends this device's places; the account's are read only when a download ran. False when the account has no room for them. */
+    private suspend fun syncPlaces(store: LogStore, token: String, pullRemote: Boolean): Boolean {
+        var fits = true
+        for (batch in store.dirtyPlaces().chunked(200)) {
+            var refused = emptyList<BatchRejection>()
+            fits = withinStorageLimit { refused = ApiClient.pushPlaces(batch, token) }
+            if (!fits) break
+            store.markPlacesSynced(batch, refusedIds(refused, batch.map(NamedPlace::id)))
         }
         if (pullRemote) store.applyRemotePlaces(ApiClient.fetchPlaces(token))
+        return fits
     }
 
-    /** Sends this device's corrections, then reads the account's from its cursor. */
-    private suspend fun syncCorrections(context: Context, store: LogStore, token: String, pullRemote: Boolean) {
+    /** Sends this device's corrections, then reads the account's from its cursor. False when the account has no room for them. */
+    private suspend fun syncCorrections(context: Context, store: LogStore, token: String, pullRemote: Boolean): Boolean {
+        var fits = true
         while (true) {
             val batch = store.dirtyCorrections(ApiClient.CORRECTION_BATCH_SIZE)
             if (batch.isEmpty()) break
-            val refused = ApiClient.pushCorrections(batch, token).size
-            store.markCorrectionsSynced(batch)
-            rejectedExtras += refused
+            var refused = emptyList<BatchRejection>()
+            fits = withinStorageLimit { refused = ApiClient.pushCorrections(batch, token) }
+            if (!fits) break
+            store.markCorrectionsSynced(batch, refusedIds(refused, batch.map(TimelineCorrection::id)))
         }
         // Nothing was downloaded, so the account's corrections are unchanged;
         // the ones created here were just sent.
-        if (!pullRemote) return
+        if (!pullRemote) return fits
         var cursor = preferences(context).getLong(correctionCursorKey(token), 0L)
         while (true) {
             val page = ApiClient.fetchCorrections(cursor, token)
-            if (SecureTokenStore.get() != token) return
+            if (SecureTokenStore.get() != token) return fits
             store.applyRemoteCorrections(page.corrections)
             cursor = page.cursor
             if (!page.hasMore) break
         }
         preferences(context).edit { putLong(correctionCursorKey(token), cursor) }
+        return fits
     }
 
     private suspend fun clearDevice(context: Context) {
@@ -407,6 +412,8 @@ object BackupCoordinator {
             preferences(context).edit { remove(cursorKey(token)); remove(fullPageKey(token)); remove(correctionCursorKey(token)); remove(sleepCursorKey(token)); remove(sleepSentKey(token)) }
         }
         AutomaticCaptureService.setEnabled(context, false)
+        // Set before the records go, so a scan starting from here on already skips them.
+        PhotoLibrary.setDeletionCutoff(context, System.currentTimeMillis())
         clearDevice(context)
         syncedRevision = -1L
         lastAttemptAt = null

@@ -476,7 +476,7 @@ object ApiClient {
         if (code == null) message else "$message ($code)"
     }.getOrElse { "通信に失敗しました（APIレスポンスを解析できませんでした）" }
 
-    private fun errorCode(body: String): String? = runCatching {
+    internal fun errorCode(body: String): String? = runCatching {
         val payload = JSONObject(body)
         payload.optJSONObject("error")?.optString("code")?.takeIf(String::isNotBlank)
             ?: payload.optString("code").takeIf(String::isNotBlank)
@@ -493,4 +493,20 @@ class ApiException(
     val statusCode: Int,
     override val message: String,
     val code: String? = null,
-) : Exception(message)
+) : Exception(message) {
+    /** The account is full for the kind of data that was sent; the server is working. */
+    val isStorageLimit: Boolean get() = statusCode == 507 && code == "storage_limit"
+}
+
+/**
+ * Runs an upload. False when the server answered that this kind of data is
+ * full, so the caller leaves it pending and goes on with the other kinds.
+ * Every other failure is thrown.
+ */
+internal inline fun withinStorageLimit(block: () -> Unit): Boolean = try {
+    block()
+    true
+} catch (error: ApiException) {
+    if (!error.isStorageLimit) throw error
+    false
+}

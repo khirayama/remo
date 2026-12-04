@@ -36,8 +36,22 @@ internal fun isCachedPhotoValid(
 ): Boolean = !permissionChanged && photo.modifiedAt > 0L && cachedTakenAt == photo.takenAt && cachedMediaType == photo.mediaType &&
     cachedModifiedAt == photo.modifiedAt && cachedSize == photo.size
 
+/** Photos taken at or before [cutoff] belong to records the user deleted, so no scan imports them. */
+internal fun photosTakenAfter(photos: List<LibraryPhoto>, cutoff: Long): List<LibraryPhoto> =
+    if (cutoff <= 0L) photos else photos.filter { it.takenAt > cutoff }
 
 object PhotoLibrary {
+    // Not in PhotoIndexStore: clearing the index must keep the cutoff.
+    private const val CUTOFF_PREFS = "rem_photo_cutoff"
+    private const val CUTOFF_KEY = "deleted_at"
+
+    fun deletionCutoff(context: Context): Long = context.getSharedPreferences(CUTOFF_PREFS, Context.MODE_PRIVATE).getLong(CUTOFF_KEY, 0L)
+
+    /** Stored durably before the records are removed: a process killed in between must not bring them back. */
+    suspend fun setDeletionCutoff(context: Context, deletedAt: Long) = withContext(Dispatchers.IO) {
+        check(context.getSharedPreferences(CUTOFF_PREFS, Context.MODE_PRIVATE).edit().putLong(CUTOFF_KEY, deletedAt).commit()) { "削除した日時を保存できませんでした" }
+    }
+
     private data class ExifResult(val coordinate: Pair<Double, Double>?, val reliable: Boolean)
     private val thumbnailCache = object : LruCache<String, Bitmap>(8 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -169,7 +183,8 @@ object PhotoLibrary {
             // Taken before the query: a change made while the scan runs stays
             // unseen, so the next check scans again.
             val library = currentSignature(context)
-            val photos = query(context, null, false)
+            val visible = query(context, null, false)
+            val photos = photosTakenAfter(visible, deletionCutoff(context))
             val store = PhotoIndexStore.get(context)
             val cache = memoryCache ?: store.load().also { memoryCache = it }
             val signature = permissionSignature(context)
@@ -205,7 +220,7 @@ object PhotoLibrary {
             // Only a complete library view can tell that a photo is gone. The
             // archive also needs session grouping done, so a photo is not
             // archived while its record is still a migrated day record.
-            val libraryComplete = hasFullLibraryAccess(context) && photos.isNotEmpty()
+            val libraryComplete = hasFullLibraryAccess(context) && visible.isNotEmpty()
             val deletionsTrusted = libraryComplete && sessionGrouping
             val missing = cache.second.mapNotNull { (photoId, row) ->
                 if (photoId in libraryIds) return@mapNotNull null
