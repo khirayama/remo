@@ -71,7 +71,7 @@ describe("stay index", () => {
     expect(cache.days["2026-08-30"][0].latitude).toBeCloseTo(35.7);
   });
 
-  it("drops cached days whose records were deleted", async () => {
+  it("forgets the stays of a day whose records were deleted but still marks it processed", async () => {
     const cache = emptyStayIndexCache("Asia/Tokyo");
     await refreshStayIndex(cache, DAYS, byDay(history()), { today: TODAY });
 
@@ -79,7 +79,9 @@ describe("stay index", () => {
     const result = await refreshStayIndex(cache, ["2026-08-30"], byDay(remaining), { today: TODAY });
 
     expect(result?.changed).toBe(true);
-    expect(cache.days["2026-08-30"]).toBeUndefined();
+    // The day has no stays now, but an interrupted first pass must not detect
+    // it again every time.
+    expect(cache.days["2026-08-30"]).toEqual([]);
   });
 
   it("discards a stored cache from another version, time zone, or a corrupt one", () => {

@@ -51,9 +51,12 @@ export const MAX_SAMPLE_WINDOW_MS = 3 * 60 * 60 * 1000;
 class ToolError extends Error {}
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+/** Day arithmetic adds a day to the input, so the last day must not be 9999-12-31. */
+export const MIN_MCP_DATE = "1900-01-01";
+export const MAX_MCP_DATE = "2100-12-31";
 
 export function isValidDate(value: string): boolean {
-  if (!DATE_PATTERN.test(value)) return false;
+  if (!DATE_PATTERN.test(value) || value < MIN_MCP_DATE || value > MAX_MCP_DATE) return false;
   const [year, month, day] = value.split("-").map(Number) as [number, number, number];
   const date = new Date(Date.UTC(year, month - 1, day));
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
@@ -68,7 +71,7 @@ export function isValidTimeZone(value: string): boolean {
   }
 }
 
-const dateSchema = z.string().refine(isValidDate, "Use an existing calendar date in yyyy-MM-dd format");
+const dateSchema = z.string().refine(isValidDate, `Use a calendar date from ${MIN_MCP_DATE} to ${MAX_MCP_DATE} (yyyy-MM-dd)`);
 const timeZoneSchema = z
   .string()
   .refine(isValidTimeZone, "Use an IANA time zone such as Asia/Tokyo")
@@ -927,16 +930,25 @@ const mcpHandler = createMcpHandler(({ authInfo }) => {
 
 /** /api/mcp: authenticates the API token, then serves the MCP request. */
 export async function handleMcp(c: Context<{ Bindings: Env }>): Promise<Response> {
-  const token = await resolveApiToken(c.env.DB, c.req.header("authorization"));
-  if (!token) {
-    return c.json({ error: "invalid_token" }, 401, { "WWW-Authenticate": "Bearer" });
-  }
   const limiter = c.env.API_RATE_LIMITER;
+  // Limit before the token lookup: a well-formed random token would otherwise
+  // reach D1 on every request with no account to charge the read to.
+  const address = c.req.header("CF-Connecting-IP")
+    ?? c.req.header("X-Forwarded-For")?.split(",")[0]?.trim()
+    ?? "unknown";
   if (!limiter) {
     if (c.env.APP_ENV === "production") {
       return c.json({ error: "rate_limiter_unavailable" }, 503);
     }
   } else {
+    const { success } = await limiter.limit({ key: `mcp-auth:${address}` });
+    if (!success) return c.json({ error: "rate_limited" }, 429);
+  }
+  const token = await resolveApiToken(c.env.DB, c.req.header("authorization"));
+  if (!token) {
+    return c.json({ error: "invalid_token" }, 401, { "WWW-Authenticate": "Bearer" });
+  }
+  if (limiter) {
     const { success } = await limiter.limit({ key: `mcp:${token.userId}` });
     if (!success) return c.json({ error: "rate_limited" }, 429);
   }

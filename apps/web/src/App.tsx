@@ -17,7 +17,7 @@ import { allStays, AllTimeStayPlace, buildAllTimeStayPlaces, detectDayStays, his
 import { deleteStayIndexCache, loadStayIndexCache, saveStayIndexCache } from "./stay-index-storage";
 import { captureDecision, isFreshFix, isStationary } from "./capture-policy";
 import { IconName } from "./icons";
-import { activityDurationLabel, AppMark, ConfirmDeleteDialog, Dialog, dayDate, elapsedStayLabel, formatBackupTime, formatDate, formatDayTime, formatDayTitle, formatDistance, formatTime, Icon, IconBadge, IconButton, mediaSummary, SheetHandle, Spinner, Switch, TextField, useEscape, useModalFocus } from "./ui";
+import { activityDurationLabel, AppMark, ConfirmDeleteDialog, Dialog, dayDate, elapsedStayLabel, formatBackupTime, formatDate, formatDayTime, formatDayTitle, formatDistance, formatTime, Icon, IconBadge, IconButton, mediaSummary, SegmentedControl, SheetHandle, Spinner, Switch, TextField, useEscape, useModalFocus } from "./ui";
 
 const NORMAL_INTERVAL_SECONDS = 10;
 const STATIONARY_INTERVAL_SECONDS = 300; // 5 minutes
@@ -186,10 +186,10 @@ function AuthScreen({ onClose }: { onClose: () => void }) {
       <h1>毎日を、静かに。<br/>自分のために。</h1>
       <p className="auth-lead">位置と写真を1日の地図にまとめて、あとから眺められます。ログインすると記録がバックアップされ、Webや他の端末でも見られます。</p>
       <form className="auth-card" onSubmit={(event) => void submit(event)}>
-        <div className="segmented" role="tablist" aria-label="認証モード">
-          <button type="button" role="tab" aria-selected={!signUp} className={!signUp ? "active" : ""} onClick={() => selectMode(false)}>ログイン</button>
-          <button type="button" role="tab" aria-selected={signUp} className={signUp ? "active" : ""} onClick={() => selectMode(true)}>新規登録</button>
-        </div>
+        <SegmentedControl label="認証モード" value={signUp ? "signup" : "login"} options={[
+          { value: "login", label: "ログイン" },
+          { value: "signup", label: "新規登録" },
+        ]} onChange={(next) => selectMode(next === "signup")}/>
         <div className="auth-heading">
           <h2>{signUp ? "はじめましょう" : "おかえりなさい"}</h2>
           <p>{signUp ? "メールアドレスとパスワードで登録します。" : "登録したメールアドレスでログインします。"}</p>
@@ -283,6 +283,9 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
   const mapElementRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  // Photo markers load their previews in batches after the day is drawn; a
+  // separate layer keeps each arrival from rebuilding the route and stays.
+  const photoLayerRef = useRef<L.LayerGroup | null>(null);
   // Thousands of route segments and stay circles draw far faster on one canvas
   // than as individual SVG path nodes.
   const routeRendererRef = useRef<L.Renderer | null>(null);
@@ -314,6 +317,7 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
     L.tileLayer(TILE_URL, { maxZoom: MAP_MAX_ZOOM, attribution: TILE_ATTRIBUTION }).addTo(map);
     mapRef.current = map;
     layerRef.current = L.layerGroup().addTo(map);
+    photoLayerRef.current = L.layerGroup().addTo(map);
     routeRendererRef.current = L.canvas({ padding: 0.5 });
     // Hundreds of place circles draw far faster on one canvas than as SVG nodes.
     placeRendererRef.current = L.canvas({ padding: 0.5 });
@@ -322,7 +326,7 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
       if (focusedViewKeyRef.current === "all:ready") allPlacesViewRef.current = { center: map.getCenter(), zoom: map.getZoom() };
     });
     setReady(true);
-    return () => { map.remove(); mapRef.current = null; layerRef.current = null; routeRendererRef.current = null; placeRendererRef.current = null; currentLocationLayerRef.current = null; currentLocationMarkerRef.current = null; };
+    return () => { map.remove(); mapRef.current = null; layerRef.current = null; photoLayerRef.current = null; routeRendererRef.current = null; placeRendererRef.current = null; currentLocationLayerRef.current = null; currentLocationMarkerRef.current = null; };
   }, []);
 
   useEffect(() => {
@@ -384,14 +388,23 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
     if (focus?.kind === "movement" && focus.path.length > 1) {
       L.polyline(focus.path, { renderer, color: FOCUS_ROUTE_COLOR, weight: 6, opacity: 1, lineCap: "round", lineJoin: "round", interactive: false }).addTo(layer);
     }
+    popupToRestore?.openPopup();
+  }, [FOCUS_ROUTE_COLOR, ROUTE_COLOR, STAY_COLOR, allPlaces, focus, movementSegments, placeNames, ready, stayClusters]);
+
+  // Previews arrive a few at a time; only the photo markers depend on them.
+  useEffect(() => {
+    const layer = photoLayerRef.current;
+    if (!ready || !layer) return;
+    layer.clearLayers();
+    if (allPlaces) return;
+    const dimmed = Boolean(focus);
     photoClusters.forEach((cluster: PhotoCluster) => {
       const first = cluster.events[0];
       const icon = L.divIcon({ className: "remo-photo-marker", html: photoMarkerHtml(previews.get(first?.id), cluster.photoCount + cluster.videoCount, first?.mediaType === "video"), iconSize: [48, 48], iconAnchor: [24, 24] });
       const marker = L.marker([cluster.latitude, cluster.longitude], { icon, title: mediaSummary(cluster.photoCount, cluster.videoCount), zIndexOffset: 300, opacity: dimmed ? 0.4 : 1 }).addTo(layer);
       marker.on("click", () => onSelectPhotosRef.current(cluster.events));
     });
-    popupToRestore?.openPopup();
-  }, [FOCUS_ROUTE_COLOR, ROUTE_COLOR, STAY_COLOR, allPlaces, focus, movementSegments, photoClusters, placeNames, previews, ready, stayClusters]);
+  }, [allPlaces, focus, photoClusters, previews, ready]);
 
   // Current location changes frequently while capturing. Keep it in its own
   // layer so a new GPS sample does not rebuild every route/photo/stay layer.
@@ -464,8 +477,8 @@ function MapControlButton({ icon, label, disabled, onClick }: { icon: IconName; 
   return <button type="button" className="map-control-button" onClick={onClick} disabled={disabled} aria-label={label} title={label}><Icon name={icon}/></button>;
 }
 
-function RecordingPill({ recording, onClick }: { recording: boolean; onClick: () => void }) {
-  return <button type="button" className="recording-pill" onClick={onClick}><i className={recording ? "live" : ""}/>{recording ? "記録中" : "記録を停止中"}</button>;
+function RecordingPill({ recording, issue, onClick }: { recording: boolean; issue?: string; onClick: () => void }) {
+  return <button type="button" className="recording-pill" onClick={onClick} aria-label={issue ?? (recording ? "記録中" : "記録を停止中")} title={issue}><i className={issue ? "warn" : recording ? "live" : ""}/>{issue ?? (recording ? "記録中" : "記録を停止中")}</button>;
 }
 
 // ---- Timeline sheet -------------------------------------------------------
@@ -504,8 +517,14 @@ function SummaryChip({ icon, tone, text }: { icon: IconName; tone: string; text:
 
 function PhotoThumb({ event, preview, overlay, onClick, large = false }: { event: LifeEvent; preview?: string; overlay?: string; onClick: () => void; large?: boolean }) {
   const isVideo = event.mediaType === "video";
+  // A stored preview can be the original file when the browser cannot decode
+  // it (HEIC, some video codecs). Fall back to the kind's glyph instead of a
+  // blank tile; a later preview URL gets a fresh chance.
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [preview]);
+  const showImage = Boolean(preview) && !failed;
   return <button type="button" className={`photo-thumb${large ? " large" : ""}`} onClick={(click) => { click.stopPropagation(); onClick(); }} aria-label={`${formatTime(event.startedAt)} ${eventMediaSummary(event)}`}>
-    {preview ? <img src={preview} alt="" loading="lazy" decoding="async"/> : <Icon name={isVideo ? "videocam" : "photoCamera"} size={large ? 24 : 20} className="photo-thumb-glyph"/>}
+    {showImage ? <img src={preview} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)}/> : <Icon name={isVideo ? "videocam" : "photoCamera"} size={large ? 24 : 20} className="photo-thumb-glyph"/>}
     {isVideo && <Icon name="playCircle" size={16} className="photo-thumb-video"/>}
     {overlay && <span className="photo-thumb-overlay">{overlay}</span>}
   </button>;
@@ -566,7 +585,7 @@ function PhotoGroupRow({ entries, isFirst, isLast, previews, onOpen }: { entries
   const first = entries[0].startedAt;
   const last = entries.at(-1)!.startedAt;
   return <TimelineRow startedAt={first} endedAt={formatTime(last) !== formatTime(first) ? last : undefined} isFirst={isFirst} isLast={isLast} badge={<IconBadge name="photoCamera" tone="amber"/>}>
-    <div className="row-card" role="button" tabIndex={0} onClick={onOpen} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(); } }}>
+    <div className="row-card" role="button" tabIndex={0} onClick={onOpen} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(); } }}>
       <RowTitle title={mediaSummaryOf(entries)}/>
       {entries.every((entry) => !hasUsableCoordinates(entry)) && <span className="row-subtitle">位置情報なし</span>}
       <PhotoStrip entries={entries} previews={previews} onOpen={onOpen}/>
@@ -657,7 +676,7 @@ function PlaceNameDialog({ current, onDismiss, onSave }: { current?: Place; onDi
 }
 
 /** All-time visits to one place, grouped by day. Tapping a day opens it. */
-function PlaceHistorySheet({ history, place, placeNames, mergeCandidates, onClose, onOpenDay, onRename, onSavePlace, onMerge }: { history?: StayVisitHistory; place: MapCoordinate; placeNames: Place[]; mergeCandidates: (target: Place) => MergeCandidate[]; onClose: () => void; onOpenDay: (day: string) => void; onRename: (place: MapCoordinate, current: Place | undefined, name: string) => void; onSavePlace: (place: Place) => void; onMerge: (target: Place, candidate: MergeCandidate) => void }) {
+function PlaceHistorySheet({ history, place, placeNames, mergeCandidates, indexError, onRetryIndex, onClose, onOpenDay, onRename, onSavePlace, onMerge }: { history?: StayVisitHistory; place: MapCoordinate; placeNames: Place[]; mergeCandidates: (target: Place) => MergeCandidate[]; /** The stay index could not be read. */ indexError?: boolean; onRetryIndex: () => void; onClose: () => void; onOpenDay: (day: string) => void; onRename: (place: MapCoordinate, current: Place | undefined, name: string) => void; onSavePlace: (place: Place) => void; onMerge: (target: Place, candidate: MergeCandidate) => void }) {
   const days = useMemo(() => {
     const groups: { day: string; visits: StayVisit[] }[] = [];
     history?.visits.forEach((visit) => {
@@ -685,9 +704,7 @@ function PlaceHistorySheet({ history, place, placeNames, mergeCandidates, onClos
       {named && <div className="place-reach">
         <div className="place-reach-row">
           <span>範囲</span>
-          <div className="segmented compact" role="radiogroup" aria-label="場所の範囲">
-            {PLACE_RADIUS_OPTIONS.map((radius) => <button key={radius} type="button" role="radio" aria-checked={(named.radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS) === radius} className={(named.radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS) === radius ? "active" : ""} onClick={() => onSavePlace({ ...named, radiusMeters: radius, updatedAt: Date.now() })}>{radius}m</button>)}
-          </div>
+          <SegmentedControl kind="radios" className="segmented compact" label="場所の範囲" value={String(named.radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS)} options={PLACE_RADIUS_OPTIONS.map((radius) => ({ value: String(radius), label: `${radius}m` }))} onChange={(next) => onSavePlace({ ...named, radiusMeters: Number(next), updatedAt: Date.now() })}/>
         </div>
         {(named.anchors ?? []).length > 0 && <ul className="place-anchors">{named.anchors!.map((anchor, index) => <li key={`${anchor.latitude},${anchor.longitude},${index}`}>
           <span>{coordinates(anchor)} · 半径{anchor.radiusMeters}m</span>
@@ -711,7 +728,9 @@ function PlaceHistorySheet({ history, place, placeNames, mergeCandidates, onClos
             <Icon name="chevronRight"/>
           </button>
         </li>)}</ol>
-      </> : <div className="all-places-status"><Spinner size={20}/><span>過去の記録を集計しています…</span></div>}
+      </> : indexError
+        ? <div className="all-places-status error"><Icon name="errorOutline" size={20}/><span>訪問履歴を集計できませんでした</span><button type="button" className="text-button" onClick={onRetryIndex}>再試行</button></div>
+        : <div className="all-places-status"><Spinner size={20}/><span>過去の記録を集計しています…</span></div>}
     </section>
     {naming && <PlaceNameDialog current={named} onDismiss={() => setNaming(false)} onSave={(name) => { setNaming(false); onRename(place, named, name); }}/>}
     {merging && named && <MergePlaceDialog target={named} candidates={mergeCandidates(named)} onDismiss={() => setMerging(false)} onMerge={(candidate) => { setMerging(false); onMerge(named, candidate); }}/>}
@@ -727,20 +746,20 @@ const PLACE_PERIODS: { value: PlacePeriod; label: string; days?: number }[] = [
 const PLACE_LIST_PAGE = 50;
 
 /** Sheet content of the all-places map: every place ever stayed at, most visited first. */
-function AllPlacesSheetContent({ places, placeNames, stays, progress, period, selectedPlaceId, onPeriodChange, onSelectPlace }: { places?: AllTimeStayPlace[]; placeNames: Place[]; stays?: StaySummary[]; progress?: StayIndexProgress; period: PlacePeriod; selectedPlaceId?: string; onPeriodChange: (period: PlacePeriod) => void; onSelectPlace: (place: AllTimeStayPlace) => void }) {
+function AllPlacesSheetContent({ places, placeNames, stays, progress, error, period, selectedPlaceId, onPeriodChange, onRetry, onSelectPlace }: { places?: AllTimeStayPlace[]; placeNames: Place[]; stays?: StaySummary[]; progress?: StayIndexProgress; /** The stay index could not be read. */ error?: boolean; period: PlacePeriod; selectedPlaceId?: string; onPeriodChange: (period: PlacePeriod) => void; onRetry: () => void; onSelectPlace: (place: AllTimeStayPlace) => void }) {
   const [limit, setLimit] = useState(PLACE_LIST_PAGE);
   useEffect(() => setLimit(PLACE_LIST_PAGE), [period]);
   const dayCount = useMemo(() => new Set(stays?.map((stay) => dateKey(stay.startedAt))).size, [stays]);
   return <>
     <div className="all-places-header">
       <strong>滞在した場所</strong>
-      <div className="segmented compact" role="tablist" aria-label="期間">
-        {PLACE_PERIODS.map((option) => <button key={option.value} type="button" role="tab" aria-selected={period === option.value} className={period === option.value ? "active" : ""} onClick={() => onPeriodChange(option.value)}>{option.label}</button>)}
-      </div>
+      <SegmentedControl className="segmented compact" label="期間" value={period} options={PLACE_PERIODS} onChange={onPeriodChange}/>
     </div>
     <div className="day-summary">
       {!places || !stays
-        ? <span className="all-places-status"><Spinner size={20}/><span>過去の記録を集計しています…{progress && progress.total > 0 ? ` ${progress.done}/${progress.total}日` : ""}</span></span>
+        ? error
+          ? <span className="all-places-status error"><Icon name="errorOutline" size={20}/><span>過去の記録を集計できませんでした</span><button type="button" className="text-button" onClick={onRetry}>再試行</button></span>
+          : <span className="all-places-status"><Spinner size={20}/><span>過去の記録を集計しています…{progress && progress.total > 0 ? ` ${progress.done}/${progress.total}日` : ""}</span></span>
         : places.length === 0
           ? <span className="day-summary-empty">この期間の滞在はありません</span>
           : <>
@@ -774,10 +793,10 @@ function EmptyTimeline({ autoCapture }: { autoCapture: boolean }) {
 type HomeMode = "day" | "all";
 
 function ModeToggle({ mode, onChange }: { mode: HomeMode; onChange: (mode: HomeMode) => void }) {
-  return <div className="mode-toggle" role="tablist" aria-label="地図の表示">
-    <button type="button" role="tab" aria-selected={mode === "day"} className={mode === "day" ? "active" : ""} onClick={() => onChange("day")}>日ごと</button>
-    <button type="button" role="tab" aria-selected={mode === "all"} className={mode === "all" ? "active" : ""} onClick={() => onChange("all")}>すべて</button>
-  </div>;
+  return <SegmentedControl className="mode-toggle" label="地図の表示" value={mode} options={[
+    { value: "day", label: "日ごと" },
+    { value: "all", label: "すべて" },
+  ]} onChange={onChange}/>;
 }
 
 function periodStart(period: PlacePeriod, now = Date.now()) {
@@ -785,7 +804,7 @@ function periodStart(period: PlacePeriod, now = Date.now()) {
   return days === undefined ? undefined : new Date(now - days * 86_400_000).toISOString();
 }
 
-function TimelineHome({ dayEvents, sleep, loadedDate, stayIndex, placeNames, corrections, previews, selectedDate, currentLocation, autoCapture, onDateChange, onSelectPhotos, onOpenSettings, onRenamePlace, onSavePlace, onMergePlace, onAddCorrections, onUndoCorrection }: { dayEvents: LifeEvent[]; /** Sleep that ended on the loaded day, read from the cloud. */ sleep: SleepSession[]; /** The day [dayEvents] belong to; it trails `selectedDate` while a day loads. */ loadedDate: string; stayIndex: StayIndexState; placeNames: Place[]; corrections: Correction[]; previews: Map<string, string>; selectedDate: string; currentLocation?: CurrentLocation; autoCapture: boolean; onDateChange: (value: string) => void; onSelectPhotos: (photos: LifeEvent[]) => void; onOpenSettings: () => void; onRenamePlace: (place: MapCoordinate, current: Place | undefined, name: string) => void; onSavePlace: (place: Place) => void; onMergePlace: (target: Place, candidate: MergeCandidate) => void; onAddCorrections: (corrections: Correction[]) => void; onUndoCorrection: (correction: Correction) => void }) {
+function TimelineHome({ dayEvents, sleep, loadedDate, loading, stayIndex, placeNames, corrections, previews, selectedDate, currentLocation, autoCapture, captureIssue, onDateChange, onSelectPhotos, onOpenSettings, onRetryIndex, onRenamePlace, onSavePlace, onMergePlace, onAddCorrections, onUndoCorrection }: { dayEvents: LifeEvent[]; /** Sleep that ended on the loaded day, read from the cloud. */ sleep: SleepSession[]; /** The day [dayEvents] belong to; it trails `selectedDate` while a day loads. */ loadedDate: string; /** True while the selected day is being read; [dayEvents] is then empty. */ loading: boolean; stayIndex: StayIndexState; placeNames: Place[]; corrections: Correction[]; previews: Map<string, string>; selectedDate: string; currentLocation?: CurrentLocation; autoCapture: boolean; /** Why capture is not working, when it is on but failing. */ captureIssue?: string; onDateChange: (value: string) => void; onSelectPhotos: (photos: LifeEvent[]) => void; onOpenSettings: () => void; onRetryIndex: () => void; onRenamePlace: (place: MapCoordinate, current: Place | undefined, name: string) => void; onSavePlace: (place: Place) => void; onMergePlace: (target: Place, candidate: MergeCandidate) => void; onAddCorrections: (corrections: Correction[]) => void; onUndoCorrection: (correction: Correction) => void }) {
   // The corrections laid over the loaded day, oldest first.
   const dayCorrections = useMemo(() => {
     if (!loadedDate) return [];
@@ -928,11 +947,11 @@ function TimelineHome({ dayEvents, sleep, loadedDate, stayIndex, placeNames, cor
     <div className="map-controls map-controls-start">
       <div className="map-controls-row">
         <MapControlButton icon="settings" label="設定" onClick={onOpenSettings}/>
-        <RecordingPill recording={autoCapture} onClick={onOpenSettings}/>
+        <RecordingPill recording={autoCapture} issue={captureIssue} onClick={onOpenSettings}/>
       </div>
       <ModeToggle mode={mode} onChange={setMode}/>
     </div>
-    <section ref={sheetRef} className={`timeline-sheet${expanded || desktop ? " expanded" : ""}`} aria-label={mode === "all" ? "滞在した場所" : "この日の記録"}>
+    <section ref={sheetRef} className={`timeline-sheet${expanded || desktop ? " expanded" : ""}`} aria-label={mode === "all" ? "滞在した場所" : "この日の記録"} aria-busy={loading || undefined}>
       {!desktop && <div
         className="sheet-drag"
         role="button"
@@ -951,34 +970,36 @@ function TimelineHome({ dayEvents, sleep, loadedDate, stayIndex, placeNames, cor
       ><SheetHandle/></div>}
       <div ref={scrollRef} className="sheet-scroll">
         {mode === "all"
-          ? <AllPlacesSheetContent places={places} placeNames={placeNames} stays={periodStays} progress={stayIndex.progress} period={period} selectedPlaceId={selectedPlaceId} onPeriodChange={setPeriod} onSelectPlace={(place) => { selectPlace(place); if (!desktop) setExpanded(false); }}/>
+          ? <AllPlacesSheetContent places={places} placeNames={placeNames} stays={periodStays} progress={stayIndex.progress} error={stayIndex.error} period={period} selectedPlaceId={selectedPlaceId} onPeriodChange={setPeriod} onRetry={onRetryIndex} onSelectPlace={(place) => { selectPlace(place); if (!desktop) setExpanded(false); }}/>
           : <>
             <DayHeader selectedDate={selectedDate} onDateChange={onDateChange}/>
             <div className="day-summary">
-              {summary.distanceMeters < 1 && summary.stayCount === 0 && summary.mediaCount === 0 && summary.sleepMs === 0
-                ? <span className="day-summary-empty">記録はありません</span>
-                : <>
-                  {summary.distanceMeters >= 1 && <SummaryChip icon="route" tone="teal" text={formatDistance(summary.distanceMeters)}/>}
-                  {summary.stayCount > 0 && <SummaryChip icon="place" tone="green" text={`滞在 ${summary.stayCount}`}/>}
-                  {summary.mediaCount > 0 && <SummaryChip icon="photoCamera" tone="amber" text={String(summary.mediaCount)}/>}
-                  {summary.sleepMs > 0 && <SummaryChip icon="bedtime" tone="indigo" text={activityDurationLabel(summary.sleepMs)}/>}
-                </>}
+              {loading
+                ? <span className="all-places-status"><Spinner size={20}/><span>記録を読み込んでいます…</span></span>
+                : summary.distanceMeters < 1 && summary.stayCount === 0 && summary.mediaCount === 0 && summary.sleepMs === 0
+                  ? <span className="day-summary-empty">記録はありません</span>
+                  : <>
+                    {summary.distanceMeters >= 1 && <SummaryChip icon="route" tone="teal" text={formatDistance(summary.distanceMeters)}/>}
+                    {summary.stayCount > 0 && <SummaryChip icon="place" tone="green" text={`滞在 ${summary.stayCount}`}/>}
+                    {summary.mediaCount > 0 && <SummaryChip icon="photoCamera" tone="amber" text={String(summary.mediaCount)}/>}
+                    {summary.sleepMs > 0 && <SummaryChip icon="bedtime" tone="indigo" text={activityDurationLabel(summary.sleepMs)}/>}
+                  </>}
             </div>
-            {items.length ? <>
+            {!loading && (items.length ? <>
               <div className="section-label-row"><span>タイムライン</span><small>{items.length}件</small></div>
               <ol className="timeline-list">{items.map((item, index) => item.kind === "sleep"
                 ? <SleepRow key={item.id} session={item.session} day={loadedDate} isFirst={index === 0} isLast={index === items.length - 1}/>
                 : item.kind === "activity"
                 ? <ActivityRow key={item.id} activity={item.activity} placeName={stayPlaceName(item.activity)} isFirst={index === 0} isLast={index === items.length - 1} selected={focus?.activityId === item.id} previews={previews} onFocus={() => { toggleFocus(item.activity); if (!desktop) setExpanded(true); }} onSelectPhotos={onSelectPhotos} onOpenHistory={() => item.activity.kind === "stay" && setHistoryPlace({ latitude: item.activity.latitude, longitude: item.activity.longitude })} onJoinPrevious={joinPrevious(item.activity)} onNotStay={() => addCorrection("not_stay", item.activity)}/>
                 : <PhotoGroupRow key={item.id} entries={item.entries} isFirst={index === 0} isLast={index === items.length - 1} previews={previews} onOpen={() => onSelectPhotos(item.entries)}/>)}</ol>
-            </> : <EmptyTimeline autoCapture={autoCapture}/>}
-            <DayCorrectionsSection outliers={outliers} corrections={dayCorrections} onExclude={() => { setFocus(undefined); onAddCorrections(outliers.map((outlier) => newCorrection("exclude", outlier.startedAt, outlier.endedAt))); }} onUndo={onUndoCorrection}/>
-            {timeline.stayPlaces.length > 0 && <StayPlacesSection key={selectedDate} places={timeline.stayPlaces} placeNames={placeNames} onOpenHistory={(place) => setHistoryPlace({ latitude: place.latitude, longitude: place.longitude })}/>}
+            </> : <EmptyTimeline autoCapture={autoCapture}/>)}
+            {!loading && <DayCorrectionsSection outliers={outliers} corrections={dayCorrections} onExclude={() => { setFocus(undefined); onAddCorrections(outliers.map((outlier) => newCorrection("exclude", outlier.startedAt, outlier.endedAt))); }} onUndo={onUndoCorrection}/>}
+            {!loading && timeline.stayPlaces.length > 0 && <StayPlacesSection key={selectedDate} places={timeline.stayPlaces} placeNames={placeNames} onOpenHistory={(place) => setHistoryPlace({ latitude: place.latitude, longitude: place.longitude })}/>}
           </>}
       </div>
     </section>
-    {mode === "day" && historyPlace && <PlaceHistorySheet history={dayHistory} place={historyPlace} placeNames={placeNames} mergeCandidates={mergeCandidates} onClose={() => setHistoryPlace(undefined)} onOpenDay={openDay} onRename={onRenamePlace} onSavePlace={onSavePlace} onMerge={onMergePlace}/>}
-    {mode === "all" && showPlaceHistory && selectedPlace && <PlaceHistorySheet history={historyOf(selectedPlace.visits)} place={selectedPlace} placeNames={placeNames} mergeCandidates={mergeCandidates} onClose={() => setShowPlaceHistory(false)} onOpenDay={openDay} onRename={onRenamePlace} onSavePlace={onSavePlace} onMerge={onMergePlace}/>}
+    {mode === "day" && historyPlace && <PlaceHistorySheet history={dayHistory} place={historyPlace} placeNames={placeNames} mergeCandidates={mergeCandidates} indexError={stayIndex.error} onRetryIndex={onRetryIndex} onClose={() => setHistoryPlace(undefined)} onOpenDay={openDay} onRename={onRenamePlace} onSavePlace={onSavePlace} onMerge={onMergePlace}/>}
+    {mode === "all" && showPlaceHistory && selectedPlace && <PlaceHistorySheet history={historyOf(selectedPlace.visits)} place={selectedPlace} placeNames={placeNames} mergeCandidates={mergeCandidates} indexError={stayIndex.error} onRetryIndex={onRetryIndex} onClose={() => setShowPlaceHistory(false)} onOpenDay={openDay} onRename={onRenamePlace} onSavePlace={onSavePlace} onMerge={onMergePlace}/>}
   </section>;
 }
 
@@ -1041,13 +1062,15 @@ function PhotoListSheet({ photos, previews, signedIn, onClose, onEditLocation }:
 
 function PhotoViewer({ photo, imageUrl, onClose, onEdit }: { photo: LifeEvent; imageUrl?: string; onClose: () => void; onEdit: () => void }) {
   const isVideo = photo.mediaType === "video";
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [imageUrl]);
   const modalRef = useModalFocus<HTMLDivElement>();
   useEscape(onClose);
   return <div ref={modalRef} data-modal tabIndex={-1} className="photo-viewer" role="dialog" aria-modal="true" aria-label="メディアを拡大表示">
-    {imageUrl
-      ? <img src={imageUrl} alt={isVideo ? "選択した動画のサムネイル" : "選択した写真"}/>
-      : <div className="photo-viewer-missing"><Icon name="imageNotSupported" size={40}/><strong>この端末に画像がありません</strong><span>撮影日時と位置の記録だけが残っています</span></div>}
-    {isVideo && imageUrl && <Icon name="playCircle" size={56} className="photo-viewer-play"/>}
+    {imageUrl && !failed
+      ? <img src={imageUrl} alt={isVideo ? "選択した動画のサムネイル" : "選択した写真"} onError={() => setFailed(true)}/>
+      : <div className="photo-viewer-missing"><Icon name="imageNotSupported" size={40}/><strong>{failed ? "画像を表示できませんでした" : "この端末に画像がありません"}</strong><span>{failed ? "通信環境を確認して、もう一度開いてください" : "撮影日時と位置の記録だけが残っています"}</span></div>}
+    {isVideo && imageUrl && !failed && <Icon name="playCircle" size={56} className="photo-viewer-play"/>}
     <div className="photo-viewer-top">
       <IconButton icon="close" label="閉じる" onClick={onClose}/>
       <div><strong>{formatDayTime(photo.startedAt)}</strong><span>{eventMediaSummary(photo)}</span></div>
@@ -1225,7 +1248,8 @@ function SettingsGroup({ title, children }: { title: string; children: ReactNode
 const Chevron = () => <Icon name="chevronRight" size={20} className="chevron"/>;
 
 function formatBytes(bytes: number) {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
@@ -1351,7 +1375,7 @@ function ExportRangeDialog({ storageId, range, exporting, onChange, onClose, onE
 // ---- Stay index -----------------------------------------------------------
 
 type StayIndexProgress = { done: number; total: number };
-type StayIndexState = { stays?: StaySummary[]; progress?: StayIndexProgress };
+type StayIndexState = { stays?: StaySummary[]; progress?: StayIndexProgress; error?: boolean };
 
 /** Continuous capture changes today's records every few seconds; batch those updates. */
 const STAY_INDEX_DEBOUNCE_MS = 1000;
@@ -1368,7 +1392,7 @@ function currentTimeZone() {
  * those are detected again. Today is always fresh. [revision] changes whenever
  * the stored records change.
  */
-function useStayIndex(storageId: string, revision: number): StayIndexState {
+function useStayIndex(storageId: string, revision: number, epoch: number): StayIndexState {
   const [state, setState] = useState<StayIndexState>({});
   const cacheRef = useRef<StayIndexCache | undefined>(undefined);
   // Today's stays from the last detection, kept while a run skips it.
@@ -1377,11 +1401,20 @@ function useStayIndex(storageId: string, revision: number): StayIndexState {
   // Bumped when a run skipped today, so the skipped change is still detected
   // once the interval has passed even if no further record arrives.
   const [catchUp, setCatchUp] = useState(0);
+  // A clear or an account switch deletes the stored index; the copy in memory
+  // has to go too, or the all-places views keep showing removed stays.
+  useEffect(() => {
+    cacheRef.current = undefined;
+    openStaysRef.current = [];
+    todayDetectedAtRef.current = 0;
+    setState({});
+  }, [epoch]);
   useEffect(() => {
     const controller = new AbortController();
     let catchUpTimer: number | undefined;
     const timer = window.setTimeout(() => {
       void (async () => {
+        setState((current) => current.error ? { ...current, error: false } : current);
         const timeZone = currentTimeZone();
         const today = dateKey(new Date());
         let cache = cacheRef.current;
@@ -1426,10 +1459,14 @@ function useStayIndex(storageId: string, revision: number): StayIndexState {
           catchUpTimer = window.setTimeout(() => setCatchUp((value) => value + 1), STAY_INDEX_TODAY_INTERVAL_MS - sinceToday);
         }
         if (!controller.signal.aborted) setState({ stays: allStays(cache, openStaysRef.current) });
-      })().catch(() => undefined);
+      })().catch(() => {
+        // Storage that cannot be read would otherwise leave the all-places
+        // sheets spinning forever with no explanation.
+        if (!controller.signal.aborted) setState((current) => ({ ...current, progress: undefined, error: true }));
+      });
     }, cacheRef.current ? STAY_INDEX_DEBOUNCE_MS : 0);
     return () => { controller.abort(); window.clearTimeout(timer); window.clearTimeout(catchUpTimer); };
-  }, [catchUp, revision, storageId]);
+  }, [catchUp, epoch, revision, storageId]);
   return state;
 }
 
@@ -1444,6 +1481,15 @@ const SYNC_STATUS_TEXT: Record<SyncFailure | "offline", string> = {
   offline: "オフライン · 端末に保存済み",
 };
 const CAPTURE_PREFERENCE_KEY = "remo:location-capture";
+
+/** The last successful backup, or undefined when site data is blocked. */
+function storedLastBackup(accountId: string): string | undefined {
+  try {
+    return localStorage.getItem(lastBackupKey(accountId)) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function storedCapturePreference(): "on" | "off" | undefined {
   try {
@@ -1514,8 +1560,13 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
   const [placeNames, setPlaceNames] = useState<Place[]>([]);
   const [corrections, setCorrections] = useState<Correction[]>([]);
   const [storage, setStorage] = useState<StorageUsage>();
-  const stayIndex = useStayIndex(storageId, revision);
+  // Bumped when the stored stay index is deleted, so the hook drops its copy.
+  const [stayIndexEpoch, setStayIndexEpoch] = useState(0);
+  const stayIndex = useStayIndex(storageId, revision, stayIndexEpoch);
   const [selectedDate, setSelectedDate] = useState(() => dateKey(new Date()));
+  // While a newly selected day loads, its old records must not be shown or
+  // acted on under the new date.
+  const dayLoading = selectedDate !== dayRecords.date;
   const [selected, setSelected] = useState<{ event: LifeEvent }>();
   const [nearbyEvents, setNearbyEvents] = useState<LifeEvent[]>([]);
   const [selectedPhotos, setSelectedPhotos] = useState<LifeEvent[]>();
@@ -1560,7 +1611,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
   }
 
   useEffect(() => {
-    setLastBackupAt(accountId ? localStorage.getItem(lastBackupKey(accountId)) ?? undefined : undefined);
+    setLastBackupAt(accountId ? storedLastBackup(accountId) : undefined);
     setSyncState(accountId ? "バックアップ待ち" : "端末に保存済み");
   }, [accountId]);
 
@@ -1581,6 +1632,10 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
     setRevision((value) => value + 1);
     try { channelRef.current?.postMessage("changed"); } catch { /* single-tab browsers */ }
   }, []);
+  // Retries a stay index that failed to read, without telling other tabs that
+  // the records changed.
+  const retryStayIndex = useCallback(() => setRevision((value) => value + 1), []);
+  const resetStayIndex = useCallback(() => setStayIndexEpoch((value) => value + 1), []);
 
   /**
    * Runs a change to the stored records. When storage refuses the write,
@@ -1851,7 +1906,11 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshWhenVisible); };
   }, [syncNow]);
   useEffect(() => {
-    if (!captureEnabled || !navigator.geolocation) return;
+    if (!captureEnabled) return;
+    if (!navigator.geolocation) {
+      setCaptureStatus("このブラウザでは位置情報を取得できません");
+      return;
+    }
     let cancelled = false;
     let sampleInFlight = false;
     let timer: number | undefined;
@@ -2144,6 +2203,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
     await clearEvents(storageId);
     await deleteAllPhotoPreviews(storageId);
     await deleteStayIndexCache(storageId);
+    resetStayIndex();
     photoPreviewsRef.current.forEach((url) => URL.revokeObjectURL(url));
     photoPreviewsRef.current.clear();
     setPhotoPreviews(new Map());
@@ -2182,18 +2242,25 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
 
   async function resolveOwnership(mode: "merge" | "replace") {
     if (!accountId) return;
-    if (mode === "replace") {
-      await replaceRecords(storageId, accountId);
-      await deleteAllPhotoPreviews(storageId);
-      await deleteStayIndexCache(storageId);
-      photoPreviewsRef.current.forEach((url) => URL.revokeObjectURL(url));
-      photoPreviewsRef.current.clear();
-      setPhotoPreviews(new Map());
-      recordsChanged();
-    } else {
-      await claimRecords(storageId, accountId);
+    try {
+      if (mode === "replace") {
+        await replaceRecords(storageId, accountId);
+        await deleteAllPhotoPreviews(storageId);
+        await deleteStayIndexCache(storageId);
+        resetStayIndex();
+        photoPreviewsRef.current.forEach((url) => URL.revokeObjectURL(url));
+        photoPreviewsRef.current.clear();
+        setPhotoPreviews(new Map());
+        recordsChanged();
+      } else {
+        await claimRecords(storageId, accountId);
+      }
+      setOwnership("owned");
+    } catch {
+      // The dialog stays open so the user can try again, but a silent no-op
+      // would look like the button is broken.
+      setStorageStatus("このブラウザの記録を切り替えられませんでした。保存容量を確認してください");
     }
-    setOwnership("owned");
   }
 
   const syncAfterOwnershipRef = useRef(false);
@@ -2230,12 +2297,17 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
         onDeleteAccount={() => setShowAccountDeletion(true)}
         onOpenApiTokens={() => setShowApiTokens(true)}
       />
-      : <TimelineHome dayEvents={dayEvents} sleep={daySleep?.date === dayRecords.date ? daySleep.sessions : []} loadedDate={dayRecords.date} stayIndex={stayIndex} placeNames={placeNames} previews={photoPreviews} selectedDate={selectedDate} currentLocation={currentLocation} autoCapture={captureEnabled} onDateChange={setSelectedDate} onSelectPhotos={(photos) => { setSelected(undefined); setSelectedPhotos(photos); }} onOpenSettings={() => setShowSettings(true)} onRenamePlace={(place, current, name) => void renamePlace(place, current, name)} corrections={corrections} onSavePlace={(place) => void savePlaces([place])} onMergePlace={(target, candidate) => void mergePlace(target, candidate)} onAddCorrections={(added) => void addCorrections(added)} onUndoCorrection={(correction) => void undoCorrection(correction)}/>}
+      : <TimelineHome dayEvents={dayLoading ? [] : dayEvents} sleep={dayLoading ? [] : (daySleep?.date === dayRecords.date ? daySleep.sessions : [])} loadedDate={dayRecords.date} loading={dayLoading} stayIndex={stayIndex} placeNames={placeNames} previews={photoPreviews} selectedDate={selectedDate} currentLocation={currentLocation} autoCapture={captureEnabled} captureIssue={captureIssue} onDateChange={setSelectedDate} onSelectPhotos={(photos) => { setSelected(undefined); setSelectedPhotos(photos); }} onOpenSettings={() => setShowSettings(true)} onRetryIndex={retryStayIndex} onRenamePlace={(place, current, name) => void renamePlace(place, current, name)} corrections={corrections} onSavePlace={(place) => void savePlaces([place])} onMergePlace={(target, candidate) => void mergePlace(target, candidate)} onAddCorrections={(added) => void addCorrections(added)} onUndoCorrection={(correction) => void undoCorrection(correction)}/>}
     <div className="snackbar-host" aria-live="polite">
       {storageStatus && <div className="snackbar" role="alert">{storageStatus}</div>}
       {photoStatus && <div className="snackbar" role="status">{photoStatus}</div>}
     </div>
-    {selectedPhotos && <PhotoListSheet photos={selectedPhotos} previews={photoPreviews} signedIn={previewAccountId !== undefined && !sessionExpired} onClose={closePhotos} onEditLocation={(photo) => { setSelectedPhotos(undefined); setSelected({ event: photo }); }}/>}
+    {selectedPhotos && <PhotoListSheet photos={selectedPhotos} previews={photoPreviews} signedIn={previewAccountId !== undefined && !sessionExpired} onClose={closePhotos} onEditLocation={(photo) => {
+      setSelectedPhotos(undefined);
+      // The list shows display-only auto-placed coordinates; editing must use
+      // the stored record so an inferred position is never saved as EXIF.
+      setSelected({ event: dayEvents.find((event) => event.id === photo.id) ?? photo });
+    }}/>}
     {selected && (selected.event.source === "photo"
       ? <PhotoLocationScreen event={selected.event} events={nearbyEvents} onClose={() => setSelected(undefined)} onDelete={() => void remove(selected.event)} onUpdate={(updated) => void updateEvent(updated)}/>
       : <LocationRecordDialog event={selected.event} onClose={() => setSelected(undefined)} onDelete={() => void remove(selected.event)}/>)}

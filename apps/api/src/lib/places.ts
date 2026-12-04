@@ -130,21 +130,47 @@ export class PlaceLimitError extends Error {}
  */
 export async function writePlaces(db: D1Database, userId: string, places: Place[]): Promise<void> {
   if (!places.length) return;
-  // Updating a stored place and writing a tombstone take no capacity of the
-  // live places, so only ids that do not exist yet count towards the limit.
+  // Capacity follows what the statements below will actually do. Updating a
+  // live place and writing a tombstone take no slot; a new place or one that
+  // comes back from a tombstone takes one, and deleting a live place in the
+  // same batch gives one back. A write older than the stored row changes
+  // nothing, so it takes and frees nothing either.
   const ids = [...new Set(places.map((place) => place.id))];
-  const stored = new Set<string>();
+  const stored = new Map<string, { deleted: boolean; updatedAt: number }>();
   for (const group of groupsOf(ids, ID_LOOKUP_SIZE)) {
     const { results } = await db.prepare(
-      `SELECT id FROM place WHERE user_id = ?1 AND id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
-    ).bind(userId, ...group).all<{ id: string }>();
-    results.forEach((row) => stored.add(row.id));
+      `SELECT id, deleted, updated_at FROM place
+       WHERE user_id = ?1 AND id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
+    ).bind(userId, ...group).all<{ id: string; deleted: number; updated_at: number }>();
+    results.forEach((row) => stored.set(row.id, { deleted: row.deleted === 1, updatedAt: Number(row.updated_at) }));
   }
-  const added = new Set(places.filter((place) => !place.deleted && !stored.has(place.id)).map((place) => place.id)).size;
-  if (added > 0) {
+  // A batch can name an id twice; only its final state takes capacity. The
+  // SQL uses a strict `>` against the stored row, so the first write wins a
+  // timestamp tie.
+  const effective = new Map<string, Place>();
+  for (const place of places) {
+    const previous = effective.get(place.id);
+    if (!previous || place.updatedAt > previous.updatedAt) effective.set(place.id, place);
+  }
+  const added = new Set<string>();
+  const freed = new Set<string>();
+  for (const place of effective.values()) {
+    const current = stored.get(place.id);
+    if (!current) {
+      if (!place.deleted) added.add(place.id);
+      continue;
+    }
+    if (place.updatedAt <= current.updatedAt) continue;
+    if (place.deleted) {
+      if (!current.deleted) freed.add(place.id);
+    } else if (current.deleted) {
+      added.add(place.id);
+    }
+  }
+  if (added.size > 0) {
     const live = await db.prepare("SELECT COUNT(*) AS count FROM place WHERE user_id = ?1 AND deleted = 0")
       .bind(userId).first<{ count: number }>();
-    if ((live?.count ?? 0) + added > MAX_PLACES) throw new PlaceLimitError("The place limit has been reached");
+    if ((live?.count ?? 0) - freed.size + added.size > MAX_PLACES) throw new PlaceLimitError("The place limit has been reached");
   }
   await db.batch([
     // Places have no updated_at from the sequence (the client clock decides

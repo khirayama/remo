@@ -27,6 +27,22 @@ final class RemoTests: XCTestCase {
         XCTAssertEqual(imported[0].updatedAt.timeIntervalSince1970, 1_800_000_000, accuracy: 0.001)
     }
 
+    func testTimelineImportSkipsIDsLongerThanTheAPILimit() throws {
+        let long = String(repeating: "x", count: 121)
+        let data = Data("""
+        {"schemaVersion":1,"events":[
+          {"id":"kept","startedAt":"2026-09-01T01:02:03.000Z","source":"location"},
+          {"id":"\(long)a","startedAt":"2026-09-01T01:02:03.000Z","source":"location"},
+          {"id":"\(long)b","startedAt":"2026-09-01T01:02:03.000Z","source":"location"}
+        ]}
+        """.utf8)
+
+        let imported = try TimelineImport.decode(data: data, importedAt: Date(timeIntervalSince1970: 1_800_000_000))
+
+        // Truncating would map both long ids to the same record.
+        XCTAssertEqual(imported.map(\.id), ["kept"])
+    }
+
     func testCapturePolicyRejectsStaleFixes() {
         XCTAssertTrue(CapturePolicy.isFreshFix(1, now: 2, lastFixTimestamp: 0.999))
         XCTAssertFalse(CapturePolicy.isFreshFix(1, now: 32.001, lastFixTimestamp: 0.999))

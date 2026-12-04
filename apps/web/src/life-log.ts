@@ -437,9 +437,26 @@ export async function downloadExport(storageId: string, range: ExportRange): Pro
 /** What a Remo JSON file brings in besides its records. */
 export type ImportExtras = { places: Place[]; corrections: Correction[] };
 
+/** Parses a selected file, turning the parser's English message into one a user can act on. */
+async function readJson(file: Blob): Promise<unknown> {
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    throw new Error("ファイルを読み込めませんでした。もう一度選択してください");
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The parser's message is English and names a character offset; the user
+    // needs to know that this is not a Remo export.
+    throw new Error("JSONファイルを読み込めませんでした。Remoから書き出したファイルを選んでください");
+  }
+}
+
 /** The named places and corrections of a Remo JSON file (absent in older exports). */
 export async function readImportExtras(file: Blob): Promise<ImportExtras> {
-  const parsed = JSON.parse(await file.text()) as { places?: unknown; corrections?: unknown };
+  const parsed = await readJson(file) as { places?: unknown; corrections?: unknown };
   const list = (value: unknown) => Array.isArray(value) ? value : [];
   return {
     places: list(parsed.places).flatMap((value) => normalizePlace(value) ?? []),
@@ -457,7 +474,7 @@ export async function storeImportExtras(storageId: string, extras: ImportExtras)
 }
 
 export async function readImport(file: Blob): Promise<LifeEvent[]> {
-  const parsed = JSON.parse(await file.text()) as { schemaVersion?: unknown; events?: unknown[] };
+  const parsed = await readJson(file) as { schemaVersion?: unknown; events?: unknown[] };
   if (parsed.schemaVersion !== 1) throw new Error("RemoのJSONバージョンが対応していません");
   if (!Array.isArray(parsed.events)) throw new Error("RemoのJSONファイルではありません");
 

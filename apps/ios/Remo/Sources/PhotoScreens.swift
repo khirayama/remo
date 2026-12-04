@@ -102,6 +102,7 @@ private struct RemotePhotoTile: View {
                 }
             }
             .task(id: digest) { image = await PhotoBackup.remoteImage(eventID: entry.id, digest: digest) }
+            .accessibilityLabel(entry.mediaType == .video ? "動画" : "写真")
     }
 }
 
@@ -145,7 +146,9 @@ struct PhotoViewer: View {
         self.remoteDigest = remoteDigest
         self.onClose = onClose
         self.onEditLocation = onEditLocation
-        _loading = State(initialValue: asset != nil)
+        // A backed-up preview still has to download; starting in the error
+        // state would say the photo is missing while it is on its way.
+        _loading = State(initialValue: asset != nil || remoteDigest != nil)
     }
 
     var body: some View {

@@ -201,6 +201,8 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .field-error { padding: 0 4px; color: var(--danger); font-size: 12px; line-height: 17px; }
 
 .loading-screen { display: grid; height: 100dvh; place-items: center; background: var(--background); }
+.crash-screen { display: grid; min-height: 100dvh; place-items: center; padding: 32px; background: var(--background); }
+.crash-screen .filled-button { margin-top: 20px; }
 
 /* ---- Authentication (AuthScreen.kt) -------------------------------------- */
 
@@ -246,6 +248,7 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .recording-pill:hover { background: var(--surface-hover); }
 .recording-pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--outline-strong); }
 .recording-pill i.live { background: var(--mint); }
+.recording-pill i.warn { background: var(--amber); }
 .mode-toggle { display: inline-flex; height: 36px; padding: 3px; border-radius: 18px; background: var(--surface); box-shadow: var(--elevation-3); }
 .mode-toggle button { padding: 0 14px; border-radius: 15px; color: var(--ink-2); font-size: 14px; font-weight: 500; white-space: nowrap; transition: background-color .15s ease; }
 .mode-toggle button.active { background: var(--green-container); color: var(--on-green-container); }
@@ -330,7 +333,9 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .day-correction-row.outlier small { color: var(--ink-2); }
 .day-correction-list { margin: 0; padding: 0; list-style: none; }
 
-.photo-strip { display: flex; gap: 6px; margin-top: 10px; }
+/* Four 52px thumbs fit the desktop row but not a 320px phone's; wrap instead
+   of clipping the last one and its "+N" badge. */
+.photo-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .photo-thumb { position: relative; display: grid; width: 52px; height: 52px; flex: 0 0 auto; place-items: center; overflow: hidden; border-radius: var(--shape-s); background: var(--amber-container); color: var(--amber); }
 .photo-thumb.large { width: 100%; height: 100%; }
 .photo-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -365,6 +370,8 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .merge-candidates { display: grid; max-height: 50vh; margin: 8px -24px 0; padding: 0; overflow-y: auto; list-style: none; }
 .all-places-label { gap: 12px; }
 .all-places-status { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.all-places-status.error { color: var(--danger); }
+.all-places-status .text-button { margin-left: auto; }
 .modal-sheet .all-places-status { padding: 8px 20px calc(24px + var(--safe-bottom)); }
 .stay-place-row.selected, .stay-place-row.selected:hover { background: var(--green-container); }
 .all-places-more { margin: 4px 0 0 8px; }

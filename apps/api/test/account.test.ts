@@ -75,5 +75,14 @@ describe("account routes", () => {
     expect((await write({ "Content-Type": "application/json", Origin: "https://evil.example" })).status).toBe(403);
     expect((await write({ "Content-Type": "application/json" })).status).toBe(403);
     expect((await app.request("/api/v1/data", { method: "DELETE", headers: { Origin: "https://evil.example" } }, bindings)).status).toBe(403);
+
+    // Every JSON write is covered, while the image upload keeps its own type.
+    const send = (path: string, method: string, contentType: string) => app.request(path, {
+      method, headers: { "Content-Type": contentType, Origin: "https://remo.example" }, body: "{}",
+    }, bindings);
+    expect((await send("/api/v1/sleep/batch", "POST", "text/plain")).status).toBe(415);
+    expect((await send("/api/v1/sleep/batch", "POST", "application/json")).status).toBe(401);
+    expect((await send("/api/v1/photos/event-1", "PUT", "text/plain")).status).toBe(415);
+    expect((await send("/api/v1/photos/event-1/digest", "PUT", "image/jpeg")).status).toBe(401);
   });
 });
