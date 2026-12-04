@@ -182,7 +182,7 @@ internal fun TimelineSheetContent(
         val stays = timeline.activities.filter { it.kind == TimelineActivityKind.STAY }
         stays.mapIndexed { index, stay -> stay.id to stays.getOrNull(index - 1) }.toMap()
     }
-    val dayCorrections = remember(selectedDate, corrections) {
+    val dayCorrections = remember(selectedDate, corrections, java.util.TimeZone.getDefault().id) {
         val dayStart = parseDate(selectedDate).timeInMillis
         val dayEnd = parseDate(shiftDay(selectedDate, 1)).timeInMillis
         corrections.filter { !it.deleted && it.endedAt >= dayStart && it.startedAt < dayEnd }
