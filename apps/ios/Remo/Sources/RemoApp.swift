@@ -1,4 +1,5 @@
 import BackgroundTasks
+import Photos
 import SwiftUI
 import UIKit
 
@@ -45,7 +46,15 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
         // completion is guarded: `BGTaskScheduler` expects exactly one call.
         let completion = OnceCompletion()
         let work = Task { @MainActor in
-            try await BackupCoordinator.shared.synchronize(pull: true)
+            let outcome = try await BackupCoordinator.shared.synchronize(pull: true)
+            try Task.checkCancellation()
+            // Previews follow the records, as in the foreground. Without access
+            // to the library there is nothing to read them from. No scan runs
+            // here: only photos the last scan assigned to a record are sent.
+            let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            guard outcome == .synced, access == .authorized || access == .limited else { return }
+            _ = try await PhotoBackup.uploadPending(assets: PhotoLibraryStore.fetchAssets(), database: .shared)
+            try Task.checkCancellation()
         }
         task.expirationHandler = {
             // Stop the network work the task no longer has time for.
@@ -62,7 +71,7 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
             // The same coordinator as the foreground sync: the two never run at
             // once, and what the download returns is applied record by record,
             // so a sample captured meanwhile is never dropped.
-            _ = try await work.value
+            try await work.value
             completion.run { task.setTaskCompleted(success: true) }
         } catch {
             completion.run { task.setTaskCompleted(success: false) }

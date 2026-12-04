@@ -10,9 +10,53 @@ func remotePhotoCacheKey(accountID: String, eventID: String, digest: String) -> 
     "\(accountID):\(eventID):\(digest)" as NSString
 }
 
+/// A small least-recently-used cache of preview digests by record.
+struct RemoteDigestCache {
+    let limit: Int
+    private var values: [String: [String]] = [:]
+    /// Least recently used first.
+    private var order: [String] = []
+
+    init(limit: Int) { self.limit = limit }
+
+    mutating func value(for key: String) -> [String]? {
+        guard let value = values[key] else { return nil }
+        touch(key)
+        return value
+    }
+
+    /// An empty answer can mean the preview is not uploaded yet, so it is
+    /// asked for again next time instead of remembered.
+    mutating func insert(_ digests: [String], for key: String) {
+        guard !digests.isEmpty else { return }
+        values[key] = digests
+        touch(key)
+        while order.count > limit { values[order.removeFirst()] = nil }
+    }
+
+    mutating func removeAll() {
+        values = [:]
+        order = []
+    }
+
+    private mutating func touch(_ key: String) {
+        order.removeAll { $0 == key }
+        order.append(key)
+    }
+}
+
 @MainActor
 enum PhotoBackup {
-    static func clearRemoteCache() { remotePhotoCache.removeAllObjects() }
+    static func clearRemoteCache() {
+        remotePhotoCache.removeAllObjects()
+        remoteDigestLists.removeAll()
+    }
+
+    /// The previews the backup holds for a record, so a row that appears again
+    /// does not ask again. Bounded, and dropped with the cached images.
+    private static var remoteDigestLists = RemoteDigestCache(limit: 200)
+    /// The foreground sync and the background task share the upload; only one pass runs at a time.
+    private static var uploading = false
 
     /// What a preview upload means for the rest of the pass.
     enum Disposition: Equatable {
@@ -76,6 +120,10 @@ enum PhotoBackup {
     /// server which previews each changed record still has. `pending` is true
     /// while work remains; `more` asks for another pass soon.
     static func uploadPending(assets: [PHAsset], database: LogDatabase) async throws -> (pending: Bool, more: Bool) {
+        // The running pass covers the same records.
+        guard !uploading else { return (true, false) }
+        uploading = true
+        defer { uploading = false }
         guard let token = KeychainToken.load(), let account = AuthStore.storedUserID() else { return (false, false) }
         let active = Set(database.photoEntries().map(\.id))
         // A record the server refused cannot hold a preview; uploading one
@@ -97,7 +145,12 @@ enum PhotoBackup {
         /// Digests of the previews each record waiting for a manifest still has.
         var digests: [String: [String]] = [:]
         /// Records with a photo whose preview could not be produced: their manifest waits.
-        var incomplete = Set<String>()
+        /// So does a record with an assigned photo that is not among `assets`: it
+        /// was deleted or hidden after the last scan (a background pass does not
+        /// scan), and a manifest without it would remove its preview before the
+        /// next scan can archive it.
+        let present = Set(assets.map(\.localIdentifier))
+        var incomplete = Set(index.assignments().filter { !present.contains($0.key) }.values)
         var uploaded = 0
         var unavailable = false
         /// A preview this record cannot upload now; the pass still tries it again later.
@@ -207,12 +260,17 @@ enum PhotoBackup {
     }
 
     static func remoteIDs(eventID: String) async -> [String] {
+        guard let accountID = AuthStore.storedUserID() else { return [] }
+        let key = "\(accountID):\(eventID)"
+        if let cached = remoteDigestLists.value(for: key) { return cached }
         guard let token = KeychainToken.load() else { return [] }
         do {
             let (data, response) = try await AppConfig.session.data(for: request(url(eventID), token: token))
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-            return object["data"] as? [String] ?? []
+            let ids = object["data"] as? [String] ?? []
+            remoteDigestLists.insert(ids, for: key)
+            return ids
         } catch { return [] }
     }
 
