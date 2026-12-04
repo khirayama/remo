@@ -738,7 +738,9 @@ describe("timeline sync against SQLite", () => {
     }, bindings);
     expect(await manifest.json()).toEqual({ data: { removed: 1 } });
     expect(database.prepare("SELECT digest FROM photo_preview").all()).toEqual([{ digest: second }]);
-    expect([...stored.keys()]).toEqual([`user-1/pic/${second}.jpg`]);
+    // The image itself is left to the cleanup job.
+    expect(database.prepare("SELECT prefix FROM photo_cleanup").all()).toEqual([{ prefix: `user-1/pic/${first}.jpg` }]);
+    expect(stored.size).toBe(2);
     expect(database.prepare("SELECT preview_count FROM user_sync_state").get()).toEqual({ preview_count: 1 });
     expect(first).not.toBe(second);
 
@@ -775,7 +777,7 @@ describe("timeline sync against SQLite", () => {
 });
 
 describe("photo preview storage", () => {
-  it("queues a dropped preview so an R2 failure is retried by the cleanup job", async () => {
+  it("leaves a dropped preview to the cleanup job, which retries an R2 failure", async () => {
     const { as, database, env } = setup();
     await as("user-1").batch({ events: [photo("pic", 10)] });
     const { objects, state, bucket } = fakeBucket();
@@ -784,39 +786,51 @@ describe("photo preview storage", () => {
     const first = await photos.upload(1);
     const second = await photos.upload(2);
 
-    state.failDeletes = true;
     expect(await photos.manifest([second.digest])).toEqual({ data: { removed: 1 } });
     expect(database.prepare("SELECT digest FROM photo_preview").all()).toEqual([{ digest: second.digest }]);
     expect(objects.has(`user-1/pic/${first.digest}.jpg`)).toBe(true);
     expect(database.prepare("SELECT prefix FROM photo_cleanup").all()).toEqual([{ prefix: `user-1/pic/${first.digest}.jpg` }]);
 
+    state.failDeletes = true;
+    await expect(purgePhotoCleanup(env.DB, bucket)).rejects.toThrow("R2 unavailable");
     state.failDeletes = false;
     expect(await purgePhotoCleanup(env.DB, bucket)).toBe(1);
     expect([...objects.keys()]).toEqual([`user-1/pic/${second.digest}.jpg`]);
     expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
-
-    // When R2 answers, nothing is left for the job.
-    expect(await photos.manifest([])).toEqual({ data: { removed: 1 } });
-    expect(objects.size).toBe(0);
-    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
   });
 
-  it("keeps a dropped preview that was uploaded again before the cleanup ran", async () => {
-    const { as, env } = setup();
+  it("keeps a preview recorded again even when it looks older than the cleanup request", async () => {
+    const { as, database, env } = setup();
     await as("user-1").batch({ events: [photo("pic", 10)] });
     const { objects, state, bucket } = fakeBucket();
     const photos = photoApp(env, bucket);
+    // R2's clock stays behind the Worker's, so the upload time bounds nothing.
     state.clock = Date.now() - 60_000;
     const first = await photos.upload(1);
-    state.failDeletes = true;
+    await photos.upload(2);
     await photos.manifest([]);
-    state.failDeletes = false;
-    state.clock = Date.now() + 60_000;
     expect((await photos.upload(1)).status).toBe(204);
+    // Objects nothing lists, under the same record and under the whole account.
+    const orphan = `user-1/pic/${"e".repeat(64)}.jpg`;
+    objects.set(orphan, state.clock);
+    database.exec(`INSERT INTO photo_cleanup (prefix, before_ms) VALUES ('user-1/', ${Date.now()})`);
 
     await purgePhotoCleanup(env.DB, bucket);
     expect([...objects.keys()]).toEqual([`user-1/pic/${first.digest}.jpg`]);
     expect(await photos.list()).toEqual([first.digest]);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
+  });
+
+  it("keeps an unrecorded image uploaded after the cleanup request", async () => {
+    const { env } = setup();
+    const { objects, bucket } = fakeBucket();
+    const requested = Date.now();
+    objects.set(`user-1/pic/${"a".repeat(64)}.jpg`, requested - HOUR);
+    objects.set(`user-1/pic/${"b".repeat(64)}.jpg`, requested + HOUR);
+    await env.DB.prepare("INSERT INTO photo_cleanup (prefix, before_ms) VALUES ('user-1/pic/', ?1)").bind(requested).run();
+
+    await purgePhotoCleanup(env.DB, bucket);
+    expect([...objects.keys()]).toEqual([`user-1/pic/${"b".repeat(64)}.jpg`]);
   });
 
   it("removes the images of a delete-all with one resumable request and keeps later uploads", async () => {

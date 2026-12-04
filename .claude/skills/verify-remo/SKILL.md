@@ -98,7 +98,7 @@ Importing selects the latest date in the file, so the day switches without touch
 | Settings button / screen | `[aria-label="設定"]` / `.settings-screen` (back: `[aria-label="戻る"]`) |
 | JSON import input | `input[aria-label="JSONをインポート"]` (hidden `sr-only`, works with `upload`) |
 | Day/all toggle | `[aria-label="地図の表示"] [role="tab"]` with text `日ごと` / `すべて` |
-| Day picker | `.day-title` (`[aria-label="日付を選択"]`), plus `前の日` / `次の日` / `今日` buttons |
+| Day picker | `.day-title input` (`[aria-label="日付を選択"]`), plus `前の日` / `次の日` / `今日` buttons |
 | Day sheet / all-places sheet | `section[aria-label="この日の記録"]` / `section[aria-label="滞在した場所"]` |
 | Timeline rows | `.timeline-list li`, card `.row-card` (select button `.row-card-select`), focused actions `.row-card-actions button` |
 | Corrections section | `.day-corrections`, undo button text `取り消す` |

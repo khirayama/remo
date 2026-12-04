@@ -285,7 +285,6 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .day-title > span { display: grid; min-width: 0; }
 .day-title strong { overflow: hidden; color: var(--ink); font: var(--type-title); text-overflow: ellipsis; white-space: nowrap; }
 .day-title small { color: var(--ink-2); font-size: 12px; font-weight: 500; line-height: 16px; }
-.day-title input { position: absolute; bottom: 0; left: 8px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .day-header > .icon-button { margin-left: -4px; }
 
 /* Four chips exceed a narrow phone's width: scroll them instead of clipping. */
@@ -434,6 +433,7 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .photo-viewer-top strong { font-size: 15px; font-weight: 600; line-height: 20px; font-variant-numeric: tabular-nums; }
 .photo-viewer-top span { color: rgba(255, 255, 255, .7); font-size: 12px; line-height: 17px; }
 .photo-viewer-bottom { bottom: 0; gap: 12px; padding: 24px 16px calc(16px + var(--safe-bottom)) 20px; background: linear-gradient(transparent, rgba(0, 0, 0, .6)); }
+.photo-viewer-bottom small { display: block; font-size: 12px; }
 .photo-viewer-bottom > span { flex: 1; color: rgba(255, 255, 255, .75); font-size: 12px; line-height: 17px; font-variant-numeric: tabular-nums; }
 
 /* Full-screen editor with a header, scrolling body and a pinned action. */
@@ -498,7 +498,13 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .date-field > span { display: grid; flex: 1; }
 .date-field small { color: var(--ink-2); font-size: 12px; font-weight: 500; line-height: 16px; }
 .date-field strong { color: var(--ink); font-size: 16px; font-weight: 400; line-height: 24px; }
-.date-field input { position: absolute; bottom: 0; left: 16px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* The date input covers its formatted date, unseen until the keyboard reaches it. */
+.date-input { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; padding: 0 12px; border: 0; border-radius: inherit; background: transparent; color: var(--ink); font-size: 16px; opacity: 0; cursor: pointer; }
+.date-input[data-keyboard]:focus-within { outline: 2px solid var(--green); outline-offset: -2px; opacity: 1; }
+.date-control:has(> .date-input[data-keyboard]:focus-within) > :is(span, svg) { visibility: hidden; }
+.date-field > .date-input { padding: 20px 16px 0; }
+.date-field:has(> .date-input[data-keyboard]:focus-within) > span { visibility: visible; }
+.date-field:has(> .date-input[data-keyboard]:focus-within) strong { visibility: hidden; }
 .export-summary { padding: 0 4px; color: var(--ink-2); font-size: 12px; line-height: 17px; font-variant-numeric: tabular-nums; }
 .export-summary.invalid { color: var(--danger); }
 

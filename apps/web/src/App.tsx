@@ -12,7 +12,7 @@ import { buildSheetItems, daySummary, sleepStartedBefore } from "./timeline-shee
 import { readPhotoMetadata } from "./photo-metadata";
 import { deleteAllPhotoPreviews, deletePhotoPreview, listLocalPhotoPreviewIds, loadPhotoPreview, makePhotoThumbnail, migratePhotoPreviews, savePhotoPreview } from "./photo-storage";
 import { loadRemotePhotoPreview, loadRemotePhotoPreviews, uploadPhotoPreview } from "./photo-api";
-import { buildTimelineSnapshot, DEFAULT_PLACE_RADIUS_METERS, distanceMeters, findOutlierCandidates, matchPlace, MAX_PLACE_ANCHORS, OutlierCandidate, placeAnchors, TimelineCorrectionKind, PHOTO_LOCATION_SUGGESTION_WINDOW_MS, PhotoCluster, StayCluster, StayPlace, StayVisit, StayVisitHistory, STAY_PLACE_RADIUS_METERS, TimelineActivity, TimelineRenderSnapshot, UNTRACKED_GAP_MS, isMostlyUntracked, stayCircleRadiusMeters, suggestPhotoLocation } from "./timeline-map";
+import { buildTimelineSnapshot, DEFAULT_PLACE_RADIUS_METERS, distanceMeters, findOutlierCandidates, matchPlace, MAX_PLACE_ANCHORS, OutlierCandidate, placeAnchors, TimelineCorrectionKind, PHOTO_LOCATION_SUGGESTION_WINDOW_MS, PhotoCluster, StayCluster, StayPlace, StayVisit, StayVisitHistory, STAY_PLACE_RADIUS_METERS, isEstimatedPhotoLocation, TimelineActivity, TimelineRenderSnapshot, UNTRACKED_GAP_MS, isMostlyUntracked, stayCircleRadiusMeters, suggestPhotoLocation } from "./timeline-map";
 import { allStays, AllTimeStayPlace, buildAllTimeStayPlaces, detectDayStays, historyOf, parseStayIndexCache, refreshStayIndex, StayIndexCache, StaySummary, stayVisitHistoryFromStays } from "./stay-index";
 import { deleteStayIndexCache, loadStayIndexCache, saveStayIndexCache } from "./stay-index-storage";
 import { captureDecision, isFreshFix, isStationary } from "./capture-policy";
@@ -483,10 +483,47 @@ function RecordingPill({ recording, issue, onClick }: { recording: boolean; issu
 
 // ---- Timeline sheet -------------------------------------------------------
 
+const EARLIEST_DATE = "1900-01-01";
+
+// :focus-visible matches a date input however it got the focus, so the app
+// keeps track of what was used last.
+let keyboardUsedLast = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", () => { keyboardUsedLast = true; }, true);
+  window.addEventListener("pointerdown", () => { keyboardUsedLast = false; }, true);
+}
+
+/**
+ * The native date input, laid over a formatted date. A pointer or touch only
+ * opens the picker and the formatted date stays on screen; keyboard focus
+ * reveals the input so a date can be typed.
+ */
+function DateInput({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  // What is in the input, which differs from the chosen date while one is typed.
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const today = dateKey(new Date());
+  return <input type="date" className="date-input" aria-label={label} value={draft} min={EARLIEST_DATE} max={today}
+    onChange={(event) => {
+      const next = event.target.value;
+      setDraft(next);
+      // A year typed digit by digit passes through 0002, 0020 and 0202.
+      if (next >= EARLIEST_DATE && next <= today) onChange(next);
+    }}
+    onFocus={(event) => { if (keyboardUsedLast) event.currentTarget.dataset.keyboard = ""; }}
+    onKeyDown={(event) => { event.currentTarget.dataset.keyboard = ""; }}
+    onPointerDown={(event) => { delete event.currentTarget.dataset.keyboard; }}
+    onClick={(event) => {
+      const input = event.currentTarget;
+      // Without showPicker the input has to be seen to be used.
+      try { input.showPicker(); } catch { input.dataset.keyboard = ""; }
+    }}
+    onBlur={(event) => { delete event.currentTarget.dataset.keyboard; setDraft(value); }}/>;
+}
+
 function DayHeader({ selectedDate, onDateChange }: { selectedDate: string; onDateChange: (value: string) => void }) {
   const today = dateKey(new Date());
   const isToday = selectedDate >= today;
-  const inputRef = useRef<HTMLInputElement>(null);
   const yesterday = (() => { const date = dayDate(today); date.setDate(date.getDate() - 1); return dateKey(date); })();
   const relative = selectedDate === today ? "今日" : selectedDate === yesterday ? "昨日" : undefined;
   function shift(days: number) {
@@ -494,17 +531,12 @@ function DayHeader({ selectedDate, onDateChange }: { selectedDate: string; onDat
     date.setDate(date.getDate() + days);
     onDateChange(dateKey(date));
   }
-  function openPicker() {
-    const input = inputRef.current;
-    if (!input) return;
-    try { input.showPicker(); } catch { input.focus(); }
-  }
   return <div className="day-header">
-    <button type="button" className="day-title" onClick={openPicker} aria-label="日付を選択">
+    <div className="day-title date-control">
       <span><strong>{formatDayTitle(dayDate(selectedDate))}</strong><small>{[`${selectedDate.slice(0, 4)}年`, relative].filter(Boolean).join(" · ")}</small></span>
       <Icon name="expandMore" size={20}/>
-      <input ref={inputRef} type="date" tabIndex={-1} aria-hidden="true" value={selectedDate} max={today} onChange={(event) => event.target.value && onDateChange(event.target.value)}/>
-    </button>
+      <DateInput label="日付を選択" value={selectedDate} onChange={onDateChange}/>
+    </div>
     {!isToday && <button type="button" className="text-button" onClick={() => onDateChange(today)}>今日</button>}
     <IconButton icon="chevronLeft" label="前の日" onClick={() => shift(-1)}/>
     <IconButton icon="chevronRight" label="次の日" onClick={() => shift(1)} disabled={isToday}/>
@@ -1092,7 +1124,7 @@ function PhotoViewer({ photo, imageUrl, onClose, onEdit }: { photo: LifeEvent; i
       <div><strong>{formatDayTime(photo.startedAt)}</strong><span>{eventMediaSummary(photo)}</span></div>
     </div>
     <div className="photo-viewer-bottom">
-      <span>{coordinates(photo)}</span>
+      <span>{coordinates(photo)}{isEstimatedPhotoLocation(photo) && <small>位置ログから推定</small>}</span>
       <button type="button" className="tonal-button on-dark" onClick={onEdit}><Icon name="editLocationAlt" size={18}/>位置を補正</button>
     </div>
   </div>;
@@ -1357,12 +1389,11 @@ function AccountDeletionDialog({ onDismiss, onDeleted }: { onDismiss: () => void
 }
 
 function DateField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  return <button type="button" className="date-field" aria-label={`${label}を変更`} onClick={() => { try { inputRef.current?.showPicker(); } catch { inputRef.current?.focus(); } }}>
+  return <div className="date-field date-control">
     <span><small>{label}</small><strong>{formatDate(dayDate(value))}</strong></span>
     <Icon name="calendarMonth" size={20}/>
-    <input ref={inputRef} type="date" tabIndex={-1} aria-hidden="true" value={value} max={dateKey(new Date())} onChange={(event) => event.target.value && onChange(event.target.value)}/>
-  </button>;
+    <DateInput label={label} value={value} onChange={onChange}/>
+  </div>;
 }
 
 function ExportRangeDialog({ storageId, range, exporting, onChange, onClose, onExport }: { storageId: string; range: ExportRange; exporting: boolean; onChange: (range: ExportRange) => void; onClose: () => void; onExport: () => void }) {
@@ -1496,6 +1527,7 @@ const SYNC_STATUS_TEXT: Record<SyncFailure | "offline", string> = {
   permanent: "同期できない変更があります · 端末に保存済み",
   offline: "オフライン · 端末に保存済み",
 };
+const SYNC_STORAGE_FULL = "保存上限に達しました · 端末に保存済み";
 const CAPTURE_PREFERENCE_KEY = "remo:location-capture";
 
 /** The last successful backup, or undefined when site data is blocked. */
@@ -1846,7 +1878,10 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
         || lastPull?.accountId !== accountId
         || now - lastPull.at >= 2 * 60_000;
       const result = await synchronizeEvents(storageId, accountId, { pull });
-      if (pull && result.online) lastPullAtRef.current = { accountId, at: Date.now() };
+      // Places and corrections are only sent with a download: after a storage
+      // limit the next pass downloads again, so they are retried and the status stays.
+      if (result.storageFull) lastPullAtRef.current = undefined;
+      else if (pull && result.online) lastPullAtRef.current = { accountId, at: Date.now() };
       // The day's sleep comes from the cloud: read it again only when another
       // device actually wrote something.
       if (result.pulled) setPullRevision((value) => value + 1);
@@ -1858,6 +1893,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
         return;
       }
       let photoBackupPending = false;
+      let storageFull = result.storageFull;
       if (result.online) {
         const localPhotos = await listLocalPhotoPreviewIds(storageId);
         const uploaded = await loadUploadedPhotos(accountId);
@@ -1875,6 +1911,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
             return "retry" as const;
           });
           if (uploadedNow === "uploaded") await rememberUploadedPhoto(accountId, id);
+          else if (uploadedNow === "full") storageFull = true;
           else if (uploadedNow === "retry") {
             // The whole pass is worth retrying later (rate limit, server fault,
             // no connection); one record that cannot be uploaded is skipped.
@@ -1884,7 +1921,9 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
         }
         photoBackupPending ||= waiting.length > 20;
       }
-      if (result.online && result.pending === 0 && !photoBackupPending) {
+      if (result.online && storageFull) {
+        setSyncState(SYNC_STORAGE_FULL);
+      } else if (result.online && result.pending === 0 && !photoBackupPending) {
         const completedAt = new Date().toISOString();
         try { localStorage.setItem(lastBackupKey(accountId), completedAt); } catch { /* shown in memory */ }
         setLastBackupAt(completedAt);

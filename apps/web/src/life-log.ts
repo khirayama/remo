@@ -18,6 +18,8 @@ export type LifeEvent = {
   originalLatitude?: number;
   originalLongitude?: number;
   locationSource?: PhotoLocationSource;
+  /** Display only, never stored: the coordinates were auto-placed from the location log. */
+  autoPlaced?: boolean;
   /** Keep an explicitly restored EXIF coordinate out of automatic display placement. */
   photoLocationAutoPlacementDisabled?: boolean;
   accuracyMeters?: number;

@@ -5,19 +5,22 @@ import { apiBaseURL as baseURL } from "./api-base";
 
 /**
  * What became of one preview upload: `uploaded` is done, `skip` is a preview
- * this record cannot upload now (the rest of the pass goes on), and `retry`
+ * this record cannot upload now (the rest of the pass goes on), `full` is a
+ * `skip` because of a storage limit, which the user is told about, and `retry`
  * means this pass should stop and try again later.
  */
-export type PreviewUploadResult = "uploaded" | "skip" | "retry";
+export type PreviewUploadResult = "uploaded" | "skip" | "full" | "retry";
 
 /** How the upload pass treats a status the server answered with. */
 export function previewUploadOutcome(status: number): PreviewUploadResult {
   if (status >= 200 && status < 300) return "uploaded";
-  // A rate limit or a server fault affects every upload of this pass. 507 is
-  // the account being full, which this one preview cannot change; any other
-  // refusal (the record is unknown, the image is too large) is about this one
-  // preview too.
-  return status === 429 || (status >= 500 && status !== 507) ? "retry" : "skip";
+  // 507 is a storage limit (of the account or of this record): trying again
+  // now cannot change it, and other previews may still fit.
+  if (status === 507) return "full";
+  // A rate limit or a server fault affects every upload of this pass. Any
+  // other refusal (the record is unknown, the image is too large) is about
+  // this one preview.
+  return status === 429 || status >= 500 ? "retry" : "skip";
 }
 
 export async function uploadPhotoPreview(storageId: string, eventId: string): Promise<PreviewUploadResult> {
