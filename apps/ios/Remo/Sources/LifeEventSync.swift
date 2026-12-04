@@ -3,6 +3,8 @@ import Foundation
 enum SyncError: Error {
     /// The stored session is no longer accepted: the user has to sign in again.
     case unauthorized
+    /// The backup cannot hold more of what this request sent (507 `storage_limit`).
+    case storageLimit
     case unavailable
 }
 
@@ -12,7 +14,8 @@ enum SyncOutcome: Equatable {
     /// The records on this device are backed up to another account than the
     /// signed-in one; nothing is uploaded until the user decides.
     case otherAccount
-    case synced
+    /// `storageFull`: something stays unsent because the backup reached a limit.
+    case synced(storageFull: Bool)
 }
 
 /// Runs one backup at a time. The foreground refresh and the background task
@@ -33,20 +36,7 @@ actor BackupCoordinator {
     func cancel() { inFlight?.cancel() }
 }
 
-/// Counts the places and corrections the server refused in the current sync
-/// run. They are marked as synced (they can never be accepted) but belong to
-/// the "cannot be backed up" count the user sees.
-final class RefusedItemTally: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-
-    var count: Int { lock.withLock { value } }
-    func add(_ amount: Int) { lock.withLock { value += amount } }
-    func reset() { lock.withLock { value = 0 } }
-}
-
 enum LifeEventSync {
-    static let refusedItems = RefusedItemTally()
     /// The server takes up to 500 records per request.
     private static let batchSize = 400
     /// Server times are milliseconds. Clamp them to 1900-2100: a malformed or
@@ -231,8 +221,40 @@ enum LifeEventSync {
         let owner = database.owner()
         if let owner, owner != account, database.count() > 0 { return .otherAccount }
         if owner != account { database.claim(account) }
-        refusedItems.reset()
 
+        // Each kind has its own limit in the backup: one that is full keeps its
+        // unsent items for the next sync and the others go on.
+        var storageFull = try await reachesStorageLimit { try await uploadEvents(database: database, token: token) }
+        // Sleep is read from HealthKit, so a failure there never blocks the rest of the backup.
+        do { try await SleepBackup.synchronize(token: token, account: account) }
+        catch SyncError.unauthorized { throw SyncError.unauthorized }
+        catch {}
+        guard pull else { return .synced(storageFull: storageFull) }
+        // The head cursor advances on every synced write (records, deletions,
+        // corrections, places, sleep). When it did not move, nothing else can
+        // have changed for this account, so the places and corrections reads
+        // are skipped as well; locally dirty ones are still uploaded.
+        let pulled = try await download(database: database, token: token, account: account)
+        if try await reachesStorageLimit({ try await uploadPlaces(database: database, token: token) }) { storageFull = true }
+        if pulled { try await downloadPlaces(database: database, token: token) }
+        // Corrections come right after the places they name.
+        if try await reachesStorageLimit({ try await uploadCorrections(database: database, token: token) }) { storageFull = true }
+        if pulled { try await downloadCorrections(database: database, token: token, account: account) }
+        return .synced(storageFull: storageFull)
+    }
+
+    /// Runs one kind's uploads; true when the backup refused them as full. Every
+    /// other failure ends the sync.
+    static func reachesStorageLimit(_ upload: () async throws -> Void) async throws -> Bool {
+        do {
+            try await upload()
+            return false
+        } catch SyncError.storageLimit {
+            return true
+        }
+    }
+
+    private static func uploadEvents(database: LogDatabase, token: String) async throws {
         while true {
             let deletions = database.pendingDeletions(limit: batchSize)
             if deletions.isEmpty { break }
@@ -262,20 +284,6 @@ enum LifeEventSync {
             })
             database.markSynced(batch.filter { rejectedByID[$0.id] == nil })
         }
-        // Sleep is read from HealthKit, so a failure there never blocks the rest of the backup.
-        do { try await SleepBackup.synchronize(token: token, account: account) }
-        catch SyncError.unauthorized { throw SyncError.unauthorized }
-        catch {}
-        guard pull else { return .synced }
-        // The head cursor advances on every synced write (records, deletions,
-        // corrections, places, sleep). When it did not move, nothing else can
-        // have changed for this account, so the places and corrections reads
-        // are skipped as well; locally dirty ones are still uploaded.
-        let pulled = try await download(database: database, token: token, account: account)
-        try await syncPlaces(database: database, token: token, pull: pulled)
-        // Corrections come right after the places they name.
-        try await syncCorrections(database: database, token: token, account: account, pull: pulled)
-        return .synced
     }
 
     /// A record the server refused with the reason it gave. An item without an
@@ -294,6 +302,7 @@ enum LifeEventSync {
 
         struct Rejection: Decodable {
             let kind: String
+            let index: Int?
             let id: String?
             let message: String?
         }
@@ -309,10 +318,16 @@ enum LifeEventSync {
         }
     }
 
-    /// How many places or corrections a 2xx response refused. A server that
-    /// reports none omits the list.
-    static func refusedCount(_ data: Foundation.Data) -> Int {
-        (try? JSONDecoder().decode(BatchResponse.self, from: data))?.data?.rejected?.count ?? 0
+    /// The ids of the sent places or corrections a 2xx response refused. An
+    /// item whose id the server could not read is found by its position. A
+    /// server that refuses none omits the list.
+    static func refusedIDs(_ data: Foundation.Data, sent: [String]) -> Set<String> {
+        guard let response = try? JSONDecoder().decode(BatchResponse.self, from: data) else { return [] }
+        return Set((response.data?.rejected ?? []).compactMap { rejection -> String? in
+            guard rejection.kind == "place" || rejection.kind == "correction" else { return nil }
+            if let id = rejection.id, sent.contains(id) { return id }
+            return rejection.index.flatMap { sent.indices.contains($0) ? sent[$0] : nil }
+        })
     }
 
     /// Downloads page by page and applies each page, so a restore is never held
@@ -367,15 +382,16 @@ enum LifeEventSync {
         return true
     }
 
-    private static func syncPlaces(database: LogDatabase, token: String, pull: Bool) async throws {
+    private static func uploadPlaces(database: LogDatabase, token: String) async throws {
         let dirty = database.dirtyPlaces()
         for start in stride(from: 0, to: dirty.count, by: 200) {
             let batch = Array(dirty[start..<Swift.min(start + 200, dirty.count)])
             let data = try await send("api/v1/places", method: "PUT", token: token, body: ["places": batch.map(placePayload)])
-            database.markPlacesSynced(batch)
-            refusedItems.add(refusedCount(data))
+            database.markPlacesSynced(batch, refused: refusedIDs(data, sent: batch.map(\.id)))
         }
-        guard pull else { return }
+    }
+
+    private static func downloadPlaces(database: LogDatabase, token: String) async throws {
         let data = try await request(AppConfig.apiBaseURL.appendingPathComponent("api/v1/places"), token: token)
         let places = try JSONDecoder().decode(PlacesResponse.self, from: data).data
         database.applyRemotePlaces(places.compactMap(\.value).map(\.place))
@@ -400,19 +416,19 @@ enum LifeEventSync {
         return body
     }
 
-    /// Sends the corrections that were not uploaded in this epoch and, after a
-    /// pull, reads every page after this account's cursor. A received
-    /// correction is added when it is missing here, and a deletion is applied;
-    /// nothing else changes.
-    private static func syncCorrections(database: LogDatabase, token: String, account: String, pull: Bool) async throws {
+    /// Sends the corrections that were not uploaded in this epoch.
+    private static func uploadCorrections(database: LogDatabase, token: String) async throws {
         while true {
             let batch = database.dirtyCorrections(limit: 200)
             if batch.isEmpty { break }
             let data = try await send("api/v1/corrections", method: "PUT", token: token, body: ["corrections": batch.map(correctionPayload)])
-            database.markCorrectionsSynced(batch)
-            refusedItems.add(refusedCount(data))
+            database.markCorrectionsSynced(batch, refused: refusedIDs(data, sent: batch.map(\.id)))
         }
-        guard pull else { return }
+    }
+
+    /// Reads every page after this account's cursor. A received correction is
+    /// added when it is missing here, and a deletion is applied; nothing else changes.
+    private static func downloadCorrections(database: LogDatabase, token: String, account: String) async throws {
         var cursor = correctionCursor(account: account)
         var pages = 0
         while true {
@@ -495,7 +511,7 @@ enum LifeEventSync {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await AppConfig.session.data(for: request)
-        try validate(response)
+        try validate(response, data: data)
         return data
     }
 
@@ -507,10 +523,21 @@ enum LifeEventSync {
         return data
     }
 
-    static func validate(_ response: URLResponse) throws {
+    static func validate(_ response: URLResponse, data: Foundation.Data? = nil) throws {
         guard let http = response as? HTTPURLResponse else { throw SyncError.unavailable }
         if http.statusCode == 401 { throw SyncError.unauthorized }
+        if isStorageLimit(status: http.statusCode, data: data) { throw SyncError.storageLimit }
         guard (200..<300).contains(http.statusCode) else { throw SyncError.unavailable }
+    }
+
+    /// Only the API's own `storage_limit` counts: another 507 is a server failure.
+    static func isStorageLimit(status: Int, data: Foundation.Data?) -> Bool {
+        struct Failure: Decodable {
+            let error: Detail
+            struct Detail: Decodable { let code: String }
+        }
+        guard status == 507, let data else { return false }
+        return (try? JSONDecoder().decode(Failure.self, from: data))?.error.code == "storage_limit"
     }
 
     // MARK: Download position
@@ -553,7 +580,6 @@ enum LifeEventSync {
         if let token = KeychainToken.load() {
             UserDefaults.standard.removeObject(forKey: "remo.sync.cursor.\(token.prefix(16))")
         }
-        refusedItems.reset()
         guard let account = AuthStore.storedUserID() else { return }
         forgetDownloadPosition(account: account)
         SleepBackup.forgetCursor(account: account)

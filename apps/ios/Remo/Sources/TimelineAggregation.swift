@@ -575,6 +575,7 @@ private func displayPhotoLogs(_ logs: [LogEntry], locations: [CorrectedLocation]
         displayed.longitude = suggestion.longitude
         displayed.originalLatitude = entry.originalLatitude ?? entry.latitude
         displayed.originalLongitude = entry.originalLongitude ?? entry.longitude
+        displayed.isAutoPlaced = true
         return displayed
     }
 }
