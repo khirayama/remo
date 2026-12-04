@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AppContext } from "./auth";
-import { advanceSequenceStatement, DB_NOW_MS, groupsOf, MAX_CLIENT_CLOCK_SKEW_MS, seqAt, TOMBSTONE_RETENTION_MS } from "./life-events";
+import { advanceSequenceStatement, type BatchRejection, DB_NOW_MS, groupsOf, MAX_CLIENT_CLOCK_SKEW_MS, rejectedId, seqAt, TOMBSTONE_RETENTION_MS } from "./life-events";
 
 // Corrections laid over the timeline (docs/CORRECTIONS.md): exclude location
 // samples, join a range into one stay, or turn the stays in a range into
@@ -36,16 +36,22 @@ const PURGE_MAX_BATCHES = 20;
 
 const integer = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && Number.isInteger(value);
 
-export function normalizeCorrection(input: unknown, source: CorrectionSource, now = Date.now()): Correction | undefined {
-  if (typeof input !== "object" || input === null) return undefined;
+export function normalizeCorrection(input: unknown, source: CorrectionSource, now = Date.now()): { data?: Correction; error?: string } {
+  if (typeof input !== "object" || input === null) return { error: "must be an object" };
   const raw = input as Record<string, unknown>;
   const id = typeof raw.id === "string" ? raw.id.trim() : "";
-  if (!id || id.length > MAX_ID_LENGTH) return undefined;
-  if (typeof raw.kind !== "string" || !(CORRECTION_KINDS as readonly string[]).includes(raw.kind)) return undefined;
-  if (!integer(raw.startedAt) || !integer(raw.endedAt) || raw.startedAt < 0) return undefined;
-  if (raw.endedAt < raw.startedAt || raw.endedAt - raw.startedAt > MAX_CORRECTION_SPAN_MS) return undefined;
+  if (!id || id.length > MAX_ID_LENGTH) return { error: `id must be 1-${MAX_ID_LENGTH} characters` };
+  if (typeof raw.kind !== "string" || !(CORRECTION_KINDS as readonly string[]).includes(raw.kind)) {
+    return { error: `kind must be one of ${CORRECTION_KINDS.join(", ")}` };
+  }
+  if (!integer(raw.startedAt) || !integer(raw.endedAt) || raw.startedAt < 0) {
+    return { error: "startedAt and endedAt must be non-negative integers" };
+  }
+  if (raw.endedAt < raw.startedAt || raw.endedAt - raw.startedAt > MAX_CORRECTION_SPAN_MS) {
+    return { error: "endedAt must be after startedAt and within 24 hours of it" };
+  }
   const createdAt = typeof raw.createdAt === "number" && Number.isFinite(raw.createdAt) ? Math.round(raw.createdAt) : now;
-  return {
+  return { data: {
     id,
     kind: raw.kind as CorrectionKind,
     startedAt: raw.startedAt,
@@ -53,7 +59,7 @@ export function normalizeCorrection(input: unknown, source: CorrectionSource, no
     createdAt: Math.min(createdAt, now + MAX_CLIENT_CLOCK_SKEW_MS),
     source,
     deleted: raw.deleted === true,
-  };
+  } };
 }
 
 const CORRECTION_COLUMNS = "id, kind, started_at, ended_at, created_at, source, deleted_at, updated_at";
@@ -193,9 +199,13 @@ correctionRoutes.put("/corrections", async (c) => {
   const now = Date.now();
   // The same id twice in one request would take two sequence values for one row.
   const byId = new Map<string, Correction>();
-  for (const item of raw) {
-    const correction = normalizeCorrection(item, "app", now);
-    if (!correction) continue;
+  const rejected: BatchRejection[] = [];
+  for (const [index, item] of raw.entries()) {
+    const { data: correction, error } = normalizeCorrection(item, "app", now);
+    if (!correction) {
+      rejected.push({ kind: "correction", index, id: rejectedId(item), message: error ?? "invalid" });
+      continue;
+    }
     const previous = byId.get(correction.id);
     byId.set(correction.id, previous ? { ...previous, deleted: previous.deleted || correction.deleted } : correction);
   }
@@ -208,5 +218,5 @@ correctionRoutes.put("/corrections", async (c) => {
     }
     throw error;
   }
-  return c.json({ data: { accepted: corrections.length } });
+  return c.json({ data: { accepted: corrections.length, ...(rejected.length ? { rejected } : {}) } });
 });

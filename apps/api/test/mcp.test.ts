@@ -251,6 +251,33 @@ describe("places", () => {
   });
 });
 
+describe("MCP rate limiting", () => {
+  it("limits unauthenticated attempts per address in a namespace of their own", async () => {
+    const { database } = setup();
+    const seen: string[] = [];
+    const limiter = (name: string, success: boolean) => ({
+      limit: async ({ key }: { key: string }) => { seen.push(`${name}:${key}`); return { success }; },
+    });
+    const request = (bindings: Record<string, unknown>) => app.request("/api/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.7" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    }, { DB: d1(database), APP_ENV: "development", ...bindings } as never);
+
+    const limited = await request({ API_RATE_LIMITER: limiter("api", true), MCP_AUTH_RATE_LIMITER: limiter("mcp", false) });
+    expect(limited.status).toBe(429);
+    expect(seen).toEqual(["mcp:mcp-auth:203.0.113.7"]);
+
+    seen.length = 0;
+    expect((await request({ API_RATE_LIMITER: limiter("api", true), MCP_AUTH_RATE_LIMITER: limiter("mcp", true) })).status).toBe(401);
+    // The shared per-user write budget is not spent on unauthenticated requests.
+    expect(seen).toEqual(["mcp:mcp-auth:203.0.113.7"]);
+
+    // Production without the binding fails closed.
+    expect((await request({ APP_ENV: "production", API_RATE_LIMITER: limiter("api", true) })).status).toBe(503);
+  });
+});
+
 describe("corrections", () => {
   const correction = (id: string, extra: Record<string, unknown> = {}) => ({
     id, kind: "join_stay", startedAt: 1_000, endedAt: 2_000, createdAt: 5, ...extra,
@@ -267,6 +294,16 @@ describe("corrections", () => {
       correction("a", { source: "mcp" }),
     ] });
     expect(first.body.data.accepted).toBe(2);
+    // Invalid items are reported in the /events/batch shape instead of dropped silently.
+    expect(first.body.data.rejected).toEqual([
+      { kind: "correction", index: 2, id: "too-long", message: expect.any(String) },
+      { kind: "correction", index: 3, id: "bad-kind", message: expect.any(String) },
+    ]);
+    const onlyInvalid = await user.json("/corrections", "PUT", { corrections: [null, { id: 3 }] });
+    expect(onlyInvalid.body.data).toEqual({ accepted: 0, rejected: [
+      { kind: "correction", index: 0, id: null, message: "must be an object" },
+      { kind: "correction", index: 1, id: null, message: expect.any(String) },
+    ] });
     const all = await user.json("/corrections?after=0", "GET");
     expect(all.body.data.hasMore).toBe(false);
     expect(all.body.data.corrections).toEqual([

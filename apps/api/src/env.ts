@@ -13,6 +13,8 @@ export interface Env {
   API_RATE_LIMITER?: RateLimit;
   /** Limits reads (GET/HEAD) per signed-in user: sync pages, photo previews, lists. */
   API_READ_RATE_LIMITER?: RateLimit;
+  /** Limits MCP requests per client IP before the API token is looked up. Its own namespace, so clients behind one NAT do not share the write budget. */
+  MCP_AUTH_RATE_LIMITER?: RateLimit;
   /** "true" makes sign-in wait for a confirmed email address. Needs mail delivery. */
   REQUIRE_EMAIL_VERIFICATION?: string;
   /** "true" stops new email/password account creation while leaving sign-in available. */

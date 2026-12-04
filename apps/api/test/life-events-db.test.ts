@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { noStoreCache } from "../src/index";
 import type { AppContext } from "../src/lib/auth";
 import { lifeEventRoutes, MAX_BATCH_ITEMS, MAX_CHUNK_BYTES, MAX_CLIENT_CLOCK_SKEW_MS, MAX_PHOTO_EVENTS_PER_USER, TOMBSTONE_RETENTION_MS } from "../src/lib/life-events";
-import { placeRoutes, MAX_PLACES } from "../src/lib/places";
+import { placeRoutes, MAX_PLACES, MAX_PLACE_TOMBSTONES, writePlaces } from "../src/lib/places";
 import { runMaintenance } from "../src/lib/maintenance";
-import { photoRoutes } from "../src/lib/photos";
+import { MAX_PREVIEWS_PER_USER, photoRoutes, purgePhotoCleanup } from "../src/lib/photos";
 import { d1, migrate } from "./support/sqlite-d1";
 
 function setup(onStatement?: (sql: string) => void) {
@@ -62,6 +62,58 @@ function setup(onStatement?: (sql: string) => void) {
 
 const HOUR = 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 8, 1);
+
+/** An in-memory R2 bucket: keys with their upload time, listed in key order. */
+function fakeBucket() {
+  const objects = new Map<string, number>();
+  const state = { clock: Date.now(), failDeletes: false, onPut: () => {} };
+  const bucket = {
+    put: async (key: string) => {
+      state.onPut();
+      objects.set(key, state.clock);
+      return { key, uploaded: new Date(state.clock) };
+    },
+    delete: async (keys: string | string[]) => {
+      if (state.failDeletes) throw new Error("R2 unavailable");
+      [keys].flat().forEach((key) => objects.delete(key));
+    },
+    list: async ({ prefix = "", limit = 1000, cursor, startAfter }: R2ListOptions) => {
+      const after = cursor ?? startAfter;
+      const keys = [...objects.keys()].filter((key) => key.startsWith(prefix) && (!after || key > after)).sort();
+      const page = keys.slice(0, limit);
+      const truncated = keys.length > limit;
+      return { objects: page.map((key) => ({ key, uploaded: new Date(objects.get(key)!) })), truncated, ...(truncated ? { cursor: page.at(-1) } : {}) };
+    },
+  } as unknown as R2Bucket;
+  return { objects, state, bucket };
+}
+
+const jpeg = async (byte: number) => {
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, byte]);
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (value) => value.toString(16).padStart(2, "0")).join("");
+  return { bytes, digest };
+};
+
+function photoApp(env: { DB: D1Database }, bucket: R2Bucket) {
+  const app = new Hono<AppContext>();
+  app.use("*", async (c, next) => {
+    c.set("user", { id: "user-1", email: "user-1@example.com", name: "user-1" });
+    await next();
+  });
+  app.route("/", photoRoutes);
+  const bindings = { ...env, PHOTO_PREVIEWS: bucket };
+  return {
+    upload: async (byte: number) => {
+      const { bytes, digest } = await jpeg(byte);
+      const response = await app.request(`/photos/pic/${digest}`, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: bytes }, bindings);
+      return { status: response.status, digest };
+    },
+    manifest: async (digests: string[]) => (await app.request("/photos/pic", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ digests }),
+    }, bindings)).json() as Promise<any>,
+    list: async () => ((await (await app.request("/photos/pic", {}, bindings)).json()) as any).data as string[],
+  };
+}
 
 const event = (id: string, updatedAt: number, extra: Record<string, unknown> = {}) => ({
   id,
@@ -370,12 +422,16 @@ describe("timeline sync against SQLite", () => {
     // Another device has already synced both records.
     const cursor = (await user.sync()).cursor!;
 
+    const before = Date.now();
     expect(await user.deleteAll()).toBe(204);
 
     for (const table of ["life_event", "location_chunk", "place"]) {
       expect(database.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id = 'user-1'`).get()).toEqual({ count: 0 });
     }
-    expect(database.prepare("SELECT prefix FROM photo_cleanup").all()).toEqual([{ prefix: "user-1/p/" }]);
+    // One request for the whole account, bounded by the deletion time.
+    const cleanup = database.prepare("SELECT prefix, before_ms FROM photo_cleanup").all() as Array<{ prefix: string; before_ms: number }>;
+    expect(cleanup.map((row) => row.prefix)).toEqual(["user-1/"]);
+    expect(cleanup[0]!.before_ms).toBeGreaterThanOrEqual(before);
     expect(database.prepare("SELECT photo_count FROM user_sync_state WHERE user_id = 'user-1'").get()).toEqual({ photo_count: 0 });
     // The other device keeps its copy: nothing is announced as deleted.
     const changed = await user.sync(cursor);
@@ -532,7 +588,10 @@ describe("timeline sync against SQLite", () => {
     const { as } = setup();
     const user = as("user-1");
     const home = { id: "home", name: " Home ", latitude: 35.6, longitude: 139.7, updatedAt: 10 };
-    expect((await user.putPlaces([home, { id: "bad", name: "", latitude: 0, longitude: 0, updatedAt: 1 }])).body.data).toEqual({ accepted: 1 });
+    expect((await user.putPlaces([home, { id: "bad", name: "", latitude: 0, longitude: 0, updatedAt: 1 }])).body.data).toEqual({
+      accepted: 1,
+      rejected: [{ kind: "place", index: 1, id: "bad", message: "name is required" }],
+    });
     await user.putPlaces([{ ...home, name: "Old", updatedAt: 5 }]);
     expect((await user.get("/places")).body.data).toEqual([{ id: "home", name: "Home", latitude: 35.6, longitude: 139.7, updatedAt: 10, deleted: false }]);
 
@@ -712,5 +771,248 @@ describe("timeline sync against SQLite", () => {
     expect(await list()).toEqual([digest]);
     expect(listCalls).toBe(1);
     expect(database.prepare("SELECT digest FROM photo_preview").all()).toEqual([{ digest }]);
+  });
+});
+
+describe("photo preview storage", () => {
+  it("queues a dropped preview so an R2 failure is retried by the cleanup job", async () => {
+    const { as, database, env } = setup();
+    await as("user-1").batch({ events: [photo("pic", 10)] });
+    const { objects, state, bucket } = fakeBucket();
+    const photos = photoApp(env, bucket);
+    state.clock = Date.now() - 60_000;
+    const first = await photos.upload(1);
+    const second = await photos.upload(2);
+
+    state.failDeletes = true;
+    expect(await photos.manifest([second.digest])).toEqual({ data: { removed: 1 } });
+    expect(database.prepare("SELECT digest FROM photo_preview").all()).toEqual([{ digest: second.digest }]);
+    expect(objects.has(`user-1/pic/${first.digest}.jpg`)).toBe(true);
+    expect(database.prepare("SELECT prefix FROM photo_cleanup").all()).toEqual([{ prefix: `user-1/pic/${first.digest}.jpg` }]);
+
+    state.failDeletes = false;
+    expect(await purgePhotoCleanup(env.DB, bucket)).toBe(1);
+    expect([...objects.keys()]).toEqual([`user-1/pic/${second.digest}.jpg`]);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
+
+    // When R2 answers, nothing is left for the job.
+    expect(await photos.manifest([])).toEqual({ data: { removed: 1 } });
+    expect(objects.size).toBe(0);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
+  });
+
+  it("keeps a dropped preview that was uploaded again before the cleanup ran", async () => {
+    const { as, env } = setup();
+    await as("user-1").batch({ events: [photo("pic", 10)] });
+    const { objects, state, bucket } = fakeBucket();
+    const photos = photoApp(env, bucket);
+    state.clock = Date.now() - 60_000;
+    const first = await photos.upload(1);
+    state.failDeletes = true;
+    await photos.manifest([]);
+    state.failDeletes = false;
+    state.clock = Date.now() + 60_000;
+    expect((await photos.upload(1)).status).toBe(204);
+
+    await purgePhotoCleanup(env.DB, bucket);
+    expect([...objects.keys()]).toEqual([`user-1/pic/${first.digest}.jpg`]);
+    expect(await photos.list()).toEqual([first.digest]);
+  });
+
+  it("removes the images of a delete-all with one resumable request and keeps later uploads", async () => {
+    const { as, database, env } = setup();
+    const user = as("user-1");
+    const { objects, bucket } = fakeBucket();
+    const old = Date.now() - HOUR;
+    for (let index = 0; index < 10_500; index += 1) objects.set(`user-1/e${String(index).padStart(5, "0")}/${"a".repeat(64)}.jpg`, old);
+    objects.set(`user-2/other/${"b".repeat(64)}.jpg`, old);
+    expect(await user.deleteAll()).toBe(204);
+    // Uploaded after the deletion, in the middle of the key range.
+    const later = `user-1/e05000/${"c".repeat(64)}.jpg`;
+    objects.set(later, Date.now() + 60_000);
+
+    await runMaintenance(env.DB, Date.now(), bucket);
+    // One run lists 10 pages of the prefix (the later upload among them is
+    // kept) and remembers where it stopped.
+    expect(objects.size).toBe(10_502 - 9_999);
+    expect(database.prepare("SELECT prefix, start_after IS NOT NULL AS resumes FROM photo_cleanup").all()).toEqual([{ prefix: "user-1/", resumes: 1 }]);
+
+    await runMaintenance(env.DB, Date.now(), bucket);
+    expect([...objects.keys()].sort()).toEqual([later, `user-2/other/${"b".repeat(64)}.jpg`]);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
+  });
+
+  it("does not drop a newer deletion request while an older one is cleaned", async () => {
+    const { database, env } = setup();
+    const { objects, bucket } = fakeBucket();
+    objects.set("user-1/a/x.jpg", 5);
+    database.exec("INSERT INTO photo_cleanup (prefix, before_ms) VALUES ('user-1/', 10)");
+    const list = bucket.list.bind(bucket);
+    // An account deletion arrives while the job is listing.
+    (bucket as any).list = async (options: R2ListOptions) => {
+      database.exec("INSERT INTO photo_cleanup (prefix, before_ms) VALUES ('user-1/', NULL) ON CONFLICT(prefix) DO UPDATE SET before_ms = NULL, start_after = NULL");
+      return list(options);
+    };
+    await purgePhotoCleanup(env.DB, bucket);
+    expect(database.prepare("SELECT prefix, before_ms FROM photo_cleanup").all()).toEqual([{ prefix: "user-1/", before_ms: null }]);
+  });
+
+  it("still handles record prefixes queued before cleanup requests had a time bound", async () => {
+    const { as, database, env } = setup();
+    await as("user-1").batch({ events: [photo("live", 10)] });
+    const { objects, bucket } = fakeBucket();
+    objects.set("user-1/gone/x.jpg", Date.now() + HOUR);
+    objects.set("user-1/live/y.jpg", 0);
+    database.exec("INSERT INTO photo_cleanup (prefix) VALUES ('user-1/gone/'), ('user-1/live/')");
+
+    expect(await purgePhotoCleanup(env.DB, bucket)).toBe(2);
+    expect([...objects.keys()]).toEqual(["user-1/live/y.jpg"]);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
+  });
+
+  it("enforces the preview limit in the statement that records an upload", async () => {
+    const { as, database, env } = setup();
+    await as("user-1").batch({ events: [photo("pic", 10)] });
+    const { objects, state, bucket } = fakeBucket();
+    const photos = photoApp(env, bucket);
+    database.exec(`UPDATE user_sync_state SET preview_count = ${MAX_PREVIEWS_PER_USER - 1} WHERE user_id = 'user-1'`);
+    // Another upload is recorded after this one passed the early check.
+    state.onPut = () => database.exec(`UPDATE user_sync_state SET preview_count = ${MAX_PREVIEWS_PER_USER} WHERE user_id = 'user-1'`);
+    const rejected = await photos.upload(1);
+    expect(rejected.status).toBe(507);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_preview").get()).toEqual({ count: 0 });
+    expect(database.prepare("SELECT preview_count FROM user_sync_state").get()).toEqual({ preview_count: MAX_PREVIEWS_PER_USER });
+    // The image it stored is removed by the cleanup job.
+    expect(objects.size).toBe(1);
+    await purgePhotoCleanup(env.DB, bucket);
+    expect(objects.size).toBe(0);
+
+    state.onPut = () => {};
+    database.exec(`UPDATE user_sync_state SET preview_count = ${MAX_PREVIEWS_PER_USER - 1} WHERE user_id = 'user-1'`);
+    expect((await photos.upload(2)).status).toBe(204);
+    expect((await photos.upload(2)).status).toBe(204);
+    expect((await photos.upload(3)).status).toBe(507);
+    expect(database.prepare("SELECT preview_count FROM user_sync_state").get()).toEqual({ preview_count: MAX_PREVIEWS_PER_USER });
+  });
+
+  it("records legacy images only up to the preview limit and skips queued ones", async () => {
+    const { as, database, env } = setup();
+    await as("user-1").batch({ events: [photo("pic", 10)] });
+    const { objects, bucket } = fakeBucket();
+    const photos = photoApp(env, bucket);
+    for (const letter of ["a", "b", "c"]) objects.set(`user-1/pic/${letter.repeat(64)}.jpg`, 0);
+    database.exec(`UPDATE user_sync_state SET preview_count = ${MAX_PREVIEWS_PER_USER - 1} WHERE user_id = 'user-1'`);
+
+    expect(await photos.list()).toHaveLength(1);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_preview").get()).toEqual({ count: 1 });
+    expect(database.prepare("SELECT preview_count FROM user_sync_state").get()).toEqual({ preview_count: MAX_PREVIEWS_PER_USER });
+
+    // An image waiting for a delete-all cleanup is not listed again.
+    database.exec("DELETE FROM photo_preview; UPDATE user_sync_state SET preview_count = 0");
+    database.exec(`INSERT INTO photo_cleanup (prefix, before_ms) VALUES ('user-1/', ${Date.now()})`);
+    objects.set(`user-1/pic/${"d".repeat(64)}.jpg`, Date.now() + HOUR);
+    expect(await photos.list()).toEqual(["d".repeat(64)]);
+  });
+});
+
+describe("place storage", () => {
+  const tombstones = (database: DatabaseSync, count: number) => database.exec(`
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count})
+    INSERT INTO place (user_id, id, name, latitude, longitude, updated_at, deleted)
+    SELECT 'user-1', printf('t%05d', i), '', 0, 0, i, 1 FROM n`);
+
+  it("keeps only the newest tombstones and lists every live place", async () => {
+    const { as, database } = setup();
+    const user = as("user-1");
+    tombstones(database, MAX_PLACE_TOMBSTONES + 5);
+    await user.putPlaces([{ id: "home", name: "Home", latitude: 35, longitude: 139, updatedAt: 1 }]);
+
+    // Written before the cap: the list holds the newest tombstones.
+    let listed = (await user.get("/places")).body.data as Array<{ id: string; deleted: boolean }>;
+    expect(listed[0]).toMatchObject({ id: "home", deleted: false });
+    expect(listed.filter((place) => place.deleted)).toHaveLength(MAX_PLACE_TOMBSTONES);
+    expect(listed.some((place) => place.id === "t00005")).toBe(false);
+
+    // The next deletion evicts the oldest down to the cap.
+    await user.putPlaces([{ id: "home", name: "", latitude: 0, longitude: 0, updatedAt: 100_000, deleted: true }]);
+    expect(database.prepare("SELECT COUNT(*) AS count, MIN(updated_at) AS oldest FROM place WHERE deleted = 1").get())
+      .toEqual({ count: MAX_PLACE_TOMBSTONES, oldest: 7 });
+    listed = (await user.get("/places")).body.data;
+    expect(listed).toHaveLength(MAX_PLACE_TOMBSTONES);
+    expect(listed.some((place) => place.id === "home" && place.deleted)).toBe(true);
+  });
+
+  it("lists live places beyond the old combined row limit", async () => {
+    const { as, database } = setup();
+    database.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${MAX_PLACES})
+      INSERT INTO place (user_id, id, name, latitude, longitude, updated_at, deleted)
+      SELECT 'user-1', printf('p%05d', i), 'P', 35, 139, 1, 0 FROM n`);
+    tombstones(database, MAX_PLACE_TOMBSTONES);
+    const listed = (await as("user-1").get("/places")).body.data as Array<{ deleted: boolean }>;
+    expect(listed.filter((place) => !place.deleted)).toHaveLength(MAX_PLACES);
+    expect(listed.filter((place) => place.deleted)).toHaveLength(MAX_PLACE_TOMBSTONES);
+  });
+
+  it("lets a later server-side edit win even within the same millisecond", async () => {
+    const { database, env } = setup();
+    const place = { id: "home", name: "Home", latitude: 35, longitude: 139, updatedAt: 1_000, deleted: false };
+    await writePlaces(env.DB, "user-1", [place], { serverClock: true });
+    await writePlaces(env.DB, "user-1", [{ ...place, name: "First" }], { serverClock: true });
+    await writePlaces(env.DB, "user-1", [{ ...place, name: "Second" }], { serverClock: true });
+    expect(database.prepare("SELECT name, updated_at FROM place").get()).toEqual({ name: "Second", updated_at: 1_002 });
+
+    // A device clock far ahead does not make a later edit disappear either.
+    database.exec("UPDATE place SET updated_at = 9000000000000");
+    await writePlaces(env.DB, "user-1", [{ ...place, name: "Third" }], { serverClock: true });
+    expect(database.prepare("SELECT name, updated_at FROM place").get()).toEqual({ name: "Third", updated_at: 9000000000001 });
+
+    // Client writes keep last-writer-wins on the client clock.
+    await writePlaces(env.DB, "user-1", [{ ...place, name: "Stale", updatedAt: 9000000000001 }]);
+    expect(database.prepare("SELECT name FROM place").get()).toEqual({ name: "Third" });
+  });
+});
+
+describe("full sync paging", () => {
+  const windows = (database: DatabaseSync, sizes: number[]) => {
+    const insert = database.prepare("INSERT INTO location_chunk (user_id, bucket, payload, sample_count, updated_at) VALUES ('user-1', ?, ?, ?, ?)");
+    sizes.forEach((size, bucket) => {
+      const samples = Array.from({ length: size }, (_, index) => [`w${bucket}-${index}`, T0 + bucket * 6 * HOUR + index, 35, 139, null, 1, bucket + 1]);
+      insert.run(bucket, JSON.stringify(samples), size, bucket + 1);
+    });
+    database.exec(`INSERT INTO user_sync_state (user_id, seq) VALUES ('user-1', ${sizes.length}) ON CONFLICT(user_id) DO UPDATE SET seq = excluded.seq`);
+  };
+  const pages = async (user: ReturnType<ReturnType<typeof setup>["as"]>) => {
+    const result: string[][] = [];
+    let path = "/events";
+    for (;;) {
+      const { body } = await user.get(path);
+      result.push(body.data.map((row: { id: string }) => row.id));
+      if (!body.meta.nextPage) return result;
+      path = `/events?page=${encodeURIComponent(body.meta.nextPage)}`;
+    }
+  };
+
+  it("stops adding windows before a page exceeds its size", async () => {
+    const { as, database } = setup();
+    const user = as("user-1");
+    await user.batch({ events: [photo("p1", 10), photo("p2", 10)] });
+    database.exec("DELETE FROM location_chunk");
+    windows(database, [2_000, 2_000, 2_000, 6_000, 10, 10]);
+
+    const result = await pages(user);
+    expect(result.map((page) => page.length)).toEqual([4_002, 2_000, 6_000, 20]);
+    const ids = result.flat();
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(2 + 12_020);
+  });
+
+  it("starts the windows on the next page when the first does not fit beside the records", async () => {
+    const { as, database } = setup();
+    const user = as("user-1");
+    await user.batch({ events: [photo("p1", 10)] });
+    windows(database, [5_000, 1]);
+
+    const result = await pages(user);
+    expect(result.map((page) => page.length)).toEqual([1, 5_000, 1]);
   });
 });

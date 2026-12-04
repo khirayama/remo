@@ -4,6 +4,7 @@ import { bearer } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/d1";
 import type { Env } from "./env";
 import { authSchema } from "./auth-schema";
+import { queuePhotoCleanup } from "./lib/photos";
 
 function splitCsv(value?: string): string[] {
   return (value ?? "")
@@ -84,7 +85,7 @@ function createBetterAuth(env: Env) {
         enabled: true,
         beforeDelete: async (user) => {
           await env.DB.batch([
-            env.DB.prepare("INSERT OR IGNORE INTO photo_cleanup(prefix) VALUES (?1)").bind(`${user.id}/`),
+            queuePhotoCleanup(env.DB, `${user.id}/`, null),
             env.DB.prepare("DELETE FROM photo_preview WHERE user_id = ?1").bind(user.id),
             env.DB.prepare("DELETE FROM life_event WHERE user_id = ?1").bind(user.id),
             env.DB.prepare("DELETE FROM location_sample_index WHERE user_id = ?1").bind(user.id),
