@@ -44,11 +44,22 @@ export class RequestError extends Error {
   }
 }
 
+/** The account holds as much of one kind of data as it may: the rest of the sync goes on. */
+export class StorageLimitError extends Error {
+  constructor() {
+    super("storage_limit");
+  }
+}
+
 /** Sends a request with the session cookie; any failure other than a rejected session is thrown classified. */
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(`${baseURL}${path}`, { credentials: "include", ...init });
   if (response.status === 401) throw new UnauthorizedError();
   if (response.ok) return response;
+  if (response.status === 507) {
+    const payload = await response.json().catch(() => null) as { error?: { code?: string } } | null;
+    if (payload?.error?.code === "storage_limit") throw new StorageLimitError();
+  }
   // Too many requests and a server fault go away by themselves; any other 4xx
   // is this request's own problem and fails the same way every time.
   throw new RequestError(response.status === 429 ? "rate_limited" : response.status >= 500 ? "server" : "permanent");
@@ -261,20 +272,34 @@ async function pull(storageId: string, userId: string, epoch: number, outcome: S
   return true;
 }
 
+/** Runs an upload that stops at the account's storage limit, leaving the rest queued; returns whether it hit it. */
+async function untilFull(push: () => Promise<void>): Promise<boolean> {
+  try {
+    await push();
+    return false;
+  } catch (error) {
+    if (!(error instanceof StorageLimitError)) throw error;
+    return true;
+  }
+}
+
 /**
  * Sends the places changed here. The list is read back only after a download
  * ran: the server moves the sync head for every write, so an unchanged head
  * means nobody wrote a place since the last sync.
  */
-async function syncPlaces(storageId: string, epoch: number, download: boolean): Promise<boolean> {
+async function syncPlaces(storageId: string, epoch: number, download: boolean, outcome: SyncOutcome): Promise<boolean> {
   const dirty = await loadDirtyPlaces(storageId, epoch);
-  for (let index = 0; index < dirty.length; index += 200) {
-    const batch = dirty.slice(index, index + 200);
-    const response = await request("/api/v1/places", jsonBody("PUT", { places: batch }));
-    // A refused place is invalid as it is: it is marked synced so it is not
-    // sent again, and remembered as refused for the backup status.
-    await markPlacesSynced(storageId, batch, epoch, await refusedIds(response, batch));
-  }
+  // A full account still downloads: the head has already moved past what is read below.
+  if (await untilFull(async () => {
+    for (let index = 0; index < dirty.length; index += 200) {
+      const batch = dirty.slice(index, index + 200);
+      const response = await request("/api/v1/places", jsonBody("PUT", { places: batch }));
+      // A refused place is invalid as it is: it is marked synced so it is not
+      // sent again, and remembered as refused for the backup status.
+      await markPlacesSynced(storageId, batch, epoch, await refusedIds(response, batch));
+    }
+  })) outcome.storageFull = true;
   if (!download) return false;
   const response = await request("/api/v1/places");
   const payload = await response.json() as { data?: unknown[] };
@@ -289,14 +314,16 @@ const MAX_CORRECTION_PAGES = 100;
  * since this account's cursor (docs/CORRECTIONS.md). Returns whether any local
  * correction changed. The list is read back only after a download ran.
  */
-async function syncCorrections(storageId: string, userId: string, epoch: number, download: boolean): Promise<boolean> {
+async function syncCorrections(storageId: string, userId: string, epoch: number, download: boolean, outcome: SyncOutcome): Promise<boolean> {
   const dirty = await loadDirtyCorrections(storageId, epoch);
-  for (let index = 0; index < dirty.length; index += CORRECTION_BATCH) {
-    const batch = dirty.slice(index, index + CORRECTION_BATCH);
-    const response = await request("/api/v1/corrections", jsonBody("PUT", { corrections: batch }));
-    // As with places, a refused correction is not retried.
-    await markCorrectionsSynced(storageId, batch, epoch, await refusedIds(response, batch));
-  }
+  if (await untilFull(async () => {
+    for (let index = 0; index < dirty.length; index += CORRECTION_BATCH) {
+      const batch = dirty.slice(index, index + CORRECTION_BATCH);
+      const response = await request("/api/v1/corrections", jsonBody("PUT", { corrections: batch }));
+      // As with places, a refused correction is not retried.
+      await markCorrectionsSynced(storageId, batch, epoch, await refusedIds(response, batch));
+    }
+  })) outcome.storageFull = true;
   if (!download) return false;
   let after = (await loadSyncState(storageId)).correctionCursors[userId] ?? 0;
   let changed = false;
@@ -371,6 +398,8 @@ export type SyncOutcome = {
   unauthorized: boolean;
   /** Why the sync stopped, when it did: each reason has its own message. Missing means offline. */
   failure?: SyncFailure | "offline";
+  /** The server's storage limit kept some changes from uploading; they stay queued. Not a failure. */
+  storageFull: boolean;
   /** Records and deletions that are still waiting to be uploaded. */
   pending: number;
   /** Records, places and corrections the server refused: they are not uploaded again until they change here. */
@@ -394,6 +423,7 @@ export async function synchronizeEvents(storageId: string, userId: string, optio
   const outcome: SyncOutcome = {
     online: true,
     unauthorized: false,
+    storageFull: false,
     pending: 0,
     rejected: 0,
     changed: false,
@@ -411,7 +441,8 @@ export async function synchronizeEvents(storageId: string, userId: string, optio
     try {
       await work();
     } catch (error) {
-      failure ??= error;
+      if (error instanceof StorageLimitError) outcome.storageFull = true;
+      else failure ??= error;
     }
   };
   await run(() => pushDeletions(storageId));
@@ -421,10 +452,10 @@ export async function synchronizeEvents(storageId: string, userId: string, optio
       outcome.pulled = await pull(storageId, userId, epoch, outcome);
     });
     await run(async () => {
-      if (await syncPlaces(storageId, epoch, outcome.pulled)) outcome.changed = true;
+      if (await syncPlaces(storageId, epoch, outcome.pulled, outcome)) outcome.changed = true;
     });
     await run(async () => {
-      if (await syncCorrections(storageId, userId, epoch, outcome.pulled)) outcome.changed = true;
+      if (await syncCorrections(storageId, userId, epoch, outcome.pulled, outcome)) outcome.changed = true;
     });
   }
   if (failure !== undefined) {

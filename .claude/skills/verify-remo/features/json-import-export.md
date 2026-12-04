@@ -34,7 +34,7 @@ $D eval '[...document.querySelectorAll("[role=\"dialog\"]")].at(-1).innerText'
 # "JSONをエクスポート\n開始日\n…\n位置 621件 · 写真と動画 4件\n…"
 ```
 
-期間は既定で選択日（1日）。`開始日` / `終了日` の日付フィールドは隠し `input[type="date"]` を React が制御しているので、値の書き換えは `.day-title input`/`.date-field input` にネイティブ setter で値を入れ `input` イベントを送るか、`前の日`/`次の日` で日付を動かしてから開く。
+期間は既定で選択日（1日）。`開始日` / `終了日` の日付フィールドは日付表示に重ねた `input[type="date"]`（キーボードのときだけ見える）を React が制御しているので、値の書き換えは `.day-title input`/`.date-field input` にネイティブ setter で値を入れ `input` イベントを送るか、`前の日`/`次の日` で日付を動かしてから開く。
 
 ## Gotchas
 

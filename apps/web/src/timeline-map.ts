@@ -172,6 +172,11 @@ export function suggestPhotoLocation(event: LifeEvent, events: LifeEvent[]): Pho
   };
 }
 
+/** Whether a photo's shown coordinates were estimated from the location log, not read from the photo. */
+export function isEstimatedPhotoLocation(event: LifeEvent): boolean {
+  return hasCoordinates(event) && (event.autoPlaced === true || event.locationSource === "inferred");
+}
+
 /**
  * Return photo records with display-only coordinates. Only untouched EXIF
  * records are eligible; manual, inferred, removed, and explicitly restored
@@ -194,6 +199,7 @@ function displayPhotoEventsWithLocations(events: LifeEvent[], locations: Correct
       ...event,
       latitude: suggestion.latitude,
       longitude: suggestion.longitude,
+      autoPlaced: true,
       ...(event.originalLatitude === undefined && typeof event.latitude === "number" && typeof event.longitude === "number"
         ? { originalLatitude: event.latitude, originalLongitude: event.longitude }
         : {}),
