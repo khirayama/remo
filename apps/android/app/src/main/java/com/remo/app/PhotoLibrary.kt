@@ -26,6 +26,8 @@ data class PhotoImportResult(
     val staleEventIds: Set<String> = emptySet(),
     /** New record id to the record whose location correction it takes over. */
     val inheritedCorrections: Map<String, String> = emptyMap(),
+    /** The library this scan read completely; null when it has to be scanned again. */
+    val library: String? = null,
 )
 
 internal fun isCachedPhotoValid(
@@ -88,6 +90,62 @@ object PhotoLibrary {
     @Volatile var indexGeneration = 0L
         private set
 
+    /**
+     * What the last completed scan saw, see [librarySignature]. Every
+     * foreground used to re-read and re-scan the whole library; only a library
+     * that differs from this needs that.
+     */
+    @Volatile private var scannedLibrary: String? = null
+    /** A library that cannot be asked never matches an earlier one, so it is scanned. */
+    private const val UNKNOWN_LIBRARY = "unknown-"
+    /** Changes reported by the content observer while the app was running. */
+    private val reportedChanges = java.util.concurrent.atomic.AtomicLong()
+    /** Times the photo index was dropped; a scan finished before a drop does not count. */
+    private val cacheClears = java.util.concurrent.atomic.AtomicLong()
+
+    /**
+     * Changes with the library and the access to it, including changes made
+     * while the app was suspended and the observer missed them.
+     */
+    suspend fun librarySignature(context: Context): String = withContext(Dispatchers.IO) { currentSignature(context) }
+
+    private fun currentSignature(context: Context): String =
+        "${permissionSignature(context)}|${reportedChanges.get()}|${cacheClears.get()}|" + if (hasAnyAccess(context)) runCatching { mediaState(context) }.getOrElse { UNKNOWN_LIBRARY + System.nanoTime() } else "none"
+
+    private fun mediaState(context: Context): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        MediaStore.getExternalVolumeNames(context).sorted().joinToString(",") { "$it=${MediaStore.getGeneration(context, it)}" }
+    } else {
+        // No generation before Android 11: the number of assets and the newest
+        // of them are enough to notice additions, deletions and edits.
+        context.contentResolver.query(
+            MediaStore.Files.getContentUri("external"),
+            arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATE_MODIFIED),
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)",
+            arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()),
+            null,
+        )?.use { cursor ->
+            var newestId = 0L
+            var newestChange = 0L
+            while (cursor.moveToNext()) {
+                newestId = maxOf(newestId, cursor.getLong(0))
+                newestChange = maxOf(newestChange, cursor.getLong(1))
+            }
+            "${cursor.count}:$newestId:$newestChange"
+        } ?: error("MediaStore did not answer")
+    }
+
+    /** True when the library or the access to it changed since the last completed scan. */
+    suspend fun needsScan(context: Context): Boolean = hasAnyAccess(context) && scannedLibrary != librarySignature(context)
+
+    /** A MediaStore change was reported while the app was running. */
+    fun noteLibraryChange() { reportedChanges.incrementAndGet() }
+
+    /**
+     * Called once a scan's records are stored. Without this, a scan that was
+     * cancelled or could not be saved is repeated on the next foreground.
+     */
+    fun markScanned(result: PhotoImportResult) { result.library?.let { scannedLibrary = it } }
+
     private val indexMutex = kotlinx.coroutines.sync.Mutex()
     private var memoryCache: Pair<String?, Map<Long, PhotoIndexStore.Row>>? = null
 
@@ -95,6 +153,9 @@ object PhotoLibrary {
         indexMutex.withLock {
             memoryCache = null
             indexGeneration += 1
+            // The photo index is gone, so the next foreground has to scan.
+            scannedLibrary = null
+            cacheClears.incrementAndGet()
             thumbnailCache.evictAll()
             PhotoIndexStore.get(context).clear()
         }
@@ -104,8 +165,11 @@ object PhotoLibrary {
     suspend fun indexAll(context: Context, existingEventIds: Set<String> = emptySet()): PhotoImportResult = withContext(Dispatchers.IO) {
         indexMutex.lock()
         try {
-            val photos = query(context, null, false)
             if (!hasAnyAccess(context)) return@withContext PhotoImportResult(emptyList())
+            // Taken before the query: a change made while the scan runs stays
+            // unseen, so the next check scans again.
+            val library = currentSignature(context)
+            val photos = query(context, null, false)
             val store = PhotoIndexStore.get(context)
             val cache = memoryCache ?: store.load().also { memoryCache = it }
             val signature = permissionSignature(context)
@@ -118,6 +182,7 @@ object PhotoLibrary {
             val restoredEventByAsset = archivedRows.filterKeys { it in libraryIds }.mapValues { it.value.eventId }
             val scanned = linkedMapOf<Long, PhotoIndexStore.Row>()
             val groupable = ArrayList<GroupablePhoto>(photos.size)
+            var unreadable = false
             photos.forEach { photo ->
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val cached = cache.second[photo.id]
@@ -129,6 +194,7 @@ object PhotoLibrary {
                 }
                 // Transient I/O failure is not evidence that GPS metadata was removed.
                 // Retain a previously readable coordinate and retry on the next scan.
+                if (!exif.reliable) unreadable = true
                 val coordinate = if (exif.reliable) exif.coordinate else cached?.coordinate
                 val takenAt = if (!exif.reliable && cached != null) cached.takenAt else photo.takenAt
                 val previousEventId = cached?.eventId ?: restoredEventByAsset[photo.id]
@@ -185,7 +251,12 @@ object PhotoLibrary {
                 indexGeneration += 1
             }
             memoryCache = next
-            PhotoImportResult(entries, staleEventIds = stale, inheritedCorrections = groups.mapNotNull { group -> group.inheritsFrom?.let { group.eventId to it } }.toMap())
+            PhotoImportResult(
+                entries, staleEventIds = stale,
+                inheritedCorrections = groups.mapNotNull { group -> group.inheritsFrom?.let { group.eventId to it } }.toMap(),
+                // Metadata that could not be read is retried by the next scan.
+                library = library.takeUnless { unreadable },
+            )
         } finally {
             indexMutex.unlock()
         }
