@@ -116,3 +116,19 @@ describe("timeline hardening migration", () => {
     expect(database.prepare("SELECT COUNT(*) AS count FROM location_sample_index").get()).toEqual({ count: 3 });
   });
 });
+
+describe("photo cleanup scope migration", () => {
+  it("keeps queued prefixes as unbounded requests and accepts the previous Worker's inserts", () => {
+    const database = new DatabaseSync(":memory:");
+    migrate(database, "", "0025");
+    database.exec("INSERT INTO photo_cleanup (prefix) VALUES ('user-1/pic/')");
+
+    migrate(database, "0025_photo_time_index.sql", "0026");
+    // The previous Worker keeps serving until the deploy and still inserts prefixes only.
+    database.exec("INSERT OR IGNORE INTO photo_cleanup (prefix) VALUES ('user-2/')");
+    expect(database.prepare("SELECT prefix, before_ms, start_after FROM photo_cleanup ORDER BY prefix").all()).toEqual([
+      { prefix: "user-1/pic/", before_ms: null, start_after: null },
+      { prefix: "user-2/", before_ms: null, start_after: null },
+    ]);
+  });
+});

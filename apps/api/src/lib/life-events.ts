@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { AppContext } from "./auth";
+import { queuePhotoCleanup } from "./photos";
 
 export const EVENT_SOURCES = ["location", "photo"] as const;
 export type EventSource = (typeof EVENT_SOURCES)[number];
@@ -21,8 +22,9 @@ export const MAX_CLIENT_CLOCK_SKEW_MS = 5 * 60 * 1000;
 // future beyond a day of time-zone and clock slack.
 const MIN_STARTED_AT = Date.UTC(1900, 0, 1);
 const MAX_STARTED_AT_AHEAD_MS = 24 * 60 * 60 * 1000;
-// Records returned by one sync response. A chunk is never split, so a response
-// can exceed this by the samples of its last chunk.
+// Records returned by one sync response. A chunk is never split, so an
+// incremental response can exceed this by the samples of its last chunk; a
+// full-sync page exceeds it only when it holds a single chunk that does.
 const SYNC_PAGE_SIZE = 5_000;
 // Chunk rows read by one sync response.
 const SYNC_CHUNK_PAGE = 24;
@@ -653,9 +655,22 @@ lifeEventRoutes.get("/events", async (c) => {
     if (!recordsFinished) {
       nextPage = { snapshotAt, phase: "events", position: String(eventRows.at(-1)!.id) };
     } else {
-      chunkRows.forEach((row) => parseChunk(row.payload).forEach((sample) => payload.events.push(sampleEvent(sample))));
-      if (chunkRows.length === SYNC_CHUNK_PAGE) {
-        nextPage = { snapshotAt, phase: "chunks", position: String(chunkRows.at(-1)!.bucket) };
+      // Windows are added whole while the page stays within SYNC_PAGE_SIZE. A
+      // page without records always takes its first window, so one larger than
+      // the page still goes out; the next page starts after the last one taken.
+      let emitted = eventRows.length;
+      let taken = 0;
+      for (const row of chunkRows) {
+        const samples = parseChunk(row.payload);
+        if (emitted + samples.length > SYNC_PAGE_SIZE && (taken > 0 || eventRows.length > 0)) break;
+        samples.forEach((sample) => payload.events.push(sampleEvent(sample)));
+        emitted += samples.length;
+        taken += 1;
+      }
+      if (taken < chunkRows.length || chunkRows.length === SYNC_CHUNK_PAGE) {
+        // Nothing taken only happens after records: the windows start over.
+        const position = taken > 0 ? String(chunkRows[taken - 1]!.bucket) : String(-Number.MAX_SAFE_INTEGER);
+        nextPage = { snapshotAt, phase: "chunks", position };
       }
     }
     return c.json({
@@ -740,8 +755,13 @@ lifeEventRoutes.get("/events", async (c) => {
 
 // ---- Writing -------------------------------------------------------------------
 
+/** The id a rejected item carries, when it has one. */
+export const rejectedId = (value: unknown): string | null =>
+  isObject(value) && typeof value.id === "string" ? value.id : null;
+
+/** An item a write endpoint turned away; /places and /corrections answer with the same shape. */
 export type BatchRejection = {
-  kind: "event" | "deletion";
+  kind: "event" | "deletion" | "place" | "correction";
   index: number;
   id: string | null;
   message: string;
@@ -834,7 +854,6 @@ lifeEventRoutes.post("/events/batch", async (c) => {
 
   const now = Date.now();
   const rejected: BatchRejection[] = [];
-  const rejectedId = (value: unknown) => isObject(value) && typeof value.id === "string" ? value.id : null;
   const events: TimelineEvent[] = [];
   const eventIndexes = new Map<TimelineEvent, number>();
   for (const [index, value] of rawEvents.entries()) {
@@ -1098,13 +1117,13 @@ lifeEventRoutes.post("/events/batch", async (c) => {
 // Deleting everything removes the rows themselves. Other devices keep their
 // own copies (each device is the source of truth for its records) and do not
 // upload them again: a device only uploads records it has not backed up yet.
+// The preview images are left to the cleanup job as one request for the whole
+// account, bounded by this time so images uploaded afterwards stay.
 lifeEventRoutes.delete("/data", async (c) => {
   const user = c.get("user");
   const db = c.env.DB;
   await db.batch([
-    db.prepare(
-      "INSERT OR IGNORE INTO photo_cleanup(prefix) SELECT user_id || '/' || id || '/' FROM life_event WHERE user_id = ?1 AND source = 'photo' AND deleted_at IS NULL",
-    ).bind(user.id),
+    queuePhotoCleanup(db, `${user.id}/`, Date.now()),
     db.prepare("DELETE FROM photo_preview WHERE user_id = ?1").bind(user.id),
     db.prepare("DELETE FROM life_event WHERE user_id = ?1").bind(user.id),
     db.prepare("DELETE FROM location_sample_index WHERE user_id = ?1").bind(user.id),
