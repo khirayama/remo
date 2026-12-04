@@ -11,18 +11,17 @@
 
 ## 残存するバグ・堅牢性
 
-- **API: 不正な場所・補正が無言で捨てられる。** `PUT /places` と `PUT /corrections` は `accepted` だけを返し、クライアントは送った全件を同期済みにする（`places.ts`、`corrections.ts`、`life-api.ts`）。`/events/batch` と同じ per-item `rejected` を返す。
-- **API: R2 の孤児オブジェクト。** プレビュー一覧の更新は D1 の行を先に消してから R2 を消すため、R2 の失敗で画像が到達不能に残る（`photos.ts`）。削除対象を `photo_cleanup` に入れて cron で再試行する。
-- **API: 全削除の R2 クリーンアップが遅い。** 写真記録ごとに 1 prefix を積み、cron は毎時 100 件だけ処理する。最大 2 万件で 8 日以上残る（`photos.ts`）。ユーザー単位の prefix と削除時刻でまとめる。
-- **API: プレビュー上限の check-then-act。** アップロードと旧データの backfill が上限を原子的に検査していない（`photos.ts`）。件数の増加を条件付き SQL にする。
-- **API: 場所の tombstone が無制限。** 生存場所だけを上限に数え、tombstone は 400 日残る。一覧も 4,000 行で切られる（`places.ts`）。
-- **API: MCP の場所更新が同一ミリ秒で競合。** `nextUpdatedAt` が同じ値になると、後の書き込みが黙って捨てられる（`mcp.ts`、`places.ts`）。単調な値をサーバー側で決める。
-- **API: 全同期のページが上限を超えうる。** chunk 24 行をまとめて返すため、1 ページが 5,000 件を大きく超える（`life-events.ts`）。
-- **API: MCP の事前レート制限が NAT を共有する。** 認証前の制限に書込み用の 600 回/分を IP 単位で使う（`mcp.ts`）。同じ回線の複数利用者で予算を分け合うため、MCP 専用の limiter を検討する。
-- **Web: 行カードの入れ子の操作要素。** `role="button"` の行の中に写真ボタンと補正ボタンがある（`App.tsx`）。選択用のボタンと入れ子の操作を分ける。
-- **Web: 折りたたんだシートの不可視行にフォーカスできる。** モバイル幅でシートを閉じても下の行がタブ順に残る（`App.tsx`、`global.css`）。`inert` を使う。
-- **Android: DB 例外でアプリが落ちる。** `reload`、`rejectedCount`、場所・補正の書き込みが例外を握っていない（`MainActivity.kt`、`LogStore.kt`）。iOS の `storageAvailable` と同じ表示に寄せる。
-- **iOS: タイムゾーンが起動時のまま。** `RemoFormat.calendar` と各 `DateFormatter` が `TimeZone.current` を固定する（`RemoStyle.swift`）。`autoupdatingCurrent` と変更通知に追従する。Android の `dayRange` も同じ（`MainActivity.kt`）。
-- **iOS: バックグラウンドで写真プレビューを送らない。** `RemoApp.swift` の `runBackup` はイベントだけ同期する。前景と同じ `PhotoBackup.uploadPending` を呼ぶ。
-- **iOS: クラウドのプレビュー ID を毎回問い合わせる。** `PhotoBackup.remoteThumbnail` が毎回 `remoteIDs` を読む（Android は `digestLists` をキャッシュしている）。端末ごとの上限付きキャッシュを持つ。
-- **Android/iOS: 前景復帰のたびに写真ライブラリを二重に走査する。** 変更監視があるのに毎回全件を読み直す（`MainActivity.kt`、`ContentView.swift`、`PhotoTimelineIndexer.swift`）。
+- **Android/iOS: 拒否された場所・補正の件数が次の同期で消える。** 件数は同期 1 回分だけ数え、次の同期で 0 に戻る（`BackupWorker.kt` の `rejectedExtras`、`LifeEventSync.swift` の `refusedItems`）。Web は拒否された版を記録して、変更されるまで数え続ける（`timeline-db.ts` の `rj`）。ネイティブも同じように保存する。
+- **API: R2 と Worker の時計のずれ。** 全削除とプレビュー差し替えの後始末は Worker の時刻（`before_ms`）と R2 の `uploaded` を比べる。削除の直後数ミリ秒以内に再アップロードした画像は消えうる（`photos.ts`）。
+- **API: プレビュー差し替えの即時削除の競合（既存）。** 一覧更新の直後にその場で R2 を消すため、同じ digest を並行して再アップロードすると消えうる（`photos.ts`）。
+
+## 未検証
+
+- **Android: 写真ライブラリの再走査を変化時だけにした変更。** 単体テストとビルドは通ったが、エミュレーターで写真を追加して取り込まれるかは確認できていない（`PhotoLibrary.kt` の `librarySignature`/`needsScan`）。
+- **iOS: 背景更新でのプレビュー送信、実機のタイムゾーン変更。** シミュレーターと実機での確認が残る。タイムゾーンが変わると `.id(timeRevision)` で画面を作り直すため、スクロール位置が先頭に戻る。
+- **Web: 拒否された場所・補正の件数表示。** 単体テストのみ。新しい API と組み合わせた画面上の確認が残る。
+
+## デプロイ時の注意
+
+- マイグレーション `0026_photo_cleanup_scope.sql`（列の追加のみ）を先に適用する。旧 Worker の `photo_cleanup` への書き込みとは互換。
+- 新しいレート制限 `MCP_AUTH_RATE_LIMITER`（本番 namespace 1004、3,000 回/分/IP）が必要。本番で binding が無いと MCP は 503 を返す。
