@@ -552,16 +552,21 @@ function RowTitle({ title, trailing }: { title: string; trailing?: string }) {
 function ActivityRow({ activity, placeName, isFirst, isLast, selected, previews, onFocus, onSelectPhotos, onOpenHistory, onJoinPrevious, onNotStay }: { activity: TimelineActivity; placeName?: string; isFirst: boolean; isLast: boolean; selected: boolean; previews: Map<string, string>; onFocus: () => void; onSelectPhotos: (photos: LifeEvent[]) => void; onOpenHistory: () => void; /** Present when an earlier stay of the day can be joined to this one. */ onJoinPrevious?: () => void; onNotStay: () => void }) {
   const stay = activity.kind === "stay";
   return <TimelineRow startedAt={activity.startedAt} endedAt={activity.endedAt} isFirst={isFirst} isLast={isLast} badge={stay ? <IconBadge name="place" tone="green"/> : <IconBadge name="route" tone="teal"/>}>
-    <div className={`row-card ${activity.kind}${selected ? " selected" : ""}`} role="button" tabIndex={0} aria-pressed={selected} onClick={onFocus} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onFocus(); } }}>
-      <RowTitle title={stay ? placeName ?? "滞在" : isMostlyUntracked(activity) ? "記録なし" : "移動"} trailing={activityDurationLabel(activity.durationMs)}/>
-      {!stay && <span className="row-subtitle">{isMostlyUntracked(activity)
-        ? `直線距離 ${formatDistance(activity.distanceMeters)}`
-        : activity.untrackedMs > 0 ? `${formatDistance(activity.distanceMeters)}・うち記録なし ${activityDurationLabel(activity.untrackedMs)}` : formatDistance(activity.distanceMeters)}</span>}
+    {/* The row select is its own button; the photo strip and the actions are
+        siblings because a button may not contain them. CSS stretches the
+        button over the card so a click anywhere on it still selects. */}
+    <div className={`row-card ${activity.kind}${selected ? " selected" : ""}`}>
+      <button type="button" className="row-card-select" aria-pressed={selected} onClick={onFocus}>
+        <RowTitle title={stay ? placeName ?? "滞在" : isMostlyUntracked(activity) ? "記録なし" : "移動"} trailing={activityDurationLabel(activity.durationMs)}/>
+        {!stay && <span className="row-subtitle">{isMostlyUntracked(activity)
+          ? `直線距離 ${formatDistance(activity.distanceMeters)}`
+          : activity.untrackedMs > 0 ? `${formatDistance(activity.distanceMeters)}・うち記録なし ${activityDurationLabel(activity.untrackedMs)}` : formatDistance(activity.distanceMeters)}</span>}
+      </button>
       {activity.photos.length > 0 && <PhotoStrip entries={activity.photos} previews={previews} onOpen={() => onSelectPhotos(activity.photos)}/>}
       {stay && selected && <div className="row-card-actions">
-        <button type="button" className="text-button row-card-action" onClick={(event) => { event.stopPropagation(); onOpenHistory(); }}><Icon name="restore" size={18}/>この場所の訪問履歴</button>
-        {onJoinPrevious && <button type="button" className="text-button row-card-action" onClick={(event) => { event.stopPropagation(); onJoinPrevious(); }}><Icon name="route" size={18}/>前の滞在とつなげる</button>}
-        <button type="button" className="text-button row-card-action" onClick={(event) => { event.stopPropagation(); onNotStay(); }}><Icon name="eventBusy" size={18}/>滞在ではない</button>
+        <button type="button" className="text-button row-card-action" onClick={onOpenHistory}><Icon name="restore" size={18}/>この場所の訪問履歴</button>
+        {onJoinPrevious && <button type="button" className="text-button row-card-action" onClick={onJoinPrevious}><Icon name="route" size={18}/>前の滞在とつなげる</button>}
+        <button type="button" className="text-button row-card-action" onClick={onNotStay}><Icon name="eventBusy" size={18}/>滞在ではない</button>
       </div>}
     </div>
   </TimelineRow>;
@@ -585,9 +590,11 @@ function PhotoGroupRow({ entries, isFirst, isLast, previews, onOpen }: { entries
   const first = entries[0].startedAt;
   const last = entries.at(-1)!.startedAt;
   return <TimelineRow startedAt={first} endedAt={formatTime(last) !== formatTime(first) ? last : undefined} isFirst={isFirst} isLast={isLast} badge={<IconBadge name="photoCamera" tone="amber"/>}>
-    <div className="row-card" role="button" tabIndex={0} onClick={onOpen} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(); } }}>
-      <RowTitle title={mediaSummaryOf(entries)}/>
-      {entries.every((entry) => !hasUsableCoordinates(entry)) && <span className="row-subtitle">位置情報なし</span>}
+    <div className="row-card">
+      <button type="button" className="row-card-select" onClick={onOpen}>
+        <RowTitle title={mediaSummaryOf(entries)}/>
+        {entries.every((entry) => !hasUsableCoordinates(entry)) && <span className="row-subtitle">位置情報なし</span>}
+      </button>
       <PhotoStrip entries={entries} previews={previews} onOpen={onOpen}/>
     </div>
   </TimelineRow>;
@@ -746,7 +753,7 @@ const PLACE_PERIODS: { value: PlacePeriod; label: string; days?: number }[] = [
 const PLACE_LIST_PAGE = 50;
 
 /** Sheet content of the all-places map: every place ever stayed at, most visited first. */
-function AllPlacesSheetContent({ places, placeNames, stays, progress, error, period, selectedPlaceId, onPeriodChange, onRetry, onSelectPlace }: { places?: AllTimeStayPlace[]; placeNames: Place[]; stays?: StaySummary[]; progress?: StayIndexProgress; /** The stay index could not be read. */ error?: boolean; period: PlacePeriod; selectedPlaceId?: string; onPeriodChange: (period: PlacePeriod) => void; onRetry: () => void; onSelectPlace: (place: AllTimeStayPlace) => void }) {
+function AllPlacesSheetContent({ places, placeNames, stays, progress, error, period, selectedPlaceId, collapsed, onPeriodChange, onRetry, onSelectPlace }: { places?: AllTimeStayPlace[]; placeNames: Place[]; stays?: StaySummary[]; progress?: StayIndexProgress; /** The stay index could not be read. */ error?: boolean; period: PlacePeriod; selectedPlaceId?: string; /** The sheet is collapsed to its peek: the list is clipped. */ collapsed: boolean; onPeriodChange: (period: PlacePeriod) => void; onRetry: () => void; onSelectPlace: (place: AllTimeStayPlace) => void }) {
   const [limit, setLimit] = useState(PLACE_LIST_PAGE);
   useEffect(() => setLimit(PLACE_LIST_PAGE), [period]);
   const dayCount = useMemo(() => new Set(stays?.map((stay) => dateKey(stay.startedAt))).size, [stays]);
@@ -768,17 +775,21 @@ function AllPlacesSheetContent({ places, placeNames, stays, progress, error, per
             <SummaryChip icon="restore" tone="amber" text={`滞在 ${stays.length}回`}/>
           </>}
     </div>
-    {places && places.length > 0 && <>
-      <div className="section-label-row all-places-label"><span>訪問回数の多い順</span><small>100m以内は同じ場所</small></div>
-      <ul className="all-places-list">{places.slice(0, limit).map((place) => <li key={place.id}>
-        <button type="button" className={`stay-place-row${place.id === selectedPlaceId ? " selected" : ""}`} onClick={() => onSelectPlace(place)} aria-label={`${placeLabel(placeNames, place)}の訪問履歴`}>
-          <IconBadge name="place" tone="green"/>
-          <div><strong>{placeLabel(placeNames, place)}</strong><small>{place.visits.length}回 · {place.dayCount}日 · 合計{activityDurationLabel(place.totalDurationMs)} · 最終 {formatDate(place.lastVisitedAt)}</small></div>
-          <Icon name="chevronRight" className="stay-place-chevron"/>
-        </button>
-      </li>)}</ul>
-      {places.length > limit && <button type="button" className="text-button all-places-more" onClick={() => setLimit((value) => value + PLACE_LIST_PAGE)}>さらに表示（残り{places.length - limit}か所）</button>}
-    </>}
+    {/* Below the peek the list is clipped; without inert its rows would
+        still be in the tab order of the collapsed sheet. */}
+    <div inert={collapsed}>
+      {places && places.length > 0 && <>
+        <div className="section-label-row all-places-label"><span>訪問回数の多い順</span><small>100m以内は同じ場所</small></div>
+        <ul className="all-places-list">{places.slice(0, limit).map((place) => <li key={place.id}>
+          <button type="button" className={`stay-place-row${place.id === selectedPlaceId ? " selected" : ""}`} onClick={() => onSelectPlace(place)} aria-label={`${placeLabel(placeNames, place)}の訪問履歴`}>
+            <IconBadge name="place" tone="green"/>
+            <div><strong>{placeLabel(placeNames, place)}</strong><small>{place.visits.length}回 · {place.dayCount}日 · 合計{activityDurationLabel(place.totalDurationMs)} · 最終 {formatDate(place.lastVisitedAt)}</small></div>
+            <Icon name="chevronRight" className="stay-place-chevron"/>
+          </button>
+        </li>)}</ul>
+        {places.length > limit && <button type="button" className="text-button all-places-more" onClick={() => setLimit((value) => value + PLACE_LIST_PAGE)}>さらに表示（残り{places.length - limit}か所）</button>}
+      </>}
+    </div>
   </>;
 }
 
@@ -819,6 +830,9 @@ function TimelineHome({ dayEvents, sleep, loadedDate, loading, stayIndex, placeN
   const [mode, setMode] = useState<HomeMode>("day");
   const [period, setPeriod] = useState<PlacePeriod>("all");
   const [expanded, setExpanded] = useState(false);
+  // Collapsed, the sheet peeks only at the day header and summary: everything
+  // below is clipped, and must not stay reachable by the keyboard.
+  const sheetCollapsed = !desktop && !expanded;
   const [focus, setFocus] = useState<MapFocus>();
   const [historyPlace, setHistoryPlace] = useState<MapCoordinate>();
   const [selectedPlaceId, setSelectedPlaceId] = useState<string>();
@@ -970,7 +984,7 @@ function TimelineHome({ dayEvents, sleep, loadedDate, loading, stayIndex, placeN
       ><SheetHandle/></div>}
       <div ref={scrollRef} className="sheet-scroll">
         {mode === "all"
-          ? <AllPlacesSheetContent places={places} placeNames={placeNames} stays={periodStays} progress={stayIndex.progress} error={stayIndex.error} period={period} selectedPlaceId={selectedPlaceId} onPeriodChange={setPeriod} onRetry={onRetryIndex} onSelectPlace={(place) => { selectPlace(place); if (!desktop) setExpanded(false); }}/>
+          ? <AllPlacesSheetContent places={places} placeNames={placeNames} stays={periodStays} progress={stayIndex.progress} error={stayIndex.error} period={period} selectedPlaceId={selectedPlaceId} collapsed={sheetCollapsed} onPeriodChange={setPeriod} onRetry={onRetryIndex} onSelectPlace={(place) => { selectPlace(place); if (!desktop) setExpanded(false); }}/>
           : <>
             <DayHeader selectedDate={selectedDate} onDateChange={onDateChange}/>
             <div className="day-summary">
@@ -985,16 +999,18 @@ function TimelineHome({ dayEvents, sleep, loadedDate, loading, stayIndex, placeN
                     {summary.sleepMs > 0 && <SummaryChip icon="bedtime" tone="indigo" text={activityDurationLabel(summary.sleepMs)}/>}
                   </>}
             </div>
-            {!loading && (items.length ? <>
-              <div className="section-label-row"><span>タイムライン</span><small>{items.length}件</small></div>
-              <ol className="timeline-list">{items.map((item, index) => item.kind === "sleep"
-                ? <SleepRow key={item.id} session={item.session} day={loadedDate} isFirst={index === 0} isLast={index === items.length - 1}/>
-                : item.kind === "activity"
-                ? <ActivityRow key={item.id} activity={item.activity} placeName={stayPlaceName(item.activity)} isFirst={index === 0} isLast={index === items.length - 1} selected={focus?.activityId === item.id} previews={previews} onFocus={() => { toggleFocus(item.activity); if (!desktop) setExpanded(true); }} onSelectPhotos={onSelectPhotos} onOpenHistory={() => item.activity.kind === "stay" && setHistoryPlace({ latitude: item.activity.latitude, longitude: item.activity.longitude })} onJoinPrevious={joinPrevious(item.activity)} onNotStay={() => addCorrection("not_stay", item.activity)}/>
-                : <PhotoGroupRow key={item.id} entries={item.entries} isFirst={index === 0} isLast={index === items.length - 1} previews={previews} onOpen={() => onSelectPhotos(item.entries)}/>)}</ol>
-            </> : <EmptyTimeline autoCapture={autoCapture}/>)}
-            {!loading && <DayCorrectionsSection outliers={outliers} corrections={dayCorrections} onExclude={() => { setFocus(undefined); onAddCorrections(outliers.map((outlier) => newCorrection("exclude", outlier.startedAt, outlier.endedAt))); }} onUndo={onUndoCorrection}/>}
-            {!loading && timeline.stayPlaces.length > 0 && <StayPlacesSection key={selectedDate} places={timeline.stayPlaces} placeNames={placeNames} onOpenHistory={(place) => setHistoryPlace({ latitude: place.latitude, longitude: place.longitude })}/>}
+            <div inert={sheetCollapsed}>
+              {!loading && (items.length ? <>
+                <div className="section-label-row"><span>タイムライン</span><small>{items.length}件</small></div>
+                <ol className="timeline-list">{items.map((item, index) => item.kind === "sleep"
+                  ? <SleepRow key={item.id} session={item.session} day={loadedDate} isFirst={index === 0} isLast={index === items.length - 1}/>
+                  : item.kind === "activity"
+                  ? <ActivityRow key={item.id} activity={item.activity} placeName={stayPlaceName(item.activity)} isFirst={index === 0} isLast={index === items.length - 1} selected={focus?.activityId === item.id} previews={previews} onFocus={() => { toggleFocus(item.activity); if (!desktop) setExpanded(true); }} onSelectPhotos={onSelectPhotos} onOpenHistory={() => item.activity.kind === "stay" && setHistoryPlace({ latitude: item.activity.latitude, longitude: item.activity.longitude })} onJoinPrevious={joinPrevious(item.activity)} onNotStay={() => addCorrection("not_stay", item.activity)}/>
+                  : <PhotoGroupRow key={item.id} entries={item.entries} isFirst={index === 0} isLast={index === items.length - 1} previews={previews} onOpen={() => onSelectPhotos(item.entries)}/>)}</ol>
+              </> : <EmptyTimeline autoCapture={autoCapture}/>)}
+              {!loading && <DayCorrectionsSection outliers={outliers} corrections={dayCorrections} onExclude={() => { setFocus(undefined); onAddCorrections(outliers.map((outlier) => newCorrection("exclude", outlier.startedAt, outlier.endedAt))); }} onUndo={onUndoCorrection}/>}
+              {!loading && timeline.stayPlaces.length > 0 && <StayPlacesSection key={selectedDate} places={timeline.stayPlaces} placeNames={placeNames} onOpenHistory={(place) => setHistoryPlace({ latitude: place.latitude, longitude: place.longitude })}/>}
+            </div>
           </>}
       </div>
     </section>

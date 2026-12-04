@@ -30,8 +30,9 @@ const BY_SYNC = "bySync";
 type StoredEvent = { storageId: string; id: string; event: LifeEvent; t: number; s: number; rj?: string };
 type StoredDeletion = { storageId: string; id: string; deletedAt: number; startedAt?: number; source?: EventSource };
 type StoredDirtyDay = { storageId: string; day: string; token: number };
-type StoredPlace = { storageId: string; id: string; place: Place; s: number };
-type StoredCorrection = { storageId: string; id: string; correction: Correction; s: number };
+/** `rj` on a place or correction is the epoch the server refused this version in. */
+type StoredPlace = { storageId: string; id: string; place: Place; s: number; rj?: number };
+type StoredCorrection = { storageId: string; id: string; correction: Correction; s: number; rj?: number };
 type StoredUpload = { userId: string; eventId: string };
 
 export type PendingDeletion = Omit<StoredDeletion, "storageId">;
@@ -583,13 +584,13 @@ export async function loadDirtyPlaces(storageId: string, epoch: number): Promise
   });
 }
 
-export async function markPlacesSynced(storageId: string, sent: Place[], epoch: number): Promise<void> {
+export async function markPlacesSynced(storageId: string, sent: Place[], epoch: number, refused: ReadonlySet<string> = new Set()): Promise<void> {
   if (!sent.length) return;
   await transact([PLACES], "readwrite", async (transaction) => {
     const store = transaction.objectStore(PLACES);
     await Promise.all(sent.map(async (place) => {
       const row = await requestResult(store.get([storageId, place.id]) as IDBRequest<StoredPlace | undefined>);
-      if (row && row.place.updatedAt === place.updatedAt) store.put({ ...row, s: epoch } satisfies StoredPlace);
+      if (row && row.place.updatedAt === place.updatedAt) store.put({ ...row, s: epoch, rj: refused.has(place.id) ? epoch : undefined } satisfies StoredPlace);
     }));
   });
 }
@@ -641,13 +642,13 @@ export async function loadDirtyCorrections(storageId: string, epoch: number): Pr
 }
 
 /** Marks sent corrections as backed up, unless one was deleted while the request was in flight. */
-export async function markCorrectionsSynced(storageId: string, sent: Correction[], epoch: number): Promise<void> {
+export async function markCorrectionsSynced(storageId: string, sent: Correction[], epoch: number, refused: ReadonlySet<string> = new Set()): Promise<void> {
   if (!sent.length) return;
   await transact([CORRECTIONS], "readwrite", async (transaction) => {
     const store = transaction.objectStore(CORRECTIONS);
     await Promise.all(sent.map(async (correction) => {
       const row = await requestResult(store.get([storageId, correction.id]) as IDBRequest<StoredCorrection | undefined>);
-      if (row && row.correction.deleted === correction.deleted) store.put({ ...row, s: epoch } satisfies StoredCorrection);
+      if (row && row.correction.deleted === correction.deleted) store.put({ ...row, s: epoch, rj: refused.has(correction.id) ? epoch : undefined } satisfies StoredCorrection);
     }));
   });
 }
@@ -673,6 +674,15 @@ export async function applyRemoteCorrections(storageId: string, corrections: Cor
       changed = true;
     }));
     return changed;
+  });
+}
+
+/** How many places and corrections the server refused in [epoch] and that have not changed since. */
+export async function countRefusedPlacesAndCorrections(storageId: string, epoch: number): Promise<number> {
+  return transact([PLACES, CORRECTIONS], "readonly", async (transaction) => {
+    const stores = await Promise.all([PLACES, CORRECTIONS].map((name) =>
+      requestResult(transaction.objectStore(name).getAll(everyKeyOf(storageId)) as IDBRequest<Array<StoredPlace | StoredCorrection>>)));
+    return stores.flat().filter((row) => row.rj === epoch).length;
   });
 }
 
