@@ -738,8 +738,8 @@ describe("timeline sync against SQLite", () => {
     }, bindings);
     expect(await manifest.json()).toEqual({ data: { removed: 1 } });
     expect(database.prepare("SELECT digest FROM photo_preview").all()).toEqual([{ digest: second }]);
-    // The image itself is left to the cleanup job.
-    expect(database.prepare("SELECT prefix FROM photo_cleanup").all()).toEqual([{ prefix: `user-1/pic/${first}.jpg` }]);
+    // The image itself is left to the cleanup job, queued once for the record.
+    expect(database.prepare("SELECT prefix FROM photo_cleanup").all()).toEqual([{ prefix: "user-1/pic/" }]);
     expect(stored.size).toBe(2);
     expect(database.prepare("SELECT preview_count FROM user_sync_state").get()).toEqual({ preview_count: 1 });
     expect(first).not.toBe(second);
@@ -789,7 +789,7 @@ describe("photo preview storage", () => {
     expect(await photos.manifest([second.digest])).toEqual({ data: { removed: 1 } });
     expect(database.prepare("SELECT digest FROM photo_preview").all()).toEqual([{ digest: second.digest }]);
     expect(objects.has(`user-1/pic/${first.digest}.jpg`)).toBe(true);
-    expect(database.prepare("SELECT prefix FROM photo_cleanup").all()).toEqual([{ prefix: `user-1/pic/${first.digest}.jpg` }]);
+    expect(database.prepare("SELECT prefix FROM photo_cleanup").all()).toEqual([{ prefix: "user-1/pic/" }]);
 
     state.failDeletes = true;
     await expect(purgePhotoCleanup(env.DB, bucket)).rejects.toThrow("R2 unavailable");
