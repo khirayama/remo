@@ -52,7 +52,7 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
             // to the library there is nothing to read them from. No scan runs
             // here: only photos the last scan assigned to a record are sent.
             let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            guard outcome == .synced, access == .authorized || access == .limited else { return }
+            guard case .synced = outcome, access == .authorized || access == .limited else { return }
             _ = try await PhotoBackup.uploadPending(assets: PhotoLibraryStore.fetchAssets(), database: .shared)
             try Task.checkCancellation()
         }

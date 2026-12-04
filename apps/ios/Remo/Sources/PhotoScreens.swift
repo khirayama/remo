@@ -186,7 +186,13 @@ struct PhotoViewer: View {
         }
         .overlay(alignment: .bottom) {
             HStack(spacing: 12) {
-                Text(formatCoordinates(entry)).font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(.white.opacity(0.75)).frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(formatCoordinates(entry)).font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(.white.opacity(0.75))
+                    if isEstimatedPhotoLocation(entry) {
+                        Text("位置ログから推定").font(RemoFont.labelSmall).foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: onEditLocation) {
                     HStack(spacing: 8) {
                         RemoGlyph(name: RemoGlyphName.place, size: 18)
@@ -218,6 +224,12 @@ struct PhotoViewer: View {
             loading = false
         }
     }
+}
+
+/// True when the shown position was not read from the photo but estimated from
+/// the location log: applied in the editor, or placed automatically for display.
+func isEstimatedPhotoLocation(_ entry: LogEntry) -> Bool {
+    hasUsableCoordinates(entry.latitude, entry.longitude) && (entry.locationSource == .inferred || entry.isAutoPlaced)
 }
 
 private func locationSourceLabel(_ entry: LogEntry) -> String {

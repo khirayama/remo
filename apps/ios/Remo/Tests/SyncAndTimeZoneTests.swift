@@ -37,19 +37,20 @@ final class SyncAndTimeZoneTests: XCTestCase {
         XCTAssertEqual(RemoFormat.time.timeZone, TimeZone.autoupdatingCurrent)
     }
 
-    func testRefusedPlacesAndCorrectionsAreCounted() {
+    func testRefusedPlacesAndCorrectionsAreMatchedToWhatWasSent() {
         let body = Data("""
         {"data":{"accepted":1,"rejected":[
           {"kind":"place","index":0,"id":"p-1","message":"invalid name"},
-          {"kind":"correction","index":2,"id":null,"message":"invalid"}
+          {"kind":"correction","index":2,"id":null,"message":"invalid"},
+          {"kind":"correction","index":9,"id":null,"message":"invalid"}
         ]}}
         """.utf8)
-        XCTAssertEqual(LifeEventSync.refusedCount(body), 2)
+        XCTAssertEqual(LifeEventSync.refusedIDs(body, sent: ["p-1", "p-2", "p-3"]), ["p-1", "p-3"])
     }
 
     func testAResponseWithoutRejectionsRefusesNothing() {
-        XCTAssertEqual(LifeEventSync.refusedCount(Data(#"{"data":{"accepted":2}}"#.utf8)), 0)
-        XCTAssertEqual(LifeEventSync.refusedCount(Data()), 0)
+        XCTAssertTrue(LifeEventSync.refusedIDs(Data(#"{"data":{"accepted":2}}"#.utf8), sent: ["a", "b"]).isEmpty)
+        XCTAssertTrue(LifeEventSync.refusedIDs(Data(), sent: ["a"]).isEmpty)
     }
 
     func testDigestListsAreBoundedAndForgetTheLeastRecentlyUsed() {

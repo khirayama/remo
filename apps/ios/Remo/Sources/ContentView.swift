@@ -45,6 +45,13 @@ struct LogEntry: Codable, Identifiable, Equatable {
     var photoCount: Int
     var source: EventSource
     var updatedAt: Date
+    /// Set only on the copy shown on screen when a photo's position was filled
+    /// in from the location log; never stored, exported or uploaded.
+    var isAutoPlaced = false
+
+    private enum CodingKeys: String, CodingKey {
+        case id, startedAt, latitude, longitude, originalLatitude, originalLongitude, locationSource, photoLocationAutoPlacementDisabled, accuracyMeters, mediaType, photoCount, source, updatedAt
+    }
 
     init(id: String = UUID().uuidString, startedAt: Date = Date(), latitude: Double? = nil, longitude: Double? = nil, originalLatitude: Double? = nil, originalLongitude: Double? = nil, locationSource: PhotoLocationSource? = nil, photoLocationAutoPlacementDisabled: Bool? = false, accuracyMeters: Double? = nil, mediaType: MediaType? = nil, photoCount: Int = 0, source: EventSource = .location, updatedAt: Date = Date()) {
         self.id = id
@@ -514,8 +521,8 @@ private struct TrackerHomeView: View {
             Button("キャンセル", role: .cancel) {}
         } message: {
             Text(signedIn && !ownershipConflict
-                ? "この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。"
-                : "この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。")
+                ? "この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。削除前に撮った写真は、再び取り込まれません。"
+                : "この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。削除前に撮った写真は、再び取り込まれません。")
         }
         .alert("別のアカウントの記録があります", isPresented: $ownershipConflict) {
             Button("このアカウントに保存") { resolveOwnership(replace: false) }
@@ -534,6 +541,7 @@ private struct TrackerHomeView: View {
     }
 
     private let sessionExpiredStatus = "再ログインが必要です"
+    private let storageLimitStatus = "保存上限に達しました · 端末に保存済み"
 
     private var settingsState: SettingsState {
         SettingsState(autoCapture: capturing, isOnline: connectivity.isOnline, locationAccess: locationAccess, photoAccess: photoLibrary.hasAccess, sleepAccess: sleepAccess, syncStatus: syncStatus, lastBackupAt: lastBackupAt, rejectedRecords: rejectedRecords, email: auth.phase == .signedIn ? auth.user.flatMap { $0.email.isEmpty ? nil : $0.email } ?? "ログイン中" : nil)
@@ -577,9 +585,8 @@ private struct TrackerHomeView: View {
         stayIndex.schedule(database: store.database)
     }
 
-    /// Records the server refused, plus the places and corrections the last sync run had refused.
     private func refreshRejectedCount() {
-        rejectedRecords = store.database.rejectedCount() + LifeEventSync.refusedItems.count
+        rejectedRecords = store.database.rejectedCount()
     }
 
     private func dayRange(_ start: Date, _ end: Date) -> (from: Date, to: Date) {
@@ -685,7 +692,6 @@ private struct TrackerHomeView: View {
         PhotoTimelineIndexer.forgetAssignments()
         scannedLibraryRevision = nil
         PhotoBackup.clearRemoteCache()
-        LifeEventSync.refusedItems.reset()
         stayIndex.clear()
     }
 
@@ -713,6 +719,8 @@ private struct TrackerHomeView: View {
         syncStatus = "バックアップ中…"
         defer {
             syncInFlight = false
+            // Refused places and corrections do not change the store's revision, and a sync can fail after marking them.
+            refreshRejectedCount()
             if syncQueued {
                 syncQueued = false
                 let queuedForce = syncQueuedForce
@@ -721,6 +729,7 @@ private struct TrackerHomeView: View {
             }
         }
         do {
+            let storageFull: Bool
             switch try await BackupCoordinator.shared.synchronize(pull: shouldPull, database: store.database) {
             case .local:
                 syncStatus = "端末に保存済み"
@@ -729,19 +738,21 @@ private struct TrackerHomeView: View {
                 syncStatus = "別のアカウントの記録があります"
                 ownershipConflict = true
                 return
-            case .synced:
-                break
+            case let .synced(full):
+                storageFull = full
             }
             if shouldPull { lastPullAt = Date() }
             let photoBackup = try await PhotoBackup.uploadPending(assets: photoLibrary.assets, database: store.database)
             refreshRejectedCount()
             // A refused record is not backed up: the status says so instead of
             // claiming everything is in the backup.
-            syncStatus = photoBackup.pending
-                ? "写真バックアップ待ち"
-                : rejectedRecords > 0
-                    ? "バックアップ済み（\(rejectedRecords)件は送信できません）"
-                    : "バックアップ済み"
+            syncStatus = storageFull || photoBackup.storageFull
+                ? storageLimitStatus
+                : photoBackup.pending
+                    ? "写真バックアップ待ち"
+                    : rejectedRecords > 0
+                        ? "バックアップ済み（\(rejectedRecords)件は送信できません）"
+                        : "バックアップ済み"
             if photoBackup.more {
                 Task {
                     do { try await Task.sleep(for: .seconds(65)) } catch { return }
@@ -798,7 +809,15 @@ private struct TrackerHomeView: View {
         guard scannedLibraryRevision != revision else { return }
         let database = store.database
         let photoRecords = database.photoEntries()
+        let deletions = PhotoTimelineIndexer.deletionGeneration
         let result = await photoIndexer.indexAll(existingEventIDs: Set(photoRecords.map(\.id)))
+        // Everything was deleted while the scan ran: what it found belongs to
+        // the removed records, so nothing is written and the library is scanned again.
+        guard deletions == PhotoTimelineIndexer.deletionGeneration else {
+            photoIndexQueued = false
+            await indexPhotos(syncAfter: false)
+            return
+        }
         store.upsertScanned(inheritPhotoCorrections(result.entries, inheritedFrom: result.inheritedCorrections, current: photoRecords))
         let present = Set(database.photoEntries().map(\.id))
         store.deleteAll(result.staleEventIDs.intersection(present))
@@ -849,6 +868,8 @@ private struct TrackerHomeView: View {
         do {
             // Without an account, or with another account's records, only this device is cleared.
             if signedIn && !ownershipConflict { try await LifeEventSync.deleteAll() }
+            // Otherwise the next library scan would bring the deleted photos back.
+            PhotoTimelineIndexer.excludePhotos(takenUpTo: Date())
             clearDevice()
             if automaticCapture.isEnabled { automaticCapture.toggle() }
             status = "すべての記録を削除し、位置情報の記録を停止しました"
