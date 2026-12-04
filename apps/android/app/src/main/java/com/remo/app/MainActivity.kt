@@ -175,7 +175,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var syncStatus by remember { mutableStateOf(if (user == null) "端末に保存済み" else "バックアップ待ち") }
     var lastBackupAt by remember { mutableStateOf<Long?>(BackupCoordinator.lastSuccessAt(context)) }
     // Read again after a sync, which is when the server can refuse a record.
-    val rejectedCount by produceState(0, store.revision, syncStatus) { value = ignoringDatabaseError(value) { store.rejectedCount() + BackupCoordinator.rejectedExtraCount() } }
+    val rejectedCount by produceState(0, store.revision, syncStatus) { value = ignoringDatabaseError(value) { store.rejectedCount() } }
     // The database could not be opened: nothing is stored, and the screen says so once.
     var showingStorageError by remember { mutableStateOf(false) }
     // Changes when the system time zone moves, so the selected day's boundaries are read again.
@@ -389,11 +389,16 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             store.upsertAll(inheritPhotoCorrections(result.entries, result.inheritedCorrections, photoRecords), generation)
             val present = store.photoEntries().mapTo(HashSet()) { it.id }
             store.deleteAll(result.staleEventIds.filter { it in present }, generation)
-            PhotoLibrary.markScanned(result)
-            if (result.entries.isNotEmpty() && !hadSelectedDay) {
-                result.entries.maxByOrNull(LogEntry::startedAt)?.let { selectedDate = dayKey(it.startedAt) }
+            if (store.generation != generation) {
+                // The records were deleted while scanning, so nothing was written.
+                photoIndexQueued = true
+            } else {
+                PhotoLibrary.markScanned(result)
+                if (result.entries.isNotEmpty() && !hadSelectedDay) {
+                    result.entries.maxByOrNull(LogEntry::startedAt)?.let { selectedDate = dayKey(it.startedAt) }
+                }
+                if (syncAfter && result.entries.isNotEmpty()) sync()
             }
-            if (syncAfter && result.entries.isNotEmpty()) sync()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -758,7 +763,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         }
     }
     selectedPhotos?.let { photos ->
-        PhotoListSheet(photos, libraryPhotos, { selectedPhotos = null }) { photo -> selectedPhotos = null; selectedLog = photo }
+        PhotoListSheet(photos, libraryPhotos, timeline?.estimatedPhotoIds.orEmpty(), { selectedPhotos = null }) { photo -> selectedPhotos = null; selectedLog = photo }
     }
     selectedLog?.let { entry ->
         DetailDialog(entry, nearbyLogs, { selectedLog = null }, ::updateLog) {
@@ -816,8 +821,8 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     if (confirmDelete) {
         ConfirmDeleteDialog(
             title = "すべての記録を削除しますか？",
-            message = if (user != null && !ownershipConflict) "この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。"
-                else "この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。",
+            message = if (user != null && !ownershipConflict) "この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。削除前に撮った写真は、再び取り込まれません。この操作は元に戻せません。"
+                else "この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。削除前に撮った写真は、再び取り込まれません。この操作は元に戻せません。",
             onDismiss = { confirmDelete = false },
             onConfirm = {
                 scope.launch {
