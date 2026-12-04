@@ -118,13 +118,14 @@ enum PhotoBackup {
 
     /// Uploads previews of photos that are not backed up yet and tells the
     /// server which previews each changed record still has. `pending` is true
-    /// while work remains; `more` asks for another pass soon.
-    static func uploadPending(assets: [PHAsset], database: LogDatabase) async throws -> (pending: Bool, more: Bool) {
+    /// while work remains; `more` asks for another pass soon; `storageFull`
+    /// means a preview was refused because the backup reached its limit.
+    static func uploadPending(assets: [PHAsset], database: LogDatabase) async throws -> (pending: Bool, more: Bool, storageFull: Bool) {
         // The running pass covers the same records.
-        guard !uploading else { return (true, false) }
+        guard !uploading else { return (true, false, false) }
         uploading = true
         defer { uploading = false }
-        guard let token = KeychainToken.load(), let account = AuthStore.storedUserID() else { return (false, false) }
+        guard let token = KeychainToken.load(), let account = AuthStore.storedUserID() else { return (false, false, false) }
         let active = Set(database.photoEntries().map(\.id))
         // A record the server refused cannot hold a preview; uploading one
         // would only be refused too.
@@ -132,7 +133,7 @@ enum PhotoBackup {
         let pass = CompletedPass(account: account, indexGeneration: PhotoTimelineIndexer.generation, photoRecords: active, rejectedRecords: rejected, assetCount: assets.count)
         // Walking the whole library on every backup is wasted work when neither
         // the library nor the records changed since everything was uploaded.
-        if completedPass == pass { return (false, false) }
+        if completedPass == pass { return (false, false, false) }
         let index = PhotoIndexDatabase.shared
         var markers = index.uploadedMarkers()
         /// Digests already stored with the assignments, so learning one does
@@ -155,11 +156,12 @@ enum PhotoBackup {
         var unavailable = false
         /// A preview this record cannot upload now; the pass still tries it again later.
         var skipped = false
+        var storageFull = false
         // Videos upload their poster frame the same way: PHImageManager
         // returns a thumbnail for a video asset, so only the image filter is
         // gone here.
         for asset in assets {
-            if uploaded >= 200 || Task.isCancelled { return (true, true) }
+            if uploaded >= 200 || Task.isCancelled { return (true, true, storageFull) }
             guard let eventID = PhotoTimelineIndexer.eventID(for: asset), active.contains(eventID), !rejected.contains(eventID) else { continue }
             let marker = "remo.photo-uploaded.\(account).\(asset.localIdentifier).\(asset.modificationDate?.timeIntervalSince1970 ?? 0).\(eventID)"
             // Markers were one UserDefaults key per photo before the photo index kept them.
@@ -194,9 +196,9 @@ enum PhotoBackup {
             upload.httpMethod = "PUT"
             upload.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
             upload.httpBody = data
-            guard let (_, response) = try? await AppConfig.session.data(for: upload), let http = response as? HTTPURLResponse else {
+            guard let (body, response) = try? await AppConfig.session.data(for: upload), let http = response as? HTTPURLResponse else {
                 // A network failure stops this pass; the next one retries.
-                return (true, false)
+                return (true, false, storageFull)
             }
             switch disposition(for: http.statusCode) {
             case .uploaded:
@@ -205,11 +207,12 @@ enum PhotoBackup {
                 throw SyncError.unauthorized
             case .stopPass:
                 // Rate limited or the server is unavailable: stop and retry later.
-                return (true, false)
+                return (true, false, storageFull)
             case .skip:
                 // This one record cannot be uploaded now (too large, unknown,
                 // out of quota); the rest of the pass, and the manifests, go on.
                 skipped = true
+                if LifeEventSync.isStorageLimit(status: http.statusCode, data: body) { storageFull = true }
                 continue
             }
             index.markUploaded(marker, digest: digest)
@@ -239,7 +242,7 @@ enum PhotoBackup {
             else { manifestsPending = true }
         }
         if !unavailable && !skipped && !manifestsPending { completedPass = pass }
-        return (unavailable || skipped || manifestsPending, false)
+        return (unavailable || skipped || manifestsPending, false, storageFull)
     }
 
     /// Tells the server which previews a record still has; it removes the others.
