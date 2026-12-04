@@ -100,7 +100,7 @@ Importing selects the latest date in the file, so the day switches without touch
 | Day/all toggle | `[aria-label="地図の表示"] [role="tab"]` with text `日ごと` / `すべて` |
 | Day picker | `.day-title` (`[aria-label="日付を選択"]`), plus `前の日` / `次の日` / `今日` buttons |
 | Day sheet / all-places sheet | `section[aria-label="この日の記録"]` / `section[aria-label="滞在した場所"]` |
-| Timeline rows | `.timeline-list li`, card `.row-card`, focused actions `.row-card-actions button` |
+| Timeline rows | `.timeline-list li`, card `.row-card` (select button `.row-card-select`), focused actions `.row-card-actions button` |
 | Corrections section | `.day-corrections`, undo button text `取り消す` |
 | Stay places | `.stay-places-header` (expand), `.stay-place-row` (open history) |
 | Place history | `[aria-label="訪問履歴"]`; edit icon `場所に名前を付ける` / `場所の名前を変更` |
@@ -111,7 +111,7 @@ Importing selects the latest date in the file, so the day switches without touch
 
 - The settings screen itself has `role="dialog"`. When a dialog is stacked on it, take `[...document.querySelectorAll('[role="dialog"]')].at(-1)`.
 - `click-text` prefers the innermost match because a `.row-card` contains its action buttons' text; clicking the card would toggle focus instead of applying the action.
-- Row actions (`この場所の訪問履歴`, `前の滞在とつなげる`, `滞在ではない`) render only while the row is focused. Click `.row-card` first. `前の滞在とつなげる` appears only when an earlier stay exists that day.
+- Row actions (`この場所の訪問履歴`, `前の滞在とつなげる`, `滞在ではない`) render only while the row is focused. Click `.row-card-select` first. `前の滞在とつなげる` appears only when an earlier stay exists that day.
 - Downloads are not captured. Prove export from the dialog's summary counts; add `Browser.setDownloadBehavior` to `drive.mjs` if you need the file itself.
 - Headless Chrome grants no geolocation, so recording stays off and the pill reads `記録を停止中`. Emulate coordinates with `Emulation.setGeolocationOverride` if a change needs live capture.
 - The stay index for `すべて` is computed in the background; wait for `.stay-place-row` rather than reading it immediately.
