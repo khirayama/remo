@@ -164,6 +164,27 @@ describe("timeline sync against SQLite", () => {
     expect((await user.sync()).deletions.map((item) => item.id)).toEqual(["loc-old"]);
   });
 
+  it("keeps a deleted location sample deleted across a stale upload and revives it on a newer one", async () => {
+    const { as } = setup();
+    const user = as("user-1");
+    await user.batch({ events: [event("loc", 10)] });
+    await user.batch({ deletions: [{ id: "loc", deletedAt: 20, startedAt: T0, source: "location" }] });
+
+    // A device that was offline re-uploads the old copy: the deletion wins.
+    expect((await user.batch({ events: [event("loc", 15)] })).body.data.changed).toBe(0);
+    expect((await user.sync()).ids).toEqual([]);
+
+    // A newer edit does revive the sample, and the tombstone must go with it.
+    expect((await user.batch({ events: [event("loc", 25)] })).body.data.changed).toBe(1);
+    const revived = await user.sync();
+    expect(revived.ids).toEqual(["loc"]);
+    expect(revived.deletions).toEqual([]);
+
+    // It is an ordinary sample again, so a deletion without a hint finds it.
+    expect((await user.batch({ deletions: [{ id: "loc", deletedAt: 30 }] })).body.data.deleted).toBe(1);
+    expect((await user.sync()).deletedIds).toEqual(["loc"]);
+  });
+
   it("finds a location sample to delete from the hints or the sample index", async () => {
     const statements: string[] = [];
     const { as } = setup((sql) => statements.push(sql));
@@ -553,6 +574,28 @@ describe("timeline sync against SQLite", () => {
     expect((await user.putPlaces([place("new")])).body.data).toEqual({ accepted: 1 });
     expect(database.prepare("SELECT COUNT(*) AS count FROM place WHERE user_id = 'user-1' AND deleted = 0").get())
       .toEqual({ count: MAX_PLACES });
+  });
+
+  it("nets a same-batch place deletion and counts a place revived from a tombstone", async () => {
+    const { as, database } = setup();
+    const user = as("user-1");
+    database.exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${MAX_PLACES - 1})
+      INSERT INTO place (user_id, id, name, latitude, longitude, updated_at, deleted)
+      SELECT 'user-1', 'p' || i, 'P', 35, 139, 1, 0 FROM n`);
+    // A tombstone sits outside the live count.
+    database.exec(`INSERT INTO place (user_id, id, name, latitude, longitude, updated_at, deleted)
+      VALUES ('user-1', 'gone', '', 0, 0, 1, 1)`);
+    const place = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: "P", latitude: 35, longitude: 139, updatedAt: 10, ...extra });
+
+    // At the cap, deleting one place and adding another in one batch makes room.
+    expect((await user.putPlaces([place("p1", { name: "", deleted: true }), place("new")])).body.data).toEqual({ accepted: 2 });
+    expect(database.prepare("SELECT COUNT(*) AS count FROM place WHERE user_id = 'user-1' AND deleted = 0").get())
+      .toEqual({ count: MAX_PLACES });
+
+    // Bringing a tombstone back takes a live slot like any new place.
+    const full = await user.putPlaces([place("gone")]);
+    expect(full.status).toBe(507);
+    expect(full.body.error.code).toBe("storage_limit");
   });
 
   it("purges deleted places past their retention and keeps live ones", async () => {

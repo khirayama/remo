@@ -493,6 +493,24 @@ function sampleTombstoneStatement(db: D1Database, userId: string, deletion: Even
   ).bind(userId, deletion.id, deletion.deletedAt, offset);
 }
 
+// A newer upload than the one a deletion recorded brings the sample back; the
+// tombstone goes in the same batch, and only if the chunk write took effect.
+function clearRevivedSampleTombstoneStatement(
+  db: D1Database,
+  userId: string,
+  eventId: string,
+  revivedAt: number,
+  bucket: number,
+  offset: number,
+) {
+  const written = `EXISTS (SELECT 1 FROM location_chunk WHERE user_id = ?1 AND bucket = ?3 AND updated_at = ${seqAt("?4")})`;
+  return db.prepare(
+    `DELETE FROM life_event
+     WHERE user_id = ?1 AND id = ?2 AND source = 'location' AND deleted_at IS NOT NULL
+       AND client_updated_at <= ?5 AND ${written}`,
+  ).bind(userId, eventId, bucket, offset, revivedAt);
+}
+
 // Written only while the chunk is still the version that was merged.
 function chunkWriteStatement(db: D1Database, userId: string, bucket: number, payload: string, count: number, readVersion: number | null, offset: number) {
   return readVersion === null
@@ -879,9 +897,35 @@ lifeEventRoutes.post("/events/batch", async (c) => {
     }
   }
 
+  // A deleted location sample leaves a tombstone in life_event. The same
+  // client clock decides whether a later upload revives it: an older upload is
+  // already deleted and must not go back into the chunk, and a newer one wins
+  // and clears the tombstone.
+  const locationEvents = events.filter((event) => event.source !== "photo");
+  const locationTombstones = new Map<string, number>();
+  for (const group of groupsOf([...new Set(locationEvents.map((event) => event.id))], ID_LOOKUP_SIZE)) {
+    const { results } = await db.prepare(
+      `SELECT id, client_updated_at FROM life_event
+       WHERE user_id = ?1 AND deleted_at IS NOT NULL AND source = 'location'
+         AND id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
+    ).bind(user.id, ...group).all<{ id: string; client_updated_at: number }>();
+    results.forEach((row) => locationTombstones.set(row.id, finiteNumber(row.client_updated_at) ?? 0));
+  }
+  const revivedSamples = new Map<string, number>();
+  const isStale = (event: TimelineEvent) => {
+    const deletedAt = locationTombstones.get(event.id);
+    if (deletedAt === undefined) return false;
+    if (event.updatedAt <= deletedAt) return true;
+    revivedSamples.set(event.id, Math.max(revivedSamples.get(event.id) ?? event.updatedAt, event.updatedAt));
+    return false;
+  };
+  // A stale sample is resolved, not rejected: the deletion wins, and the next
+  // download removes the copy this device still has.
+  accepted -= locationEvents.filter(isStale).length;
+
   // Location samples and their removals, by time window.
   const pendingUpserts = new Map<number, TimelineEvent[]>();
-  events.filter((event) => event.source !== "photo").forEach((event) => addTo(pendingUpserts, chunkBucket(event.startedAt), event));
+  locationEvents.filter((event) => !isStale(event)).forEach((event) => addTo(pendingUpserts, chunkBucket(event.startedAt), event));
   const pendingRemovals = new Map<number, EventDeletion[]>();
 
   // A deletion names only the record. Clients say where it is stored when
@@ -994,6 +1038,10 @@ lifeEventRoutes.post("/events/batch", async (c) => {
       const offset = sequenced.length - 1 - planSequenceIndex.get(plan.bucket)!;
       for (const eventId of plan.indexed) {
         indexStatements.push(indexedSampleStatement(db, user.id, eventId, plan.bucket, offset, false));
+        const revivedAt = revivedSamples.get(eventId);
+        if (revivedAt !== undefined) {
+          indexStatements.push(clearRevivedSampleTombstoneStatement(db, user.id, eventId, revivedAt, plan.bucket, offset));
+        }
       }
       for (const removal of plan.removed) {
         indexStatements.push(indexedSampleStatement(db, user.id, removal.id, plan.bucket, offset, true));

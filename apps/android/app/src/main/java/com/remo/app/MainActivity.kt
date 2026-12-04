@@ -222,6 +222,10 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             autoCapture = true
             status = "位置情報の記録を開始しました"
         } else {
+            // Persist the "off" state: otherwise the switch reads 記録中 after
+            // the next resume while nothing is recording, and the first tap
+            // would stop capture instead of starting it.
+            AutomaticCaptureService.setEnabled(context, false)
             autoCapture = false
             status = "位置情報の記録には許可が必要です"
         }
@@ -498,6 +502,9 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             // system refuses a foreground start; reflect that instead of
             // keeping the stale "記録中" state from the first composition.
             autoCapture = AutomaticCaptureService.isEnabled(context)
+            // Permission granted in the system settings, or a service the
+            // system stopped, resumes when the app comes back to the front.
+            if (autoCapture && hasLocationPermission(context)) AutomaticCaptureService.setEnabled(context, true)
             sleepAccess = SleepData.hasAccess(context)
             sleepRevision++
         }

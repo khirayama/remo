@@ -25,10 +25,16 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
+        // Capture writes are queued; let the last fix reach SQLite before the
+        // process can be suspended.
+        LogDatabase.shared.flush()
         Self.scheduleBackup()
     }
 
     private static func scheduleBackup() {
+        // Without an account there is nothing to back up, so do not wake the
+        // app (and spend battery) just to read the Keychain.
+        guard KeychainToken.load() != nil else { return }
         let request = BGAppRefreshTaskRequest(identifier: refreshIdentifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)

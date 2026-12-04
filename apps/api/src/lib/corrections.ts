@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AppContext } from "./auth";
-import { advanceSequenceStatement, DB_NOW_MS, MAX_CLIENT_CLOCK_SKEW_MS, seqAt, TOMBSTONE_RETENTION_MS } from "./life-events";
+import { advanceSequenceStatement, DB_NOW_MS, groupsOf, MAX_CLIENT_CLOCK_SKEW_MS, seqAt, TOMBSTONE_RETENTION_MS } from "./life-events";
 
 // Corrections laid over the timeline (docs/CORRECTIONS.md): exclude location
 // samples, join a range into one stay, or turn the stays in a range into
@@ -29,6 +29,8 @@ export const MAX_LIVE_CORRECTIONS = 10_000;
 const MAX_BATCH = 200;
 const PAGE_SIZE = 1_000;
 const MAX_ID_LENGTH = 120;
+/** Binds per `IN (...)` lookup, below D1's 100-parameter limit. */
+const ID_LOOKUP_SIZE = 90;
 const PURGE_BATCH_SIZE = 1_000;
 const PURGE_MAX_BATCHES = 20;
 
@@ -77,11 +79,33 @@ export class CorrectionLimitError extends Error {}
  */
 export async function writeCorrections(db: D1Database, userId: string, corrections: Correction[]): Promise<void> {
   if (!corrections.length) return;
-  const created = corrections.filter((correction) => !correction.deleted).length;
-  if (created) {
+  // Only ids that are not live yet take a slot, and a deletion in the same
+  // batch gives one back. Counting every non-deleted input instead would turn
+  // away the resends the epoch flow and retries send when the account is full,
+  // and a delete-plus-add at the limit could never make room.
+  const stored = new Map<string, boolean>();
+  const ids = [...new Set(corrections.map((correction) => correction.id))];
+  for (const group of groupsOf(ids, ID_LOOKUP_SIZE)) {
+    const { results } = await db.prepare(
+      `SELECT id, deleted_at IS NULL AS live FROM timeline_correction
+       WHERE user_id = ?1 AND id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
+    ).bind(userId, ...group).all<{ id: string; live: number }>();
+    results.forEach((row) => stored.set(row.id, row.live === 1));
+  }
+  const created = new Set<string>();
+  const freed = new Set<string>();
+  for (const correction of corrections) {
+    const live = stored.get(correction.id);
+    if (correction.deleted) {
+      if (live === true) freed.add(correction.id);
+    } else if (live === undefined) {
+      created.add(correction.id);
+    }
+  }
+  if (created.size) {
     const live = await db.prepare("SELECT COUNT(*) AS count FROM timeline_correction WHERE user_id = ?1 AND deleted_at IS NULL")
       .bind(userId).first<{ count: number }>();
-    if ((live?.count ?? 0) + created > MAX_LIVE_CORRECTIONS) throw new CorrectionLimitError("The correction limit has been reached");
+    if ((live?.count ?? 0) - freed.size + created.size > MAX_LIVE_CORRECTIONS) throw new CorrectionLimitError("The correction limit has been reached");
   }
   await db.batch([
     advanceSequenceStatement(db, userId, corrections.length, 0),

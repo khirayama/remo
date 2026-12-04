@@ -82,10 +82,14 @@ const limitCredentialRequests: MiddlewareHandler<{ Bindings: Env }> = async (c, 
 // Native clients authenticate with a bearer token, which a browser never
 // attaches on its own, so they are not restricted by origin.
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-const JSON_BODY_PATHS = new Set(["/api/v1/events/batch", "/api/v1/account/delete", "/api/v1/places", "/api/v1/corrections", "/api/v1/api-tokens"]);
+const JSON_BODY_PATHS = new Set(["/api/v1/events/batch", "/api/v1/account/delete", "/api/v1/places", "/api/v1/corrections", "/api/v1/api-tokens", "/api/v1/sleep/batch"]);
+// PUT /photos/:eventId sets the manifest (JSON); /photos/:eventId/:digest
+// uploads one JPEG preview.
+const PHOTO_MANIFEST_PATH = /^\/api\/v1\/photos\/[^/]+$/;
 export const guardCookieWrites: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   if (SAFE_METHODS.has(c.req.method)) return next();
-  if (JSON_BODY_PATHS.has(c.req.path) && c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+  const jsonBody = JSON_BODY_PATHS.has(c.req.path) || (c.req.method === "PUT" && PHOTO_MANIFEST_PATH.test(c.req.path));
+  if (jsonBody && c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
     return c.json({ error: { code: "unsupported_media_type", message: "Content-Type must be application/json" } }, 415);
   }
   const bearer = c.req.header("authorization")?.toLowerCase().startsWith("bearer ");

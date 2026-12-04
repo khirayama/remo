@@ -1032,8 +1032,9 @@ enum TimelineImport {
     }
 
     static func decodeEvent(_ raw: [String: Any], importedAt: Date) -> LogEntry? {
+        // The API's id limit. Truncating instead could merge two records.
         guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !id.isEmpty else { return nil }
+              !id.isEmpty, id.count <= 120 else { return nil }
         guard let startedAt = date(raw["startedAt"]) else { return nil }
         let source = EventSource(rawValue: raw["source"] as? String ?? "") ?? .location
         let coordinate = coordinates(raw["latitude"], raw["longitude"])
@@ -1046,7 +1047,7 @@ enum TimelineImport {
             return value
         }()
         return LogEntry(
-            id: String(id.prefix(120)),
+            id: id,
             startedAt: startedAt,
             latitude: coordinate?.latitude,
             longitude: coordinate?.longitude,
@@ -1063,7 +1064,7 @@ enum TimelineImport {
     }
 
     private static func decodePlace(_ raw: [String: Any]) -> NamedPlace? {
-        guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+        guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty, id.count <= 120,
               let coordinate = coordinates(raw["latitude"], raw["longitude"]) else { return nil }
         let anchors = (raw["anchors"] as? [[String: Any]] ?? []).compactMap { anchor -> PlaceAnchor? in
             guard let latitude = number(anchor["latitude"])?.doubleValue,
@@ -1074,7 +1075,7 @@ enum TimelineImport {
         }
         let radius = (number(raw["radiusMeters"])?.doubleValue).map(normalizedPlaceRadius)
         return NamedPlace(
-            id: String(id.prefix(120)),
+            id: id,
             name: String((raw["name"] as? String ?? "").prefix(80)),
             latitude: coordinate.latitude,
             longitude: coordinate.longitude,
@@ -1087,11 +1088,11 @@ enum TimelineImport {
     }
 
     private static func decodeCorrection(_ raw: [String: Any]) -> TimelineCorrection? {
-        guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+        guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty, id.count <= 120,
               let kind = TimelineCorrectionKind(rawValue: raw["kind"] as? String ?? ""),
               let startedAt = date(raw["startedAt"]), let endedAt = date(raw["endedAt"]), endedAt >= startedAt else { return nil }
         return TimelineCorrection(
-            id: String(id.prefix(120)),
+            id: id,
             kind: kind,
             startedAt: startedAt,
             // A correction covers at most a day, like the API and the other apps.

@@ -74,7 +74,10 @@ export function isStationary(
   if (recent.at(-1)!.receivedAt - recent[0].receivedAt < confirmationMs) return false;
   const origin = recent[0];
   if (Math.max(...recent.map((sample) => distanceMeters(origin, sample))) > maxDisplacementMeters) return false;
+  // Browsers leave `speed` null on many desktops, and the distance checks
+  // above already show that nothing moved. A reported speed may only veto
+  // stationary mode; a missing one is not evidence of movement.
   const speeds = recent.map((sample) => sample.speedMps).filter((speed): speed is number => speed !== null && Number.isFinite(speed) && speed >= 0);
-  return speeds.length >= minSamples && Math.max(...speeds) <= maxSpeedMps;
+  return speeds.every((speed) => speed <= maxSpeedMps);
 }
 

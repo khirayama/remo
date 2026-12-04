@@ -102,11 +102,25 @@ private const val STAY_INDEX_DEBOUNCE_MS = 1_000L
 internal fun rememberStayIndex(context: Context, store: LogStore): StayIndexState {
     var state by remember { mutableStateOf(StayIndexState()) }
     val holder = remember { StayIndexHolder() }
-    LaunchedEffect(store.revision) {
+    LaunchedEffect(store.revision, store.generation) {
+        // Clear-all and account replacement bump the generation and delete the
+        // stored index. Drop the in-memory copy too, or the すべて view keeps
+        // showing the removed records' stays.
+        if (holder.generation != store.generation) {
+            holder.generation = store.generation
+            holder.cache = null
+        }
         if (holder.cache != null) delay(STAY_INDEX_DEBOUNCE_MS)
         try {
             // A superseded update may still be finishing a day; it stops before the next one.
             holder.mutex.withLock {
+                // Re-check: an earlier update may have filled the holder while
+                // this one waited for the lock.
+                if (holder.generation != store.generation) {
+                    holder.generation = store.generation
+                    holder.cache = null
+                }
+                val generation = store.generation
                 val stays = withContext(Dispatchers.Default) {
                     val timeZone = TimeZone.getDefault().id
                     val cache = holder.cache?.takeIf { it.timeZone == timeZone }
@@ -129,21 +143,27 @@ internal fun rememberStayIndex(context: Context, store: LogStore): StayIndexStat
                                 tokens[day]?.let { store.clearDirtyDays(listOf(it)) }
                                 unsaved += 1
                             },
-                            onProgress = { done, total -> withContext(Dispatchers.Main) { state = state.copy(progress = StayIndexProgress(done, total)) } },
+                            onProgress = { done, total -> withContext(Dispatchers.Main) {
+                                if (store.generation == generation) state = state.copy(progress = StayIndexProgress(done, total))
+                            } },
                             corrections = corrections,
                         )
-                        if (!cache.complete) cache.complete = true
-                        if (result.changed || unsaved > 0) StayIndexStorage.save(context, cache)
+                        // A clear that landed during the pass must not be undone
+                        // by writing the old days back.
+                        if (store.generation == generation) {
+                            if (!cache.complete) cache.complete = true
+                            if (result.changed || unsaved > 0) StayIndexStorage.save(context, cache)
+                        }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         // Keep the days that were finished before the update was superseded.
-                        if (unsaved > 0) StayIndexStorage.save(context, cache)
+                        if (unsaved > 0 && store.generation == generation) StayIndexStorage.save(context, cache)
                         throw cancelled
                     }
                     // Today (and any record dated later) is detected on every update.
                     val openDays = (listOf(today) + dirty.map(DirtyDay::day).filter { it > today }).distinct()
                     allStays(cache, openDays.flatMap { day -> detectDayStays(store.entriesOfDay(day), corrections) })
                 }
-                state = StayIndexState(stays)
+                if (store.generation == generation) state = StayIndexState(stays)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -159,4 +179,6 @@ internal fun rememberStayIndex(context: Context, store: LogStore): StayIndexStat
 private class StayIndexHolder {
     val mutex = Mutex()
     var cache: StayIndexCache? = null
+    /** The store generation the cache was built from; a clear drops it. */
+    var generation: Long = 0
 }

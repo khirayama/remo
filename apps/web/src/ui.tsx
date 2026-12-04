@@ -102,17 +102,54 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
   return <button type="button" role="switch" aria-checked={checked} aria-label={label} className={`switch${checked ? " checked" : ""}`} onClick={(event) => { event.stopPropagation(); onChange(); }}><span/></button>;
 }
 
+/**
+ * A segmented tab list or radio group. Arrow keys move the selection and the
+ * focus, Home and End jump to the ends, and only the selected item is in the
+ * page's tab order (the keyboard pattern of both ARIA roles).
+ */
+export function SegmentedControl<T extends string>({ label, value, options, onChange, className = "segmented", kind = "tabs" }: { label: string; value: T; options: readonly { value: T; label: ReactNode }[]; onChange: (value: T) => void; className?: string; kind?: "tabs" | "radios" }) {
+  const refs = useRef<Array<HTMLButtonElement | null>>([]);
+  const activeIndex = options.findIndex((option) => option.value === value);
+  // A value outside the options still leaves one item reachable by Tab.
+  const tabStop = activeIndex < 0 ? 0 : activeIndex;
+  const select = (index: number) => {
+    const next = ((index % options.length) + options.length) % options.length;
+    onChange(options[next].value);
+    refs.current[next]?.focus();
+  };
+  return <div className={className} role={kind === "tabs" ? "tablist" : "radiogroup"} aria-label={label}>
+    {options.map((option, index) => <button
+      key={option.value}
+      ref={(element) => { refs.current[index] = element; }}
+      type="button"
+      role={kind === "tabs" ? "tab" : "radio"}
+      {...(kind === "tabs" ? { "aria-selected": option.value === value } : { "aria-checked": option.value === value })}
+      tabIndex={index === tabStop ? 0 : -1}
+      className={option.value === value ? "active" : ""}
+      onClick={() => onChange(option.value)}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowLeft" || event.key === "ArrowUp") { event.preventDefault(); select(index - 1); }
+        else if (event.key === "ArrowRight" || event.key === "ArrowDown") { event.preventDefault(); select(index + 1); }
+        else if (event.key === "Home") { event.preventDefault(); select(0); }
+        else if (event.key === "End") { event.preventDefault(); select(options.length - 1); }
+      }}
+    >{option.label}</button>)}
+  </div>;
+}
+
 /** Material 3 outlined text field with a floating label. */
 export function TextField({ label, leading, trailing, supporting, error, className = "", ...input }: InputHTMLAttributes<HTMLInputElement> & { label: string; leading?: IconName; trailing?: ReactNode; supporting?: string; error?: string }) {
   const id = useId();
+  const messageId = `${id}-message`;
+  const message = error ?? supporting;
   return <div className={`text-field${error ? " invalid" : ""}${leading ? " has-leading" : ""} ${className}`}>
     <div className="text-field-box">
       {leading && <Icon name={leading} className="text-field-leading"/>}
-      <input id={id} placeholder=" " aria-invalid={Boolean(error)} {...input}/>
+      <input id={id} placeholder=" " aria-invalid={Boolean(error)} aria-describedby={message ? messageId : undefined} {...input}/>
       <label htmlFor={id}>{label}</label>
       {trailing}
     </div>
-    {(error ?? supporting) && <p className="text-field-supporting">{error ?? supporting}</p>}
+    {message && <p id={messageId} className="text-field-supporting" role={error ? "alert" : undefined}>{message}</p>}
   </div>;
 }
 

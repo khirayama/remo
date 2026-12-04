@@ -49,5 +49,12 @@ describe("capture policy", () => {
     expect(isStationary(samples.map((item, index) => index === 10 ? { ...item, accuracyMeters: 60 } : item), 180_000)).toBe(false);
     expect(isStationary(samples.map((item, index) => index === 10 ? { ...item, receivedAt: item.receivedAt + 40_000 } : item), 180_000)).toBe(false);
   });
+
+  it("does not require a reported speed when the position never moved", () => {
+    const still = Array.from({ length: 19 }, (_, index) => sample(index * 10_000, { speedMps: null }));
+    expect(isStationary(still, 180_000)).toBe(true);
+    // One reported moving speed still vetoes it.
+    expect(isStationary(still.map((item, index) => index === 10 ? { ...item, speedMps: 2 } : item), 180_000)).toBe(false);
+  });
 });
 
