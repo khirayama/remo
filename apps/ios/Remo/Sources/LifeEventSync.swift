@@ -33,7 +33,20 @@ actor BackupCoordinator {
     func cancel() { inFlight?.cancel() }
 }
 
+/// Counts the places and corrections the server refused in the current sync
+/// run. They are marked as synced (they can never be accepted) but belong to
+/// the "cannot be backed up" count the user sees.
+final class RefusedItemTally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    var count: Int { lock.withLock { value } }
+    func add(_ amount: Int) { lock.withLock { value += amount } }
+    func reset() { lock.withLock { value = 0 } }
+}
+
 enum LifeEventSync {
+    static let refusedItems = RefusedItemTally()
     /// The server takes up to 500 records per request.
     private static let batchSize = 400
     /// Server times are milliseconds. Clamp them to 1900-2100: a malformed or
@@ -218,6 +231,7 @@ enum LifeEventSync {
         let owner = database.owner()
         if let owner, owner != account, database.count() > 0 { return .otherAccount }
         if owner != account { database.claim(account) }
+        refusedItems.reset()
 
         while true {
             let deletions = database.pendingDeletions(limit: batchSize)
@@ -295,6 +309,12 @@ enum LifeEventSync {
         }
     }
 
+    /// How many places or corrections a 2xx response refused. A server that
+    /// reports none omits the list.
+    static func refusedCount(_ data: Foundation.Data) -> Int {
+        (try? JSONDecoder().decode(BatchResponse.self, from: data))?.data?.rejected?.count ?? 0
+    }
+
     /// Downloads page by page and applies each page, so a restore is never held
     /// in memory. False when the head showed nothing changed since the stored
     /// cursor; the caller then skips the other reads.
@@ -351,8 +371,9 @@ enum LifeEventSync {
         let dirty = database.dirtyPlaces()
         for start in stride(from: 0, to: dirty.count, by: 200) {
             let batch = Array(dirty[start..<Swift.min(start + 200, dirty.count)])
-            try await send("api/v1/places", method: "PUT", token: token, body: ["places": batch.map(placePayload)])
+            let data = try await send("api/v1/places", method: "PUT", token: token, body: ["places": batch.map(placePayload)])
             database.markPlacesSynced(batch)
+            refusedItems.add(refusedCount(data))
         }
         guard pull else { return }
         let data = try await request(AppConfig.apiBaseURL.appendingPathComponent("api/v1/places"), token: token)
@@ -387,8 +408,9 @@ enum LifeEventSync {
         while true {
             let batch = database.dirtyCorrections(limit: 200)
             if batch.isEmpty { break }
-            try await send("api/v1/corrections", method: "PUT", token: token, body: ["corrections": batch.map(correctionPayload)])
+            let data = try await send("api/v1/corrections", method: "PUT", token: token, body: ["corrections": batch.map(correctionPayload)])
             database.markCorrectionsSynced(batch)
+            refusedItems.add(refusedCount(data))
         }
         guard pull else { return }
         var cursor = correctionCursor(account: account)
@@ -531,6 +553,7 @@ enum LifeEventSync {
         if let token = KeychainToken.load() {
             UserDefaults.standard.removeObject(forKey: "remo.sync.cursor.\(token.prefix(16))")
         }
+        refusedItems.reset()
         guard let account = AuthStore.storedUserID() else { return }
         forgetDownloadPosition(account: account)
         SleepBackup.forgetCursor(account: account)
