@@ -19,7 +19,7 @@
 ```bash
 D=.claude/skills/verify-remo/helpers/drive
 # 10-02 を入れて、その日を開いた状態から
-$D click '.timeline-list li .row-card'          # 行をフォーカス（アクションが出る）
+$D click '.timeline-list li .row-card-select'   # 行をフォーカス（アクションが出る）
 $D wait-for '.row-card-actions'
 $D click-text '滞在ではない'
 $D wait-text 'この日の補正'
@@ -33,7 +33,7 @@ $D eval 'document.querySelector(".day-corrections")?.innerText ?? "no correction
 
 ## Gotchas
 
-- アクションは行が選択中のときだけ描画される。先に `.row-card` をクリックする。
+- アクションは行が選択中のときだけ描画される。先に `.row-card-select` をクリックする。
 - `前の滞在とつなげる` は、その日により前の滞在があり、24 時間以内のときだけ出る。最初の滞在行では出ない。
 - `除外する` は `.day-corrections .outlier` がある日だけ。フィクスチャによっては飛び測位が検出されない（10-02 では検出されなかった）ので、無いことを失敗と決めつけない。
 - 取り消しは削除フラグを立てるだけで、IndexedDB からレコードは消えない。`count remo-timeline corrections` は取り消し後も減らないことがある。UI の消滅を証明に使う。

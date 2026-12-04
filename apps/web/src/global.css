@@ -309,8 +309,17 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .timeline-row-time small { color: var(--ink-3); font-size: 11px; font-weight: 500; line-height: 16px; }
 .timeline-row-badge { position: relative; padding-top: 8px; }
 .timeline-row-content { min-width: 0; padding: 4px 0; }
-.row-card { display: flex; flex-direction: column; padding: 10px 12px; border-radius: var(--shape-m); cursor: pointer; transition: background-color .15s ease; }
+.row-card { position: relative; display: flex; flex-direction: column; padding: 10px 12px; border-radius: var(--shape-m); cursor: pointer; transition: background-color .15s ease; }
 .row-card:hover { background: var(--state-hover); }
+/* The row is selected by its own button. Its ::after stretches over the card
+   so a click anywhere on it selects, while the strip and the actions below
+   stay siblings (a button may not contain them) and sit above the overlay. */
+.row-card-select { display: flex; flex-direction: column; align-items: stretch; width: 100%; text-align: left; }
+.row-card-select::after { position: absolute; inset: 0; content: ""; }
+.row-card-select:focus-visible { outline: none; }
+.row-card:has(> .row-card-select:focus-visible) { outline: 2px solid var(--green); outline-offset: 2px; }
+.row-card > .photo-strip, .row-card > .row-card-actions { position: relative; z-index: 1; pointer-events: none; }
+.row-card > .photo-strip > *, .row-card > .row-card-actions > * { pointer-events: auto; }
 /* Sleep comes from the cloud backup and cannot be acted on. */
 .row-card.sleep { cursor: default; }
 .row-card.sleep:hover { background: transparent; }

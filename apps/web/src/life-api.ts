@@ -1,5 +1,5 @@
 import { LifeEvent, MediaType, normalizeCorrection, normalizePlace, PhotoLocationSource, SyncCursor } from "./life-log";
-import { applyRemoteChanges, applyRemoteCorrections, applyRemotePlaces, countDirtyEvents, forgetRejectedEvents, loadDirtyCorrections, loadDirtyEvents, loadDirtyPlaces, loadPendingDeletes, loadRejectedEvents, loadSyncState, markCorrectionsSynced, markEventsRejected, markEventsSynced, markPlacesSynced, PendingDeletion, removePendingDeletes, updateSyncState } from "./timeline-db";
+import { PendingDeletion, applyRemoteChanges, applyRemoteCorrections, applyRemotePlaces, countDirtyEvents, countRefusedPlacesAndCorrections, forgetRejectedEvents, loadDirtyCorrections, loadDirtyEvents, loadDirtyPlaces, loadPendingDeletes, loadRejectedEvents, loadSyncState, markCorrectionsSynced, markEventsRejected, markEventsSynced, markPlacesSynced, removePendingDeletes, updateSyncState } from "./timeline-db";
 
 import { apiBaseURL as baseURL } from "./api-base";
 
@@ -153,6 +153,23 @@ const BATCH_SIZE = 400;
 /** A restore of a long history needs ~1,700 pages; this only stops a server that never advances. */
 const MAX_PULL_PAGES = 10_000;
 
+/**
+ * The ids of the items in [sent] that a places or corrections write refused
+ * (`data.rejected`, omitted when none). An item is named by its position in
+ * the request, or by its id.
+ */
+async function refusedIds(response: Response, sent: Array<{ id: string }>): Promise<Set<string>> {
+  const payload = await response.json().catch(() => null) as {
+    data?: { rejected?: Array<{ index?: unknown; id?: unknown }> };
+  } | null;
+  const ids = new Set<string>();
+  for (const item of payload?.data?.rejected ?? []) {
+    const id = typeof item?.index === "number" ? sent[item.index]?.id : item?.id;
+    if (typeof id === "string") ids.add(id);
+  }
+  return ids;
+}
+
 // A 2xx response means every item was handled: applied, or rejected by the
 // server. A refused deletion is malformed and can never succeed, so it is
 // dropped from the queue with the ones that were applied.
@@ -253,8 +270,10 @@ async function syncPlaces(storageId: string, epoch: number, download: boolean): 
   const dirty = await loadDirtyPlaces(storageId, epoch);
   for (let index = 0; index < dirty.length; index += 200) {
     const batch = dirty.slice(index, index + 200);
-    await request("/api/v1/places", jsonBody("PUT", { places: batch }));
-    await markPlacesSynced(storageId, batch, epoch);
+    const response = await request("/api/v1/places", jsonBody("PUT", { places: batch }));
+    // A refused place is invalid as it is: it is marked synced so it is not
+    // sent again, and remembered as refused for the backup status.
+    await markPlacesSynced(storageId, batch, epoch, await refusedIds(response, batch));
   }
   if (!download) return false;
   const response = await request("/api/v1/places");
@@ -274,8 +293,9 @@ async function syncCorrections(storageId: string, userId: string, epoch: number,
   const dirty = await loadDirtyCorrections(storageId, epoch);
   for (let index = 0; index < dirty.length; index += CORRECTION_BATCH) {
     const batch = dirty.slice(index, index + CORRECTION_BATCH);
-    await request("/api/v1/corrections", jsonBody("PUT", { corrections: batch }));
-    await markCorrectionsSynced(storageId, batch, epoch);
+    const response = await request("/api/v1/corrections", jsonBody("PUT", { corrections: batch }));
+    // As with places, a refused correction is not retried.
+    await markCorrectionsSynced(storageId, batch, epoch, await refusedIds(response, batch));
   }
   if (!download) return false;
   let after = (await loadSyncState(storageId)).correctionCursors[userId] ?? 0;
@@ -353,7 +373,7 @@ export type SyncOutcome = {
   failure?: SyncFailure | "offline";
   /** Records and deletions that are still waiting to be uploaded. */
   pending: number;
-  /** Records the server refused: they are not uploaded again until they change here. */
+  /** Records, places and corrections the server refused: they are not uploaded again until they change here. */
   rejected: number;
   /** Local records or places changed and the screen should reload them. */
   changed: boolean;
@@ -413,6 +433,6 @@ export async function synchronizeEvents(storageId: string, userId: string, optio
     outcome.failure = failure instanceof RequestError ? failure.reason : "offline";
   }
   outcome.pending = await countDirtyEvents(storageId, epoch) + (await loadPendingDeletes(storageId)).length;
-  outcome.rejected = (await loadRejectedEvents(storageId)).size;
+  outcome.rejected = (await loadRejectedEvents(storageId)).size + await countRefusedPlacesAndCorrections(storageId, epoch);
   return outcome;
 }
