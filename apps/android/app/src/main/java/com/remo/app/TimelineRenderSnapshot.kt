@@ -10,6 +10,7 @@ data class TimelineRenderSnapshot(
     val stayClusters: List<StayCluster> = emptyList(),
     val photoClusters: List<PhotoCluster> = emptyList(),
     val outliers: List<OutlierCandidate> = emptyList(),
+    val estimatedPhotoIds: Set<String> = emptySet(),
 )
 
 fun prepareTimeline(logs: List<LogEntry>, adjustments: TimelineAdjustments = TimelineAdjustments()): TimelineRenderSnapshot {
@@ -30,5 +31,6 @@ fun prepareTimeline(logs: List<LogEntry>, adjustments: TimelineAdjustments = Tim
         stayClusters = analysis.stayClusters,
         photoClusters = clusterPhotoLogs(displayLogs),
         outliers = findOutlierCandidates(analysis),
+        estimatedPhotoIds = estimatedPhotoIds(correctedEntries, displayLogs),
     )
 }

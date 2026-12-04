@@ -133,7 +133,7 @@ data class RangeSummary(val locationCount: Int, val photoCount: Int)
  */
 class LogStore internal constructor(context: Context, databaseName: String = "rem_logs.db", legacyStorageName: String = STORAGE_NAME) {
     private val preferences = context.getSharedPreferences(legacyStorageName, Context.MODE_PRIVATE)
-    private val helper = object : SQLiteOpenHelper(context, databaseName, null, 6) {
+    private val helper = object : SQLiteOpenHelper(context, databaseName, null, 7) {
         override fun onCreate(db: SQLiteDatabase) {
             createTables(db)
         }
@@ -150,6 +150,10 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
                 db.execSQL("ALTER TABLE entries ADD COLUMN rejected_message TEXT")
                 db.execSQL(REJECTED_INDEX)
             }
+            // The refusal of a place or correction is recorded on it. Older
+            // versions get the current corrections table from the steps above.
+            if (oldVersion in 4..6) db.execSQL("ALTER TABLE places ADD COLUMN rejected_epoch INTEGER NOT NULL DEFAULT 0")
+            if (oldVersion in 5..6) db.execSQL("ALTER TABLE corrections ADD COLUMN rejected_epoch INTEGER NOT NULL DEFAULT 0")
         }
     }.apply { setWriteAheadLoggingEnabled(true) }
     private val mutex = Mutex()
@@ -348,9 +352,12 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         refreshPending(db)
     }
 
-    /** Records the server refused: they are stored, but they are not in the backup. */
+    /** Records, places and corrections the server refused: they are stored, but they are not in the backup. */
     suspend fun rejectedCount(): Int = access { db ->
-        db.rawQuery("SELECT COUNT(*) FROM entries WHERE rejected_message IS NOT NULL", null).use { it.moveToFirst(); it.getInt(0) }
+        db.rawQuery(
+            "SELECT (SELECT COUNT(*) FROM entries WHERE rejected_message IS NOT NULL) + (SELECT COUNT(*) FROM places WHERE rejected_epoch = ?1) + (SELECT COUNT(*) FROM corrections WHERE rejected_epoch = ?1)",
+            arrayOf(epoch.toString()),
+        ).use { it.moveToFirst(); it.getInt(0) }
     }
 
     /** Photo records the server refused; their previews cannot be uploaded either. */
@@ -471,9 +478,14 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         db.rawQuery("SELECT id, name, latitude, longitude, updated_at, deleted, radius_meters, anchors, merged_into FROM places WHERE synced_epoch < ?", arrayOf(epoch.toString())).use(::readPlaces)
     }
 
-    suspend fun markPlacesSynced(sent: List<NamedPlace>) = access { db ->
+    /**
+     * Marks sent places as handled, unless they were edited while the request
+     * was in flight. A [refused] one is not sent again until it changes, and is
+     * counted as not backed up until then.
+     */
+    suspend fun markPlacesSynced(sent: List<NamedPlace>, refused: Set<String> = emptySet()) = access { db ->
         transaction(db) {
-            sent.forEach { db.execSQL("UPDATE places SET synced_epoch = ? WHERE id = ? AND updated_at = ?", arrayOf<Any>(epoch, it.id, it.updatedAt)) }
+            sent.forEach { db.execSQL("UPDATE places SET synced_epoch = ?, rejected_epoch = ? WHERE id = ? AND updated_at = ?", arrayOf<Any>(epoch, if (it.id in refused) epoch else 0L, it.id, it.updatedAt)) }
         }
         refreshPending(db)
     }
@@ -531,11 +543,12 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         ).use(::readCorrections)
     }
 
-    suspend fun markCorrectionsSynced(sent: List<TimelineCorrection>) = access { db ->
+    /** Like [markPlacesSynced]. */
+    suspend fun markCorrectionsSynced(sent: List<TimelineCorrection>, refused: Set<String> = emptySet()) = access { db ->
         transaction(db) {
             // A correction deleted while the request was in flight is not the one
             // the server acknowledged, so it stays queued.
-            sent.forEach { db.execSQL("UPDATE corrections SET synced_epoch = ? WHERE id = ? AND created_at = ? AND deleted = ?", arrayOf<Any>(epoch, it.id, it.createdAt, if (it.deleted) 1 else 0)) }
+            sent.forEach { db.execSQL("UPDATE corrections SET synced_epoch = ?, rejected_epoch = ? WHERE id = ? AND created_at = ? AND deleted = ?", arrayOf<Any>(epoch, if (it.id in refused) epoch else 0L, it.id, it.createdAt, if (it.deleted) 1 else 0)) }
         }
         refreshPending(db)
     }
@@ -558,7 +571,7 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
                     markDaysInRange(db, remote.startedAt, remote.endedAt)
                     changed = true
                 } else if (remote.deleted && !local.deleted) {
-                    db.execSQL("UPDATE corrections SET deleted = 1, synced_epoch = ? WHERE id = ?", arrayOf<Any>(epoch, remote.id))
+                    db.execSQL("UPDATE corrections SET deleted = 1, synced_epoch = ?, rejected_epoch = 0 WHERE id = ?", arrayOf<Any>(epoch, remote.id))
                     markDaysInRange(db, local.startedAt, local.endedAt)
                     changed = true
                 }
@@ -776,7 +789,7 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
             db.execSQL(REJECTED_INDEX)
             db.execSQL("CREATE TABLE deleted (id TEXT PRIMARY KEY NOT NULL, synced INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER, started_at INTEGER, source TEXT)")
             db.execSQL("CREATE TABLE dirty_days (day TEXT PRIMARY KEY NOT NULL, token INTEGER NOT NULL)")
-            db.execSQL("CREATE TABLE places (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, synced_epoch INTEGER NOT NULL DEFAULT 0, radius_meters REAL, anchors TEXT, merged_into TEXT)")
+            db.execSQL("CREATE TABLE places (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, synced_epoch INTEGER NOT NULL DEFAULT 0, radius_meters REAL, anchors TEXT, merged_into TEXT, rejected_epoch INTEGER NOT NULL DEFAULT 0)")
             db.execSQL("CREATE TABLE metadata (name TEXT PRIMARY KEY NOT NULL, value TEXT)")
             createCorrectionsTable(db)
         }
@@ -786,7 +799,8 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
                 """CREATE TABLE corrections (
                     id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, started_at INTEGER NOT NULL,
                     ended_at INTEGER NOT NULL, created_at INTEGER NOT NULL, source TEXT NOT NULL,
-                    deleted INTEGER NOT NULL DEFAULT 0, synced_epoch INTEGER NOT NULL DEFAULT 0)""",
+                    deleted INTEGER NOT NULL DEFAULT 0, synced_epoch INTEGER NOT NULL DEFAULT 0,
+                    rejected_epoch INTEGER NOT NULL DEFAULT 0)""",
             )
             db.execSQL("CREATE INDEX corrections_sync ON corrections(synced_epoch)")
             db.execSQL("CREATE INDEX corrections_time ON corrections(started_at, ended_at)")

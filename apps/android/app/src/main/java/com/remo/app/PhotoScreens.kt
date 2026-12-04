@@ -84,7 +84,7 @@ private data class DisplayPhoto(val entry: LogEntry, val digest: String? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PhotoListSheet(entries: List<LogEntry>, photos: List<LibraryPhoto>, onDismiss: () -> Unit, onEditLocation: (LogEntry) -> Unit) {
+internal fun PhotoListSheet(entries: List<LogEntry>, photos: List<LibraryPhoto>, estimatedIds: Set<String>, onDismiss: () -> Unit, onEditLocation: (LogEntry) -> Unit) {
     var selectedPhoto by remember { mutableStateOf<DisplayPhoto?>(null) }
     var remoteIDs by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
@@ -129,7 +129,7 @@ internal fun PhotoListSheet(entries: List<LogEntry>, photos: List<LibraryPhoto>,
         }
     }
     selectedPhoto?.let { selected ->
-        PhotoViewerDialog(selected.entry, nearestLibraryPhoto(selected.entry, photos), selected.digest, { selectedPhoto = null }) {
+        PhotoViewerDialog(selected.entry, nearestLibraryPhoto(selected.entry, photos), selected.digest, selected.entry.id in estimatedIds, { selectedPhoto = null }) {
             selectedPhoto = null; onEditLocation(selected.entry)
         }
     }
@@ -166,7 +166,7 @@ private fun PhotoGridTile(entry: LogEntry, libraryPhoto: LibraryPhoto?, digest: 
 }
 
 @Composable
-private fun PhotoViewerDialog(entry: LogEntry, libraryPhoto: LibraryPhoto?, digest: String?, onDismiss: () -> Unit, onEditLocation: () -> Unit) {
+private fun PhotoViewerDialog(entry: LogEntry, libraryPhoto: LibraryPhoto?, digest: String?, estimatedLocation: Boolean, onDismiss: () -> Unit, onEditLocation: () -> Unit) {
     val context = LocalContext.current
     var image by remember(entry.id, digest, libraryPhoto?.id) { mutableStateOf<Bitmap?>(null) }
     var loading by remember(entry.id, digest, libraryPhoto?.id) { mutableStateOf(true) }
@@ -207,7 +207,10 @@ private fun PhotoViewerDialog(entry: LogEntry, libraryPhoto: LibraryPhoto?, dige
                     .navigationBarsPadding().padding(start = 20.dp, end = 16.dp, top = 24.dp, bottom = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(formatCoordinates(entry), style = MaterialTheme.typography.bodySmall.tabular, color = Color.White.copy(alpha = 0.75f), modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text(formatCoordinates(entry), style = MaterialTheme.typography.bodySmall.tabular, color = Color.White.copy(alpha = 0.75f))
+                    if (estimatedLocation) Text("位置ログから推定", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.6f))
+                }
                 Button(
                     onClick = onEditLocation,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.16f), contentColor = Color.White),
