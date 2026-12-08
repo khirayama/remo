@@ -1,0 +1,859 @@
+{
+  "cases": [
+    {
+      "name": "steady clock without anchors is trusted",
+      "results": [
+        {
+          "id": "s00",
+          "startedAt": 1793491200000,
+          "basis": "device"
+        },
+        {
+          "id": "s01",
+          "startedAt": 1793491210400,
+          "basis": "device"
+        },
+        {
+          "id": "s02",
+          "startedAt": 1793491219700,
+          "basis": "device"
+        },
+        {
+          "id": "s03",
+          "startedAt": 1793491230150,
+          "basis": "device"
+        },
+        {
+          "id": "s04",
+          "startedAt": 1793491240000,
+          "basis": "device"
+        },
+        {
+          "id": "s05",
+          "startedAt": 1793491250400,
+          "basis": "device"
+        },
+        {
+          "id": "s06",
+          "startedAt": 1793491259700,
+          "basis": "device"
+        },
+        {
+          "id": "s07",
+          "startedAt": 1793491270150,
+          "basis": "device"
+        },
+        {
+          "id": "s08",
+          "startedAt": 1793491280000,
+          "basis": "device"
+        },
+        {
+          "id": "s09",
+          "startedAt": 1793491290400,
+          "basis": "device"
+        },
+        {
+          "id": "s10",
+          "startedAt": 1793491299700,
+          "basis": "device"
+        },
+        {
+          "id": "s11",
+          "startedAt": 1793491310150,
+          "basis": "device"
+        }
+      ]
+    },
+    {
+      "name": "clock set back one hour and restored, no anchors",
+      "results": [
+        {
+          "id": "b00",
+          "startedAt": 1793491200000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b01",
+          "startedAt": 1793491260000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b02",
+          "startedAt": 1793491320000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b03",
+          "startedAt": 1793491380000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b04",
+          "startedAt": 1793491440000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b05",
+          "startedAt": 1793491500000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b06",
+          "startedAt": 1793491560000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b07",
+          "startedAt": 1793491620000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b08",
+          "startedAt": 1793491680000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b09",
+          "startedAt": 1793491740000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b10",
+          "startedAt": 1793491800000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b11",
+          "startedAt": 1793491860000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b12",
+          "startedAt": 1793491920000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b13",
+          "startedAt": 1793491980000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b14",
+          "startedAt": 1793492040000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b15",
+          "startedAt": 1793492100000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b16",
+          "startedAt": 1793492160000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b17",
+          "startedAt": 1793492220000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b18",
+          "startedAt": 1793492280000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b19",
+          "startedAt": 1793492340000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b20",
+          "startedAt": 1793492400000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b21",
+          "startedAt": 1793492460000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b22",
+          "startedAt": 1793492520000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b23",
+          "startedAt": 1793492580000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b24",
+          "startedAt": 1793492640000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b25",
+          "startedAt": 1793492700000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b26",
+          "startedAt": 1793492760000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b27",
+          "startedAt": 1793492820000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b28",
+          "startedAt": 1793492880000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b29",
+          "startedAt": 1793492940000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b30",
+          "startedAt": 1793493000000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b31",
+          "startedAt": 1793493060000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b32",
+          "startedAt": 1793493120000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b33",
+          "startedAt": 1793493180000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b34",
+          "startedAt": 1793493240000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b35",
+          "startedAt": 1793493300000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b36",
+          "startedAt": 1793493360000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b37",
+          "startedAt": 1793493420000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b38",
+          "startedAt": 1793493480000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b39",
+          "startedAt": 1793493540000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b40",
+          "startedAt": 1793493600000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b41",
+          "startedAt": 1793493660000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b42",
+          "startedAt": 1793493720000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b43",
+          "startedAt": 1793493780000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b44",
+          "startedAt": 1793493840000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b45",
+          "startedAt": 1793493900000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b46",
+          "startedAt": 1793493960000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b47",
+          "startedAt": 1793494020000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b48",
+          "startedAt": 1793494080000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b49",
+          "startedAt": 1793494140000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b50",
+          "startedAt": 1793494200000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b51",
+          "startedAt": 1793494260000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b52",
+          "startedAt": 1793494320000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b53",
+          "startedAt": 1793494380000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b54",
+          "startedAt": 1793494440000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b55",
+          "startedAt": 1793494500000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b56",
+          "startedAt": 1793494560000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b57",
+          "startedAt": 1793494620000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b58",
+          "startedAt": 1793494680000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b59",
+          "startedAt": 1793494740000,
+          "basis": "inferred"
+        },
+        {
+          "id": "b60",
+          "startedAt": 1793494800000,
+          "basis": "inferred"
+        }
+      ]
+    },
+    {
+      "name": "clock set forward two days and never restored, anchor before the jump",
+      "results": [
+        {
+          "id": "f00",
+          "startedAt": 1793491200000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f01",
+          "startedAt": 1793491260000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f02",
+          "startedAt": 1793491320000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f03",
+          "startedAt": 1793491380000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f04",
+          "startedAt": 1793491440000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f05",
+          "startedAt": 1793491500000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f06",
+          "startedAt": 1793491560000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f07",
+          "startedAt": 1793491620000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f08",
+          "startedAt": 1793491680000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f09",
+          "startedAt": 1793491740000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f10",
+          "startedAt": 1793491800000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f11",
+          "startedAt": 1793491860000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f12",
+          "startedAt": 1793491920000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f13",
+          "startedAt": 1793491980000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f14",
+          "startedAt": 1793492040000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f15",
+          "startedAt": 1793492100000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f16",
+          "startedAt": 1793492160000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f17",
+          "startedAt": 1793492220000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f18",
+          "startedAt": 1793492280000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f19",
+          "startedAt": 1793492340000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f20",
+          "startedAt": 1793492400000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f21",
+          "startedAt": 1793492460000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f22",
+          "startedAt": 1793492520000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f23",
+          "startedAt": 1793492580000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f24",
+          "startedAt": 1793492640000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f25",
+          "startedAt": 1793492700000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f26",
+          "startedAt": 1793492760000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f27",
+          "startedAt": 1793492820000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f28",
+          "startedAt": 1793492880000,
+          "basis": "anchored"
+        },
+        {
+          "id": "f29",
+          "startedAt": 1793492940000,
+          "basis": "anchored"
+        }
+      ]
+    },
+    {
+      "name": "anchored differences under the threshold leave the device time",
+      "results": [
+        {
+          "id": "d00",
+          "startedAt": 1793491230000,
+          "basis": "anchored"
+        },
+        {
+          "id": "d01",
+          "startedAt": 1793491290000,
+          "basis": "anchored"
+        },
+        {
+          "id": "d02",
+          "startedAt": 1793491350000,
+          "basis": "anchored"
+        },
+        {
+          "id": "d03",
+          "startedAt": 1793491410000,
+          "basis": "anchored"
+        },
+        {
+          "id": "d04",
+          "startedAt": 1793491470000,
+          "basis": "anchored"
+        },
+        {
+          "id": "d05",
+          "startedAt": 1793491530000,
+          "basis": "anchored"
+        }
+      ]
+    },
+    {
+      "name": "device clock ten minutes slow for the whole boot, anchored",
+      "results": [
+        {
+          "id": "w00",
+          "startedAt": 1793491200000,
+          "basis": "anchored"
+        },
+        {
+          "id": "w01",
+          "startedAt": 1793491260000,
+          "basis": "anchored"
+        },
+        {
+          "id": "w02",
+          "startedAt": 1793491320000,
+          "basis": "anchored"
+        },
+        {
+          "id": "w03",
+          "startedAt": 1793491380000,
+          "basis": "anchored"
+        },
+        {
+          "id": "w04",
+          "startedAt": 1793491440000,
+          "basis": "anchored"
+        },
+        {
+          "id": "w05",
+          "startedAt": 1793491500000,
+          "basis": "anchored"
+        }
+      ]
+    },
+    {
+      "name": "nearest anchor wins and the later one on a tie",
+      "results": [
+        {
+          "id": "n0",
+          "startedAt": 1793491505000,
+          "basis": "anchored"
+        }
+      ]
+    },
+    {
+      "name": "two boot sessions are solved independently",
+      "results": [
+        {
+          "id": "p00",
+          "startedAt": 1793491200000,
+          "basis": "anchored"
+        },
+        {
+          "id": "p01",
+          "startedAt": 1793491260000,
+          "basis": "anchored"
+        },
+        {
+          "id": "p02",
+          "startedAt": 1793491320000,
+          "basis": "anchored"
+        },
+        {
+          "id": "p03",
+          "startedAt": 1793491380000,
+          "basis": "anchored"
+        },
+        {
+          "id": "p04",
+          "startedAt": 1793491440000,
+          "basis": "anchored"
+        },
+        {
+          "id": "q00",
+          "startedAt": 1793495400000,
+          "basis": "inferred"
+        },
+        {
+          "id": "q01",
+          "startedAt": 1793495460000,
+          "basis": "inferred"
+        },
+        {
+          "id": "q02",
+          "startedAt": 1793495520000,
+          "basis": "inferred"
+        },
+        {
+          "id": "q03",
+          "startedAt": 1793495580000,
+          "basis": "inferred"
+        },
+        {
+          "id": "q04",
+          "startedAt": 1793495640000,
+          "basis": "inferred"
+        },
+        {
+          "id": "q05",
+          "startedAt": 1793495700000,
+          "basis": "inferred"
+        },
+        {
+          "id": "q06",
+          "startedAt": 1793495760000,
+          "basis": "inferred"
+        },
+        {
+          "id": "q07",
+          "startedAt": 1793495820000,
+          "basis": "inferred"
+        },
+        {
+          "id": "q08",
+          "startedAt": 1793495880000,
+          "basis": "inferred"
+        }
+      ]
+    },
+    {
+      "name": "equal spans and counts prefer the later segment",
+      "results": [
+        {
+          "id": "e00",
+          "startedAt": 1793491500000,
+          "basis": "inferred"
+        },
+        {
+          "id": "e01",
+          "startedAt": 1793491560000,
+          "basis": "inferred"
+        },
+        {
+          "id": "e02",
+          "startedAt": 1793491620000,
+          "basis": "inferred"
+        },
+        {
+          "id": "e03",
+          "startedAt": 1793491680000,
+          "basis": "inferred"
+        },
+        {
+          "id": "e04",
+          "startedAt": 1793491740000,
+          "basis": "inferred"
+        },
+        {
+          "id": "e05",
+          "startedAt": 1793491800000,
+          "basis": "inferred"
+        }
+      ]
+    },
+    {
+      "name": "a single sample is trusted",
+      "results": [
+        {
+          "id": "o0",
+          "startedAt": 1793516400000,
+          "basis": "device"
+        }
+      ]
+    },
+    {
+      "name": "the longer wrong segment wins without anchors (known limit)",
+      "results": [
+        {
+          "id": "l00",
+          "startedAt": 1793487600000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l01",
+          "startedAt": 1793487660000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l02",
+          "startedAt": 1793487720000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l03",
+          "startedAt": 1793487780000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l04",
+          "startedAt": 1793487840000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l05",
+          "startedAt": 1793487900000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l06",
+          "startedAt": 1793487960000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l07",
+          "startedAt": 1793488020000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l08",
+          "startedAt": 1793488080000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l09",
+          "startedAt": 1793488140000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l10",
+          "startedAt": 1793488200000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l11",
+          "startedAt": 1793488260000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l12",
+          "startedAt": 1793488320000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l13",
+          "startedAt": 1793488380000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l14",
+          "startedAt": 1793488440000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l15",
+          "startedAt": 1793488500000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l16",
+          "startedAt": 1793488560000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l17",
+          "startedAt": 1793488620000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l18",
+          "startedAt": 1793488680000,
+          "basis": "inferred"
+        },
+        {
+          "id": "l19",
+          "startedAt": 1793488740000,
+          "basis": "inferred"
+        }
+      ]
+    },
+    {
+      "name": "anchors of another boot are not used",
+      "results": [
+        {
+          "id": "x00",
+          "startedAt": 1793498400000,
+          "basis": "device"
+        },
+        {
+          "id": "x01",
+          "startedAt": 1793498460000,
+          "basis": "device"
+        },
+        {
+          "id": "x02",
+          "startedAt": 1793498520000,
+          "basis": "device"
+        }
+      ]
+    }
+  ]
+}

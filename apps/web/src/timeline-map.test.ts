@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import timelineFixture from "../../../fixtures/timeline/remo-timeline-2026-09-01.sample.json";
 import { LifeEvent } from "./life-log";
-import { buildMovementSegments, buildRawRouteSegments, buildStayClusters, buildStayPlaces, buildStayVisitHistory, buildTimelineActivities, clusterPhotoEvents, isMostlyUntracked, mergeAdjacentMovements, correctedLocationEvents, displayPhotoEvents, distanceMeters, PHOTO_CLUSTER_RADIUS_METERS, routeOpacity, STAY_CLUSTER_RADIUS_METERS, stayCircleRadiusMeters, suggestPhotoLocation, UNTRACKED_GAP_MS } from "./timeline-map";
+import { buildMovementSegments, buildRawRouteSegments, buildStayClusters, buildStayPlaces, buildStayVisitHistory, buildTimelineActivities, clusterPhotoEvents, isMostlyUntracked, mergeAdjacentMovements, correctedLocationEvents, displayPhotoEvents, distanceMeters, isEstimatedPhotoLocation, PHOTO_CLUSTER_RADIUS_METERS, routeOpacity, STAY_CLUSTER_RADIUS_METERS, stayCircleRadiusMeters, suggestPhotoLocation, UNTRACKED_GAP_MS } from "./timeline-map";
 
 function event(overrides: Partial<LifeEvent> = {}): LifeEvent {
   return {
@@ -279,6 +279,12 @@ describe("map timeline", () => {
     expect(displayedPhoto.longitude).toBeCloseTo(139.7671);
     expect(photo.latitude).toBe(35.7);
     expect(photo.longitude).toBe(139.8);
+    // The viewer says so for the estimated position only, not for the stored one.
+    expect(isEstimatedPhotoLocation(displayedPhoto)).toBe(true);
+    expect(isEstimatedPhotoLocation(photo)).toBe(false);
+    expect(isEstimatedPhotoLocation({ ...photo, locationSource: "inferred" })).toBe(true);
+    expect(isEstimatedPhotoLocation({ ...photo, locationSource: "manual" })).toBe(false);
+    expect(isEstimatedPhotoLocation({ ...photo, locationSource: "inferred", latitude: undefined, longitude: undefined })).toBe(false);
   });
 
   it("keeps an explicitly restored EXIF photo at its stored position", () => {

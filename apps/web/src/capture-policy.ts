@@ -19,6 +19,30 @@ function distanceMeters(first: CaptureSample, second: CaptureSample): number {
   return earthRadius * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
 }
 
+/** The last record written on this device, and when its interval started. */
+export type LastLoggedSample = { receivedAt: number; accuracyMeters?: number };
+
+/**
+ * Whether a received fix becomes (or updates) a record, and whether it reuses
+ * the previous record's id instead of adding a new point. A fix inside the
+ * current interval is dropped unless it is the same fix with better accuracy,
+ * or it noticeably sharpens a record logged moments ago.
+ */
+export function captureDecision(input: {
+  receivedAt: number;
+  intervalMs: number;
+  accuracyMeters: number | null;
+  sameFixWithBetterAccuracy: boolean;
+  last: LastLoggedSample | undefined;
+}): { log: boolean; reuseId: boolean } {
+  const { receivedAt, intervalMs, accuracyMeters, sameFixWithBetterAccuracy, last } = input;
+  const withinInterval = last !== undefined && receivedAt - last.receivedAt < intervalMs;
+  const improvesAccuracy = withinInterval && last?.accuracyMeters !== undefined && accuracyMeters !== null
+    && accuracyMeters < last.accuracyMeters * 0.75 && receivedAt - last.receivedAt <= 2_000;
+  const log = !withinInterval || improvesAccuracy || sameFixWithBetterAccuracy;
+  return { log, reuseId: log && withinInterval };
+}
+
 export function isFreshFix(fixTimestamp: number, nowTimestamp: number, lastFixTimestamp: number): boolean {
   return Number.isFinite(fixTimestamp)
     && fixTimestamp > lastFixTimestamp
@@ -50,7 +74,10 @@ export function isStationary(
   if (recent.at(-1)!.receivedAt - recent[0].receivedAt < confirmationMs) return false;
   const origin = recent[0];
   if (Math.max(...recent.map((sample) => distanceMeters(origin, sample))) > maxDisplacementMeters) return false;
+  // Browsers leave `speed` null on many desktops, and the distance checks
+  // above already show that nothing moved. A reported speed may only veto
+  // stationary mode; a missing one is not evidence of movement.
   const speeds = recent.map((sample) => sample.speedMps).filter((speed): speed is number => speed !== null && Number.isFinite(speed) && speed >= 0);
-  return speeds.length >= minSamples && Math.max(...speeds) <= maxSpeedMps;
+  return speeds.every((speed) => speed <= maxSpeedMps);
 }
 

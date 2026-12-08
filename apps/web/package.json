@@ -23,6 +23,9 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
+  "overrides": {
+    "ws": "^8.22.3"
+  },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.67.0",
     "@types/leaflet": "^1.9.22",
@@ -30,6 +33,7 @@
     "@types/react-dom": "^19.2.2",
     "@vitejs/plugin-react": "^5.0.4",
     "fake-indexeddb": "^6.2.5",
+    "fast-check": "4.11.0",
     "typescript": "^5.9.3",
     "vite": "7.3.7",
     "vitest": "4.1.12",

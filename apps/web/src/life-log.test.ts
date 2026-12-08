@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { synchronizeEvents } from "./life-api";
 import { buildExport, claimRecords, clearEvents, countUnsavedEvents, dateKey, forgetAccount, LifeEvent, loadDayEvents, loadUploadedPhotos, migrateLegacyTimeline, ownershipFor, readImport, readImportExtras, rememberUploadedPhoto, replaceRecords, sortNewest, sortOldest, storeImported, storeImportExtras, summarizeRange } from "./life-log";
-import { applyRemoteChanges, applyRemoteCorrections, clearDirtyDays, closeDatabaseForTests, countEvents, deleteLocalEvents, listRecordedDays, loadCorrections, loadDirtyCorrections, loadDirtyDays, loadDirtyEvents, loadEvent, loadEventsInRange, loadPendingDeletes, loadRejectedEvents, loadStoredPlaces, loadSyncState, markEventsSynced, putLocalCorrections, putLocalEvents, putLocalPlace, updateSyncState } from "./timeline-db";
+import { applyRemoteChanges, applyRemoteCorrections, clearDirtyDays, closeDatabaseForTests, countEvents, deleteLocalEvents, listRecordedDays, loadCorrections, loadDirtyCorrections, loadDirtyDays, loadDirtyEvents, loadDirtyPlaces, loadEvent, loadEventsInRange, loadPendingDeletes, loadRejectedEvents, loadStoredPlaces, loadSyncState, markEventsSynced, putLocalCorrections, putLocalEvents, putLocalPlace, updateSyncState } from "./timeline-db";
 
 const STORAGE = "device:test";
 
@@ -374,6 +374,46 @@ describe("backup sync", () => {
     expect((await loadDirtyDays(STORAGE)).map((entry) => entry.day)).toEqual(["2026-09-05"]);
   });
 
+  it("keeps counting the places and corrections the server refused without retrying them", async () => {
+    await claimRecords(STORAGE, "user-1");
+    await putLocalPlace(STORAGE, { id: "home", name: "Home", latitude: 35, longitude: 139, radiusMeters: 200, updatedAt: 5, deleted: false });
+    const mine = { id: "mine", kind: "join_stay" as const, startedAt: Date.parse("2026-09-01T10:00:00"), endedAt: Date.parse("2026-09-02T09:00:00"), createdAt: 1, source: "app" as const, deleted: false };
+    await putLocalCorrections(STORAGE, [mine]);
+    const { epoch } = await loadSyncState(STORAGE);
+
+    const calls = stubApi(({ method, path }) => {
+      if (method === "PUT" && path === "/api/v1/places") return { data: { accepted: 0, rejected: [{ kind: "place", index: 0, id: "home", message: "latitude is out of range" }] } };
+      if (method === "PUT" && path === "/api/v1/corrections") return { data: { accepted: 0, rejected: [{ kind: "correction", index: 0, id: "mine", message: "kind is invalid" }] } };
+      if (path.endsWith("/head")) return { data: { cursor: null } };
+      if (path.startsWith("/api/v1/places")) return { data: [] };
+      if (path.startsWith("/api/v1/corrections")) return { data: { corrections: [], cursor: 0, hasMore: false } };
+      return emptyPage(null);
+    });
+
+    const outcome = await synchronizeEvents(STORAGE, "user-1");
+
+    expect(outcome).toMatchObject({ online: true, rejected: 2 });
+    // Refused items are still marked sent: that is what stops the retry.
+    expect(await loadDirtyPlaces(STORAGE, epoch)).toEqual([]);
+    expect(await loadDirtyCorrections(STORAGE, epoch)).toEqual([]);
+
+    // The next run sends nothing again, and the two are still reported.
+    calls.length = 0;
+    expect((await synchronizeEvents(STORAGE, "user-1")).rejected).toBe(2);
+    expect(calls.filter((call) => call.method === "PUT")).toEqual([]);
+
+    // Changing one sends it again; once accepted it is no longer reported.
+    await putLocalPlace(STORAGE, { id: "home", name: "Home", latitude: 35, longitude: 139, radiusMeters: 200, updatedAt: 6, deleted: false });
+    stubApi(({ method, path }) => {
+      if (method === "PUT") return { data: { accepted: 1 } };
+      if (path.endsWith("/head")) return { data: { cursor: null } };
+      if (path.startsWith("/api/v1/places")) return { data: [] };
+      if (path.startsWith("/api/v1/corrections")) return { data: { corrections: [], cursor: 0, hasMore: false } };
+      return emptyPage(null);
+    });
+    expect((await synchronizeEvents(STORAGE, "user-1")).rejected).toBe(1);
+  });
+
   it("sends deletions with the hints that locate the record and applies remote deletions", async () => {
     await putLocalEvents(STORAGE, [event({ id: "mine" }), event({ id: "theirs", updatedAt: "2026-08-31T01:00:00.000Z" })]);
     await claimRecords(STORAGE, "user-1");
@@ -569,6 +609,30 @@ describe("timeline export and import", () => {
     await storeImportExtras(STORAGE, await readImportExtras(blob));
     expect(await loadStoredPlaces(STORAGE)).toEqual([expect.objectContaining({ id: "home", radiusMeters: 200 })]);
     expect((await loadCorrections(STORAGE)).map((correction) => correction.id)).toEqual(["inside"]);
+  });
+
+  it("keeps the device clock time of a corrected record, and accepts files without it", async () => {
+    const startedAt = new Date("2026-08-31T09:00:00").toISOString();
+    const deviceStartedAt = new Date("2026-08-31T03:00:00").toISOString();
+    await putLocalEvents(STORAGE, [event({ id: "corrected", startedAt, deviceStartedAt }), event({ id: "plain", startedAt })]);
+    const blob = await buildExport(STORAGE, { from: "2026-08-31", to: "2026-08-31" });
+    const exported: LifeEvent[] = JSON.parse(await blob.text()).events;
+    expect(exported.find((item) => item.id === "corrected")).toMatchObject({ startedAt, deviceStartedAt });
+    expect(exported.find((item) => item.id === "plain")).not.toHaveProperty("deviceStartedAt");
+
+    await clearEvents(STORAGE);
+    await storeImported(STORAGE, await readImport(blob));
+    const restored = await loadDayEvents(STORAGE, "2026-08-31");
+    expect(restored.find((item) => item.id === "corrected")).toMatchObject({ startedAt, deviceStartedAt });
+    expect(restored.find((item) => item.id === "plain")).not.toHaveProperty("deviceStartedAt");
+  });
+
+  it("drops a device clock time that is invalid or says nothing", async () => {
+    const startedAt = "2026-08-31T01:00:00.000Z";
+    const events = [startedAt, "not-a-date", 5, null].map((deviceStartedAt, index) => ({ id: `e${index}`, startedAt, deviceStartedAt }));
+    const imported = await readImport(new Blob([JSON.stringify({ schemaVersion: 1, events })]));
+    expect(imported).toHaveLength(events.length);
+    for (const item of imported) expect(item).not.toHaveProperty("deviceStartedAt");
   });
 
   it("rejects records without valid dates", async () => {

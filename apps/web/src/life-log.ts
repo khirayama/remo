@@ -12,12 +12,16 @@ export type PhotoLocationSource = "exif" | "inferred" | "manual" | "removed";
 export type LifeEvent = {
   id: string;
   startedAt: string;
+  /** What the recording device's clock said, when startedAt was corrected from it (docs/DEVICE-CLOCK.md). */
+  deviceStartedAt?: string;
   latitude?: number;
   longitude?: number;
   /** The coordinate read from the photo before a user correction. */
   originalLatitude?: number;
   originalLongitude?: number;
   locationSource?: PhotoLocationSource;
+  /** Display only, never stored: the coordinates were auto-placed from the location log. */
+  autoPlaced?: boolean;
   /** Keep an explicitly restored EXIF coordinate out of automatic display placement. */
   photoLocationAutoPlacementDisabled?: boolean;
   accuracyMeters?: number;
@@ -68,7 +72,9 @@ export function normalizePlace(value: unknown): Place | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const raw = value as Record<string, unknown>;
   if (typeof raw.id !== "string" || !raw.id || !finiteNumber(raw.updatedAt)) return undefined;
-  if (!finiteNumber(raw.latitude) || !finiteNumber(raw.longitude)) return undefined;
+  // Match the server: a coordinate outside the valid range would put a place
+  // off the map and could never be uploaded.
+  if (!validCoordinate(raw.latitude, -90, 90) || !validCoordinate(raw.longitude, -180, 180)) return undefined;
   const deleted = raw.deleted === true;
   const name = typeof raw.name === "string" ? raw.name : "";
   if (!deleted && !name.trim()) return undefined;
@@ -210,6 +216,7 @@ export function normalizeEvent(value: unknown): LifeEvent | null {
   const id = typeof raw.id === "string" ? raw.id.trim().slice(0, 120) : "";
   const startedAt = validDate(raw.startedAt) ? new Date(raw.startedAt).toISOString() : null;
   const updatedAt = validDate(raw.updatedAt) ? new Date(raw.updatedAt).toISOString() : startedAt;
+  const deviceStartedAt = validDate(raw.deviceStartedAt) ? new Date(raw.deviceStartedAt).toISOString() : undefined;
   const source = EVENT_SOURCES.has(raw.source as EventSource) ? raw.source as EventSource : "location";
   const latitude = validCoordinate(raw.latitude, -90, 90) ? raw.latitude : undefined;
   const longitude = validCoordinate(raw.longitude, -180, 180) ? raw.longitude : undefined;
@@ -231,6 +238,7 @@ export function normalizeEvent(value: unknown): LifeEvent | null {
   return {
     id,
     startedAt,
+    ...(deviceStartedAt !== undefined && deviceStartedAt !== startedAt ? { deviceStartedAt } : {}),
     ...(hasCoordinates ? { latitude, longitude } : {}),
     ...(originalLatitude !== undefined && originalLongitude !== undefined ? { originalLatitude, originalLongitude } : {}),
     ...(locationSource !== undefined ? { locationSource } : {}),
@@ -394,8 +402,9 @@ export async function summarizeRange(storageId: string, range: ExportRange, sign
 export async function buildExport(storageId: string, range: ExportRange): Promise<Blob> {
   const parts: string[] = [`{\n  "schemaVersion": 1,\n  "exportedAt": ${JSON.stringify(new Date().toISOString())},\n  "range": ${JSON.stringify(range)},\n  "events": [`];
   const days = daysOf(range);
-  const rangeStart = days.length ? dayRange(days[0]).from : 0;
-  const rangeEnd = days.length ? dayRange(days[days.length - 1]).to : 0;
+  // The range itself, not the day list: the list is capped for very long spans.
+  const rangeStart = days.length ? dayRange(range.from).from : 0;
+  const rangeEnd = days.length ? dayRange(range.to).to : 0;
   const summary = { eventCount: 0, photoRecordCount: 0, photoCount: 0 };
   for (const day of days) {
     const events = await loadDayEvents(storageId, day);
@@ -434,9 +443,26 @@ export async function downloadExport(storageId: string, range: ExportRange): Pro
 /** What a Remo JSON file brings in besides its records. */
 export type ImportExtras = { places: Place[]; corrections: Correction[] };
 
+/** Parses a selected file, turning the parser's English message into one a user can act on. */
+async function readJson(file: Blob): Promise<unknown> {
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    throw new Error("ファイルを読み込めませんでした。もう一度選択してください");
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The parser's message is English and names a character offset; the user
+    // needs to know that this is not a Remo export.
+    throw new Error("JSONファイルを読み込めませんでした。Remoから書き出したファイルを選んでください");
+  }
+}
+
 /** The named places and corrections of a Remo JSON file (absent in older exports). */
 export async function readImportExtras(file: Blob): Promise<ImportExtras> {
-  const parsed = JSON.parse(await file.text()) as { places?: unknown; corrections?: unknown };
+  const parsed = await readJson(file) as { places?: unknown; corrections?: unknown };
   const list = (value: unknown) => Array.isArray(value) ? value : [];
   return {
     places: list(parsed.places).flatMap((value) => normalizePlace(value) ?? []),
@@ -454,7 +480,7 @@ export async function storeImportExtras(storageId: string, extras: ImportExtras)
 }
 
 export async function readImport(file: Blob): Promise<LifeEvent[]> {
-  const parsed = JSON.parse(await file.text()) as { schemaVersion?: unknown; events?: unknown[] };
+  const parsed = await readJson(file) as { schemaVersion?: unknown; events?: unknown[] };
   if (parsed.schemaVersion !== 1) throw new Error("RemoのJSONバージョンが対応していません");
   if (!Array.isArray(parsed.events)) throw new Error("RemoのJSONファイルではありません");
 

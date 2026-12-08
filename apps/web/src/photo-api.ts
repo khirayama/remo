@@ -5,19 +5,22 @@ import { apiBaseURL as baseURL } from "./api-base";
 
 /**
  * What became of one preview upload: `uploaded` is done, `skip` is a preview
- * this record cannot upload now (the rest of the pass goes on), and `retry`
+ * this record cannot upload now (the rest of the pass goes on), `full` is a
+ * `skip` because of a storage limit, which the user is told about, and `retry`
  * means this pass should stop and try again later.
  */
-export type PreviewUploadResult = "uploaded" | "skip" | "retry";
+export type PreviewUploadResult = "uploaded" | "skip" | "full" | "retry";
 
 /** How the upload pass treats a status the server answered with. */
 export function previewUploadOutcome(status: number): PreviewUploadResult {
   if (status >= 200 && status < 300) return "uploaded";
-  // A rate limit or a server fault affects every upload of this pass. 507 is
-  // the account being full, which this one preview cannot change; any other
-  // refusal (the record is unknown, the image is too large) is about this one
-  // preview too.
-  return status === 429 || (status >= 500 && status !== 507) ? "retry" : "skip";
+  // 507 is a storage limit (of the account or of this record): trying again
+  // now cannot change it, and other previews may still fit.
+  if (status === 507) return "full";
+  // A rate limit or a server fault affects every upload of this pass. Any
+  // other refusal (the record is unknown, the image is too large) is about
+  // this one preview.
+  return status === 429 || status >= 500 ? "retry" : "skip";
 }
 
 export async function uploadPhotoPreview(storageId: string, eventId: string): Promise<PreviewUploadResult> {
@@ -39,24 +42,25 @@ export async function uploadPhotoPreview(storageId: string, eventId: string): Pr
   return previewUploadOutcome(response.status);
 }
 
-export async function loadRemotePhotoPreview(eventId: string): Promise<Blob | undefined> {
+export async function loadRemotePhotoPreview(eventId: string, signal?: AbortSignal): Promise<Blob | undefined> {
   const root = `${baseURL}/api/v1/photos/${encodeURIComponent(eventId)}`;
-  const list = await fetch(root, { credentials: "include" });
+  const list = await fetch(root, { credentials: "include", signal });
   if (!list.ok) return undefined;
   const ids = (await list.json() as { data?: string[] }).data;
   if (!ids?.length) return undefined;
-  const response = await fetch(`${root}/${ids[0]}`, { credentials: "include" });
+  const response = await fetch(`${root}/${encodeURIComponent(ids[0])}`, { credentials: "include", signal });
   return response.ok ? response.blob() : undefined;
 }
 
-export async function loadRemotePhotoPreviews(eventId: string): Promise<Blob[]> {
+export async function loadRemotePhotoPreviews(eventId: string, signal?: AbortSignal): Promise<Blob[]> {
   const root = `${baseURL}/api/v1/photos/${encodeURIComponent(eventId)}`;
-  const list = await fetch(root, { credentials: "include" });
+  const list = await fetch(root, { credentials: "include", signal });
   if (!list.ok) return [];
   const ids = (await list.json() as { data?: string[] }).data;
   const blobs: Blob[] = [];
   for (const id of ids ?? []) {
-    const response = await fetch(`${root}/${id}`, { credentials: "include" });
+    if (signal?.aborted) break;
+    const response = await fetch(`${root}/${encodeURIComponent(id)}`, { credentials: "include", signal });
     if (response.ok) blobs.push(await response.blob());
   }
   return blobs;
