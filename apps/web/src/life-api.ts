@@ -1,11 +1,12 @@
 import { LifeEvent, MediaType, normalizeCorrection, normalizePlace, PhotoLocationSource, SyncCursor } from "./life-log";
-import { applyRemoteChanges, applyRemoteCorrections, applyRemotePlaces, countDirtyEvents, forgetRejectedEvents, loadDirtyCorrections, loadDirtyEvents, loadDirtyPlaces, loadPendingDeletes, loadRejectedEvents, loadSyncState, markCorrectionsSynced, markEventsRejected, markEventsSynced, markPlacesSynced, PendingDeletion, removePendingDeletes, updateSyncState } from "./timeline-db";
+import { PendingDeletion, applyRemoteChanges, applyRemoteCorrections, applyRemotePlaces, countDirtyEvents, countRefusedPlacesAndCorrections, forgetRejectedEvents, loadDirtyCorrections, loadDirtyEvents, loadDirtyPlaces, loadPendingDeletes, loadRejectedEvents, loadSyncState, markCorrectionsSynced, markEventsRejected, markEventsSynced, markPlacesSynced, removePendingDeletes, updateSyncState } from "./timeline-db";
 
 import { apiBaseURL as baseURL } from "./api-base";
 
 type ApiEvent = {
   id: string;
   startedAt: number;
+  deviceStartedAt?: number;
   latitude: number | null;
   longitude: number | null;
   originalLatitude: number | null;
@@ -44,11 +45,22 @@ export class RequestError extends Error {
   }
 }
 
+/** The account holds as much of one kind of data as it may: the rest of the sync goes on. */
+export class StorageLimitError extends Error {
+  constructor() {
+    super("storage_limit");
+  }
+}
+
 /** Sends a request with the session cookie; any failure other than a rejected session is thrown classified. */
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(`${baseURL}${path}`, { credentials: "include", ...init });
   if (response.status === 401) throw new UnauthorizedError();
   if (response.ok) return response;
+  if (response.status === 507) {
+    const payload = await response.json().catch(() => null) as { error?: { code?: string } } | null;
+    if (payload?.error?.code === "storage_limit") throw new StorageLimitError();
+  }
   // Too many requests and a server fault go away by themselves; any other 4xx
   // is this request's own problem and fails the same way every time.
   throw new RequestError(response.status === 429 ? "rate_limited" : response.status >= 500 ? "server" : "permanent");
@@ -80,6 +92,7 @@ function fromApi(event: ApiEvent): LifeEvent {
   return {
     id: event.id,
     startedAt: new Date(event.startedAt).toISOString(),
+    ...(event.deviceStartedAt !== undefined ? { deviceStartedAt: new Date(event.deviceStartedAt).toISOString() } : {}),
     ...(event.latitude !== null && event.longitude !== null
       ? { latitude: event.latitude, longitude: event.longitude }
       : {}),
@@ -102,6 +115,7 @@ function toApi(event: LifeEvent) {
   return {
     id: event.id,
     startedAt: Date.parse(event.startedAt),
+    ...(event.deviceStartedAt !== undefined ? { deviceStartedAt: Date.parse(event.deviceStartedAt) } : {}),
     latitude: event.latitude ?? null,
     longitude: event.longitude ?? null,
     originalLatitude: event.originalLatitude ?? null,
@@ -150,6 +164,25 @@ async function fetchEventHead(): Promise<SyncCursor | null> {
 
 /** The server takes up to 500 records per request. */
 const BATCH_SIZE = 400;
+/** A restore of a long history needs ~1,700 pages; this only stops a server that never advances. */
+const MAX_PULL_PAGES = 10_000;
+
+/**
+ * The ids of the items in [sent] that a places or corrections write refused
+ * (`data.rejected`, omitted when none). An item is named by its position in
+ * the request, or by its id.
+ */
+async function refusedIds(response: Response, sent: Array<{ id: string }>): Promise<Set<string>> {
+  const payload = await response.json().catch(() => null) as {
+    data?: { rejected?: Array<{ index?: unknown; id?: unknown }> };
+  } | null;
+  const ids = new Set<string>();
+  for (const item of payload?.data?.rejected ?? []) {
+    const id = typeof item?.index === "number" ? sent[item.index]?.id : item?.id;
+    if (typeof id === "string") ids.add(id);
+  }
+  return ids;
+}
 
 // A 2xx response means every item was handled: applied, or rejected by the
 // server. A refused deletion is malformed and can never succeed, so it is
@@ -208,12 +241,19 @@ async function pull(storageId: string, userId: string, epoch: number, outcome: S
     if (!head || compareCursors(head, stored) <= 0) return false;
   }
   let reached: SyncCursor | undefined;
-  for (;;) {
+  let previousToken: string | undefined;
+  for (let pageCount = 0; ; pageCount += 1) {
+    // A server that repeats a page or never ends would otherwise loop forever
+    // (and keep the client from reporting a failure).
+    if (pageCount >= MAX_PULL_PAGES) throw new RequestError("server");
     const result: EventPage = await fetchEventPage(page !== undefined ? { page } : { cursor });
     const applied = await applyRemoteChanges(storageId, result.events, result.deletions, epoch);
     outcome.changed ||= applied.changed;
     outcome.removedIds.push(...applied.removedIds);
     reached = result.cursor ?? reached;
+    const token = result.nextPage ?? result.nextCursorToken;
+    if (token !== undefined && token === previousToken) throw new RequestError("server");
+    previousToken = token;
     if (result.nextPage) {
       const resume = result.nextPage;
       page = resume;
@@ -235,18 +275,34 @@ async function pull(storageId: string, userId: string, epoch: number, outcome: S
   return true;
 }
 
+/** Runs an upload that stops at the account's storage limit, leaving the rest queued; returns whether it hit it. */
+async function untilFull(push: () => Promise<void>): Promise<boolean> {
+  try {
+    await push();
+    return false;
+  } catch (error) {
+    if (!(error instanceof StorageLimitError)) throw error;
+    return true;
+  }
+}
+
 /**
  * Sends the places changed here. The list is read back only after a download
  * ran: the server moves the sync head for every write, so an unchanged head
  * means nobody wrote a place since the last sync.
  */
-async function syncPlaces(storageId: string, epoch: number, download: boolean): Promise<boolean> {
+async function syncPlaces(storageId: string, epoch: number, download: boolean, outcome: SyncOutcome): Promise<boolean> {
   const dirty = await loadDirtyPlaces(storageId, epoch);
-  for (let index = 0; index < dirty.length; index += 200) {
-    const batch = dirty.slice(index, index + 200);
-    await request("/api/v1/places", jsonBody("PUT", { places: batch }));
-    await markPlacesSynced(storageId, batch, epoch);
-  }
+  // A full account still downloads: the head has already moved past what is read below.
+  if (await untilFull(async () => {
+    for (let index = 0; index < dirty.length; index += 200) {
+      const batch = dirty.slice(index, index + 200);
+      const response = await request("/api/v1/places", jsonBody("PUT", { places: batch }));
+      // A refused place is invalid as it is: it is marked synced so it is not
+      // sent again, and remembered as refused for the backup status.
+      await markPlacesSynced(storageId, batch, epoch, await refusedIds(response, batch));
+    }
+  })) outcome.storageFull = true;
   if (!download) return false;
   const response = await request("/api/v1/places");
   const payload = await response.json() as { data?: unknown[] };
@@ -261,13 +317,16 @@ const MAX_CORRECTION_PAGES = 100;
  * since this account's cursor (docs/CORRECTIONS.md). Returns whether any local
  * correction changed. The list is read back only after a download ran.
  */
-async function syncCorrections(storageId: string, userId: string, epoch: number, download: boolean): Promise<boolean> {
+async function syncCorrections(storageId: string, userId: string, epoch: number, download: boolean, outcome: SyncOutcome): Promise<boolean> {
   const dirty = await loadDirtyCorrections(storageId, epoch);
-  for (let index = 0; index < dirty.length; index += CORRECTION_BATCH) {
-    const batch = dirty.slice(index, index + CORRECTION_BATCH);
-    await request("/api/v1/corrections", jsonBody("PUT", { corrections: batch }));
-    await markCorrectionsSynced(storageId, batch, epoch);
-  }
+  if (await untilFull(async () => {
+    for (let index = 0; index < dirty.length; index += CORRECTION_BATCH) {
+      const batch = dirty.slice(index, index + CORRECTION_BATCH);
+      const response = await request("/api/v1/corrections", jsonBody("PUT", { corrections: batch }));
+      // As with places, a refused correction is not retried.
+      await markCorrectionsSynced(storageId, batch, epoch, await refusedIds(response, batch));
+    }
+  })) outcome.storageFull = true;
   if (!download) return false;
   let after = (await loadSyncState(storageId)).correctionCursors[userId] ?? 0;
   let changed = false;
@@ -342,9 +401,11 @@ export type SyncOutcome = {
   unauthorized: boolean;
   /** Why the sync stopped, when it did: each reason has its own message. Missing means offline. */
   failure?: SyncFailure | "offline";
+  /** The server's storage limit kept some changes from uploading; they stay queued. Not a failure. */
+  storageFull: boolean;
   /** Records and deletions that are still waiting to be uploaded. */
   pending: number;
-  /** Records the server refused: they are not uploaded again until they change here. */
+  /** Records, places and corrections the server refused: they are not uploaded again until they change here. */
   rejected: number;
   /** Local records or places changed and the screen should reload them. */
   changed: boolean;
@@ -365,6 +426,7 @@ export async function synchronizeEvents(storageId: string, userId: string, optio
   const outcome: SyncOutcome = {
     online: true,
     unauthorized: false,
+    storageFull: false,
     pending: 0,
     rejected: 0,
     changed: false,
@@ -382,7 +444,8 @@ export async function synchronizeEvents(storageId: string, userId: string, optio
     try {
       await work();
     } catch (error) {
-      failure ??= error;
+      if (error instanceof StorageLimitError) outcome.storageFull = true;
+      else failure ??= error;
     }
   };
   await run(() => pushDeletions(storageId));
@@ -392,10 +455,10 @@ export async function synchronizeEvents(storageId: string, userId: string, optio
       outcome.pulled = await pull(storageId, userId, epoch, outcome);
     });
     await run(async () => {
-      if (await syncPlaces(storageId, epoch, outcome.pulled)) outcome.changed = true;
+      if (await syncPlaces(storageId, epoch, outcome.pulled, outcome)) outcome.changed = true;
     });
     await run(async () => {
-      if (await syncCorrections(storageId, userId, epoch, outcome.pulled)) outcome.changed = true;
+      if (await syncCorrections(storageId, userId, epoch, outcome.pulled, outcome)) outcome.changed = true;
     });
   }
   if (failure !== undefined) {
@@ -404,6 +467,6 @@ export async function synchronizeEvents(storageId: string, userId: string, optio
     outcome.failure = failure instanceof RequestError ? failure.reason : "offline";
   }
   outcome.pending = await countDirtyEvents(storageId, epoch) + (await loadPendingDeletes(storageId)).length;
-  outcome.rejected = (await loadRejectedEvents(storageId)).size;
+  outcome.rejected = (await loadRejectedEvents(storageId)).size + await countRefusedPlacesAndCorrections(storageId, epoch);
   return outcome;
 }

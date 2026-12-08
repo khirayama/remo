@@ -89,8 +89,9 @@ export async function refreshStayIndex(
   for (const [index, day] of stale.entries()) {
     if (options.signal?.aborted) return { processed, changed, aborted: true };
     const stays = detectDayStays(await loadDay(day), options.corrections);
-    if (stays.length) cache.days[day] = stays;
-    else delete cache.days[day];
+    // An empty day is a result too: remembering it keeps an interrupted first
+    // pass from detecting the same no-stay days again on every restart.
+    cache.days[day] = stays;
     processed.push(day);
     changed = true;
     if (performance.now() - sliceStartedAt >= YIELD_AFTER_MS) {

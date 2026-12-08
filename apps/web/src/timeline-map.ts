@@ -172,6 +172,11 @@ export function suggestPhotoLocation(event: LifeEvent, events: LifeEvent[]): Pho
   };
 }
 
+/** Whether a photo's shown coordinates were estimated from the location log, not read from the photo. */
+export function isEstimatedPhotoLocation(event: LifeEvent): boolean {
+  return hasCoordinates(event) && (event.autoPlaced === true || event.locationSource === "inferred");
+}
+
 /**
  * Return photo records with display-only coordinates. Only untouched EXIF
  * records are eligible; manual, inferred, removed, and explicitly restored
@@ -194,6 +199,7 @@ function displayPhotoEventsWithLocations(events: LifeEvent[], locations: Correct
       ...event,
       latitude: suggestion.latitude,
       longitude: suggestion.longitude,
+      autoPlaced: true,
       ...(event.originalLatitude === undefined && typeof event.latitude === "number" && typeof event.longitude === "number"
         ? { originalLatitude: event.latitude, originalLongitude: event.longitude }
         : {}),
@@ -1216,7 +1222,16 @@ export function buildRouteSegments(events: LifeEvent[]): RouteSegment[] {
 function suggestPhotoLocationFromLocations(event: LifeEvent, locations: CorrectedLocation[]): PhotoLocationSuggestion | undefined {
   if (event.source !== "photo") return undefined;
   const photoTime = timestamp(event.startedAt);
-  const nextIndex = locations.findIndex((location) => timestamp(location.event.startedAt) >= photoTime);
+  // Locations are in time order. A binary search keeps a day with thousands
+  // of photos and thousands of samples from turning into a product of the two.
+  let low = 0;
+  let high = locations.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (timestamp(locations[middle].event.startedAt) < photoTime) low = middle + 1;
+    else high = middle;
+  }
+  const nextIndex = low < locations.length ? low : -1;
   const previous = nextIndex < 0 ? locations.at(-1) : nextIndex === 0 ? undefined : locations[nextIndex - 1];
   const next = nextIndex < 0 ? undefined : locations[nextIndex];
   const previousDistance = previous ? photoTime - timestamp(previous.event.startedAt) : Number.POSITIVE_INFINITY;

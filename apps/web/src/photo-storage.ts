@@ -114,17 +114,29 @@ export async function deleteAllPhotoPreviews(userId: string): Promise<void> {
 export async function migratePhotoPreviews(storageId: string): Promise<void> {
   try {
     const database = await openDatabase();
-    const previews = await new Promise<StoredPreview[]>((resolve, reject) => {
-      const request = database.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAll();
-      request.onsuccess = () => resolve(request.result as StoredPreview[]);
+    const prefix = `${storageId}:`;
+    // Read the keys first: previews are blobs, and loading every one of them
+    // on each start only to find that none need moving would waste memory.
+    const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+      const request = database.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAllKeys();
+      request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error ?? new Error("Could not list photo previews"));
     });
-    const prefix = `${storageId}:`;
-    const legacy = previews.filter((preview) => !preview.key.startsWith(prefix));
-    if (!legacy.length) {
+    // Only the old account-scoped keys (`userId:eventId`) are migrated. A
+    // `device:` key belongs to another device storage id (a temporary id, or
+    // one whose localStorage was cleared) and must not be rewritten: its
+    // records still use it.
+    const legacyKeys = keys.filter((key): key is string =>
+      typeof key === "string" && !key.startsWith(prefix) && !key.startsWith("device:"));
+    if (!legacyKeys.length) {
       database.close();
       return;
     }
+    const legacy = (await Promise.all(legacyKeys.map((key) => new Promise<StoredPreview | undefined>((resolve, reject) => {
+      const request = database.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(key);
+      request.onsuccess = () => resolve(request.result as StoredPreview | undefined);
+      request.onerror = () => reject(request.error ?? new Error("Could not read a photo preview"));
+    })))).flatMap((preview) => preview ? [preview] : []);
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(STORE_NAME, "readwrite");
       const store = transaction.objectStore(STORE_NAME);
@@ -151,8 +163,16 @@ async function makeVideoThumbnail(file: Blob, maxSize: number): Promise<Blob> {
   video.playsInline = true;
   try {
     await new Promise<void>((resolve, reject) => {
-      video.addEventListener("loadeddata", () => resolve(), { once: true });
-      video.addEventListener("error", () => reject(new Error("Could not read video")), { once: true });
+      // Some browsers never fire loadeddata for an unsupported codec, which
+      // would leave "読み込み中" hanging forever: give up after a few seconds.
+      const timer = setTimeout(() => reject(new Error("Video thumbnail timed out")), 8000);
+      const settle = (error?: Error) => {
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+      };
+      video.addEventListener("loadeddata", () => settle(), { once: true });
+      video.addEventListener("error", () => settle(new Error("Could not read video")), { once: true });
       video.src = url;
     });
     const width = video.videoWidth;

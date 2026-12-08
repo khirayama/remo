@@ -14,6 +14,10 @@ describe("photo preview upload results", () => {
   });
 
   it("skips a preview that cannot be uploaded now", () => {
-    for (const status of [400, 404, 413, 415, 507]) expect(previewUploadOutcome(status)).toBe("skip");
+    for (const status of [400, 404, 413, 415]) expect(previewUploadOutcome(status)).toBe("skip");
+  });
+
+  it("reports a storage limit without stopping the pass", () => {
+    expect(previewUploadOutcome(507)).toBe("full");
   });
 });

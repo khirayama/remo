@@ -1,0 +1,1071 @@
+{
+  "cases": [
+    {
+      "name": "steady clock without anchors is trusted",
+      "samples": [
+        {
+          "id": "s00",
+          "deviceStartedAt": 1793491200000,
+          "boot": "1",
+          "monoMs": 7200000
+        },
+        {
+          "id": "s01",
+          "deviceStartedAt": 1793491210400,
+          "boot": "1",
+          "monoMs": 7210000
+        },
+        {
+          "id": "s02",
+          "deviceStartedAt": 1793491219700,
+          "boot": "1",
+          "monoMs": 7220000
+        },
+        {
+          "id": "s03",
+          "deviceStartedAt": 1793491230150,
+          "boot": "1",
+          "monoMs": 7230000
+        },
+        {
+          "id": "s04",
+          "deviceStartedAt": 1793491240000,
+          "boot": "1",
+          "monoMs": 7240000
+        },
+        {
+          "id": "s05",
+          "deviceStartedAt": 1793491250400,
+          "boot": "1",
+          "monoMs": 7250000
+        },
+        {
+          "id": "s06",
+          "deviceStartedAt": 1793491259700,
+          "boot": "1",
+          "monoMs": 7260000
+        },
+        {
+          "id": "s07",
+          "deviceStartedAt": 1793491270150,
+          "boot": "1",
+          "monoMs": 7270000
+        },
+        {
+          "id": "s08",
+          "deviceStartedAt": 1793491280000,
+          "boot": "1",
+          "monoMs": 7280000
+        },
+        {
+          "id": "s09",
+          "deviceStartedAt": 1793491290400,
+          "boot": "1",
+          "monoMs": 7290000
+        },
+        {
+          "id": "s10",
+          "deviceStartedAt": 1793491299700,
+          "boot": "1",
+          "monoMs": 7300000
+        },
+        {
+          "id": "s11",
+          "deviceStartedAt": 1793491310150,
+          "boot": "1",
+          "monoMs": 7310000
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "name": "clock set back one hour and restored, no anchors",
+      "samples": [
+        {
+          "id": "b00",
+          "deviceStartedAt": 1793491200000,
+          "boot": "1",
+          "monoMs": 7200000
+        },
+        {
+          "id": "b01",
+          "deviceStartedAt": 1793491260000,
+          "boot": "1",
+          "monoMs": 7260000
+        },
+        {
+          "id": "b02",
+          "deviceStartedAt": 1793491320000,
+          "boot": "1",
+          "monoMs": 7320000
+        },
+        {
+          "id": "b03",
+          "deviceStartedAt": 1793491380000,
+          "boot": "1",
+          "monoMs": 7380000
+        },
+        {
+          "id": "b04",
+          "deviceStartedAt": 1793491440000,
+          "boot": "1",
+          "monoMs": 7440000
+        },
+        {
+          "id": "b05",
+          "deviceStartedAt": 1793491500000,
+          "boot": "1",
+          "monoMs": 7500000
+        },
+        {
+          "id": "b06",
+          "deviceStartedAt": 1793491560000,
+          "boot": "1",
+          "monoMs": 7560000
+        },
+        {
+          "id": "b07",
+          "deviceStartedAt": 1793491620000,
+          "boot": "1",
+          "monoMs": 7620000
+        },
+        {
+          "id": "b08",
+          "deviceStartedAt": 1793491680000,
+          "boot": "1",
+          "monoMs": 7680000
+        },
+        {
+          "id": "b09",
+          "deviceStartedAt": 1793491740000,
+          "boot": "1",
+          "monoMs": 7740000
+        },
+        {
+          "id": "b10",
+          "deviceStartedAt": 1793491800000,
+          "boot": "1",
+          "monoMs": 7800000
+        },
+        {
+          "id": "b11",
+          "deviceStartedAt": 1793491860000,
+          "boot": "1",
+          "monoMs": 7860000
+        },
+        {
+          "id": "b12",
+          "deviceStartedAt": 1793491920000,
+          "boot": "1",
+          "monoMs": 7920000
+        },
+        {
+          "id": "b13",
+          "deviceStartedAt": 1793491980000,
+          "boot": "1",
+          "monoMs": 7980000
+        },
+        {
+          "id": "b14",
+          "deviceStartedAt": 1793492040000,
+          "boot": "1",
+          "monoMs": 8040000
+        },
+        {
+          "id": "b15",
+          "deviceStartedAt": 1793492100000,
+          "boot": "1",
+          "monoMs": 8100000
+        },
+        {
+          "id": "b16",
+          "deviceStartedAt": 1793492160000,
+          "boot": "1",
+          "monoMs": 8160000
+        },
+        {
+          "id": "b17",
+          "deviceStartedAt": 1793492220000,
+          "boot": "1",
+          "monoMs": 8220000
+        },
+        {
+          "id": "b18",
+          "deviceStartedAt": 1793492280000,
+          "boot": "1",
+          "monoMs": 8280000
+        },
+        {
+          "id": "b19",
+          "deviceStartedAt": 1793492340000,
+          "boot": "1",
+          "monoMs": 8340000
+        },
+        {
+          "id": "b20",
+          "deviceStartedAt": 1793488800000,
+          "boot": "1",
+          "monoMs": 8400000
+        },
+        {
+          "id": "b21",
+          "deviceStartedAt": 1793488860000,
+          "boot": "1",
+          "monoMs": 8460000
+        },
+        {
+          "id": "b22",
+          "deviceStartedAt": 1793488920000,
+          "boot": "1",
+          "monoMs": 8520000
+        },
+        {
+          "id": "b23",
+          "deviceStartedAt": 1793488980000,
+          "boot": "1",
+          "monoMs": 8580000
+        },
+        {
+          "id": "b24",
+          "deviceStartedAt": 1793489040000,
+          "boot": "1",
+          "monoMs": 8640000
+        },
+        {
+          "id": "b25",
+          "deviceStartedAt": 1793489100000,
+          "boot": "1",
+          "monoMs": 8700000
+        },
+        {
+          "id": "b26",
+          "deviceStartedAt": 1793489160000,
+          "boot": "1",
+          "monoMs": 8760000
+        },
+        {
+          "id": "b27",
+          "deviceStartedAt": 1793489220000,
+          "boot": "1",
+          "monoMs": 8820000
+        },
+        {
+          "id": "b28",
+          "deviceStartedAt": 1793489280000,
+          "boot": "1",
+          "monoMs": 8880000
+        },
+        {
+          "id": "b29",
+          "deviceStartedAt": 1793489340000,
+          "boot": "1",
+          "monoMs": 8940000
+        },
+        {
+          "id": "b30",
+          "deviceStartedAt": 1793493000000,
+          "boot": "1",
+          "monoMs": 9000000
+        },
+        {
+          "id": "b31",
+          "deviceStartedAt": 1793493060000,
+          "boot": "1",
+          "monoMs": 9060000
+        },
+        {
+          "id": "b32",
+          "deviceStartedAt": 1793493120000,
+          "boot": "1",
+          "monoMs": 9120000
+        },
+        {
+          "id": "b33",
+          "deviceStartedAt": 1793493180000,
+          "boot": "1",
+          "monoMs": 9180000
+        },
+        {
+          "id": "b34",
+          "deviceStartedAt": 1793493240000,
+          "boot": "1",
+          "monoMs": 9240000
+        },
+        {
+          "id": "b35",
+          "deviceStartedAt": 1793493300000,
+          "boot": "1",
+          "monoMs": 9300000
+        },
+        {
+          "id": "b36",
+          "deviceStartedAt": 1793493360000,
+          "boot": "1",
+          "monoMs": 9360000
+        },
+        {
+          "id": "b37",
+          "deviceStartedAt": 1793493420000,
+          "boot": "1",
+          "monoMs": 9420000
+        },
+        {
+          "id": "b38",
+          "deviceStartedAt": 1793493480000,
+          "boot": "1",
+          "monoMs": 9480000
+        },
+        {
+          "id": "b39",
+          "deviceStartedAt": 1793493540000,
+          "boot": "1",
+          "monoMs": 9540000
+        },
+        {
+          "id": "b40",
+          "deviceStartedAt": 1793493600000,
+          "boot": "1",
+          "monoMs": 9600000
+        },
+        {
+          "id": "b41",
+          "deviceStartedAt": 1793493660000,
+          "boot": "1",
+          "monoMs": 9660000
+        },
+        {
+          "id": "b42",
+          "deviceStartedAt": 1793493720000,
+          "boot": "1",
+          "monoMs": 9720000
+        },
+        {
+          "id": "b43",
+          "deviceStartedAt": 1793493780000,
+          "boot": "1",
+          "monoMs": 9780000
+        },
+        {
+          "id": "b44",
+          "deviceStartedAt": 1793493840000,
+          "boot": "1",
+          "monoMs": 9840000
+        },
+        {
+          "id": "b45",
+          "deviceStartedAt": 1793493900000,
+          "boot": "1",
+          "monoMs": 9900000
+        },
+        {
+          "id": "b46",
+          "deviceStartedAt": 1793493960000,
+          "boot": "1",
+          "monoMs": 9960000
+        },
+        {
+          "id": "b47",
+          "deviceStartedAt": 1793494020000,
+          "boot": "1",
+          "monoMs": 10020000
+        },
+        {
+          "id": "b48",
+          "deviceStartedAt": 1793494080000,
+          "boot": "1",
+          "monoMs": 10080000
+        },
+        {
+          "id": "b49",
+          "deviceStartedAt": 1793494140000,
+          "boot": "1",
+          "monoMs": 10140000
+        },
+        {
+          "id": "b50",
+          "deviceStartedAt": 1793494200000,
+          "boot": "1",
+          "monoMs": 10200000
+        },
+        {
+          "id": "b51",
+          "deviceStartedAt": 1793494260000,
+          "boot": "1",
+          "monoMs": 10260000
+        },
+        {
+          "id": "b52",
+          "deviceStartedAt": 1793494320000,
+          "boot": "1",
+          "monoMs": 10320000
+        },
+        {
+          "id": "b53",
+          "deviceStartedAt": 1793494380000,
+          "boot": "1",
+          "monoMs": 10380000
+        },
+        {
+          "id": "b54",
+          "deviceStartedAt": 1793494440000,
+          "boot": "1",
+          "monoMs": 10440000
+        },
+        {
+          "id": "b55",
+          "deviceStartedAt": 1793494500000,
+          "boot": "1",
+          "monoMs": 10500000
+        },
+        {
+          "id": "b56",
+          "deviceStartedAt": 1793494560000,
+          "boot": "1",
+          "monoMs": 10560000
+        },
+        {
+          "id": "b57",
+          "deviceStartedAt": 1793494620000,
+          "boot": "1",
+          "monoMs": 10620000
+        },
+        {
+          "id": "b58",
+          "deviceStartedAt": 1793494680000,
+          "boot": "1",
+          "monoMs": 10680000
+        },
+        {
+          "id": "b59",
+          "deviceStartedAt": 1793494740000,
+          "boot": "1",
+          "monoMs": 10740000
+        },
+        {
+          "id": "b60",
+          "deviceStartedAt": 1793494800000,
+          "boot": "1",
+          "monoMs": 10800000
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "name": "clock set forward two days and never restored, anchor before the jump",
+      "samples": [
+        {
+          "id": "f00",
+          "deviceStartedAt": 1793491200000,
+          "boot": "1",
+          "monoMs": 7200000
+        },
+        {
+          "id": "f01",
+          "deviceStartedAt": 1793491260000,
+          "boot": "1",
+          "monoMs": 7260000
+        },
+        {
+          "id": "f02",
+          "deviceStartedAt": 1793491320000,
+          "boot": "1",
+          "monoMs": 7320000
+        },
+        {
+          "id": "f03",
+          "deviceStartedAt": 1793491380000,
+          "boot": "1",
+          "monoMs": 7380000
+        },
+        {
+          "id": "f04",
+          "deviceStartedAt": 1793491440000,
+          "boot": "1",
+          "monoMs": 7440000
+        },
+        {
+          "id": "f05",
+          "deviceStartedAt": 1793491500000,
+          "boot": "1",
+          "monoMs": 7500000
+        },
+        {
+          "id": "f06",
+          "deviceStartedAt": 1793491560000,
+          "boot": "1",
+          "monoMs": 7560000
+        },
+        {
+          "id": "f07",
+          "deviceStartedAt": 1793491620000,
+          "boot": "1",
+          "monoMs": 7620000
+        },
+        {
+          "id": "f08",
+          "deviceStartedAt": 1793491680000,
+          "boot": "1",
+          "monoMs": 7680000
+        },
+        {
+          "id": "f09",
+          "deviceStartedAt": 1793491740000,
+          "boot": "1",
+          "monoMs": 7740000
+        },
+        {
+          "id": "f10",
+          "deviceStartedAt": 1793664600000,
+          "boot": "1",
+          "monoMs": 7800000
+        },
+        {
+          "id": "f11",
+          "deviceStartedAt": 1793664660000,
+          "boot": "1",
+          "monoMs": 7860000
+        },
+        {
+          "id": "f12",
+          "deviceStartedAt": 1793664720000,
+          "boot": "1",
+          "monoMs": 7920000
+        },
+        {
+          "id": "f13",
+          "deviceStartedAt": 1793664780000,
+          "boot": "1",
+          "monoMs": 7980000
+        },
+        {
+          "id": "f14",
+          "deviceStartedAt": 1793664840000,
+          "boot": "1",
+          "monoMs": 8040000
+        },
+        {
+          "id": "f15",
+          "deviceStartedAt": 1793664900000,
+          "boot": "1",
+          "monoMs": 8100000
+        },
+        {
+          "id": "f16",
+          "deviceStartedAt": 1793664960000,
+          "boot": "1",
+          "monoMs": 8160000
+        },
+        {
+          "id": "f17",
+          "deviceStartedAt": 1793665020000,
+          "boot": "1",
+          "monoMs": 8220000
+        },
+        {
+          "id": "f18",
+          "deviceStartedAt": 1793665080000,
+          "boot": "1",
+          "monoMs": 8280000
+        },
+        {
+          "id": "f19",
+          "deviceStartedAt": 1793665140000,
+          "boot": "1",
+          "monoMs": 8340000
+        },
+        {
+          "id": "f20",
+          "deviceStartedAt": 1793665200000,
+          "boot": "1",
+          "monoMs": 8400000
+        },
+        {
+          "id": "f21",
+          "deviceStartedAt": 1793665260000,
+          "boot": "1",
+          "monoMs": 8460000
+        },
+        {
+          "id": "f22",
+          "deviceStartedAt": 1793665320000,
+          "boot": "1",
+          "monoMs": 8520000
+        },
+        {
+          "id": "f23",
+          "deviceStartedAt": 1793665380000,
+          "boot": "1",
+          "monoMs": 8580000
+        },
+        {
+          "id": "f24",
+          "deviceStartedAt": 1793665440000,
+          "boot": "1",
+          "monoMs": 8640000
+        },
+        {
+          "id": "f25",
+          "deviceStartedAt": 1793665500000,
+          "boot": "1",
+          "monoMs": 8700000
+        },
+        {
+          "id": "f26",
+          "deviceStartedAt": 1793665560000,
+          "boot": "1",
+          "monoMs": 8760000
+        },
+        {
+          "id": "f27",
+          "deviceStartedAt": 1793665620000,
+          "boot": "1",
+          "monoMs": 8820000
+        },
+        {
+          "id": "f28",
+          "deviceStartedAt": 1793665680000,
+          "boot": "1",
+          "monoMs": 8880000
+        },
+        {
+          "id": "f29",
+          "deviceStartedAt": 1793665740000,
+          "boot": "1",
+          "monoMs": 8940000
+        }
+      ],
+      "anchors": [
+        {
+          "boot": "1",
+          "monoMs": 6900000,
+          "serverMs": 1793490900000
+        }
+      ]
+    },
+    {
+      "name": "anchored differences under the threshold leave the device time",
+      "samples": [
+        {
+          "id": "d00",
+          "deviceStartedAt": 1793491230000,
+          "boot": "1",
+          "monoMs": 7200000
+        },
+        {
+          "id": "d01",
+          "deviceStartedAt": 1793491290000,
+          "boot": "1",
+          "monoMs": 7260000
+        },
+        {
+          "id": "d02",
+          "deviceStartedAt": 1793491350000,
+          "boot": "1",
+          "monoMs": 7320000
+        },
+        {
+          "id": "d03",
+          "deviceStartedAt": 1793491410000,
+          "boot": "1",
+          "monoMs": 7380000
+        },
+        {
+          "id": "d04",
+          "deviceStartedAt": 1793491470000,
+          "boot": "1",
+          "monoMs": 7440000
+        },
+        {
+          "id": "d05",
+          "deviceStartedAt": 1793491530000,
+          "boot": "1",
+          "monoMs": 7500000
+        }
+      ],
+      "anchors": [
+        {
+          "boot": "1",
+          "monoMs": 7380000,
+          "serverMs": 1793491380000
+        }
+      ]
+    },
+    {
+      "name": "device clock ten minutes slow for the whole boot, anchored",
+      "samples": [
+        {
+          "id": "w00",
+          "deviceStartedAt": 1793490600000,
+          "boot": "1",
+          "monoMs": 7200000
+        },
+        {
+          "id": "w01",
+          "deviceStartedAt": 1793490660000,
+          "boot": "1",
+          "monoMs": 7260000
+        },
+        {
+          "id": "w02",
+          "deviceStartedAt": 1793490720000,
+          "boot": "1",
+          "monoMs": 7320000
+        },
+        {
+          "id": "w03",
+          "deviceStartedAt": 1793490780000,
+          "boot": "1",
+          "monoMs": 7380000
+        },
+        {
+          "id": "w04",
+          "deviceStartedAt": 1793490840000,
+          "boot": "1",
+          "monoMs": 7440000
+        },
+        {
+          "id": "w05",
+          "deviceStartedAt": 1793490900000,
+          "boot": "1",
+          "monoMs": 7500000
+        }
+      ],
+      "anchors": [
+        {
+          "boot": "1",
+          "monoMs": 7800000,
+          "serverMs": 1793491800000
+        }
+      ]
+    },
+    {
+      "name": "nearest anchor wins and the later one on a tie",
+      "samples": [
+        {
+          "id": "n0",
+          "deviceStartedAt": 1793495100000,
+          "boot": "1",
+          "monoMs": 7500000
+        }
+      ],
+      "anchors": [
+        {
+          "boot": "1",
+          "monoMs": 7200000,
+          "serverMs": 1793491200000
+        },
+        {
+          "boot": "1",
+          "monoMs": 7800000,
+          "serverMs": 1793491805000
+        }
+      ]
+    },
+    {
+      "name": "two boot sessions are solved independently",
+      "samples": [
+        {
+          "id": "p00",
+          "deviceStartedAt": 1793487600000,
+          "boot": "1",
+          "monoMs": 7200000
+        },
+        {
+          "id": "p01",
+          "deviceStartedAt": 1793487660000,
+          "boot": "1",
+          "monoMs": 7260000
+        },
+        {
+          "id": "p02",
+          "deviceStartedAt": 1793487720000,
+          "boot": "1",
+          "monoMs": 7320000
+        },
+        {
+          "id": "p03",
+          "deviceStartedAt": 1793487780000,
+          "boot": "1",
+          "monoMs": 7380000
+        },
+        {
+          "id": "p04",
+          "deviceStartedAt": 1793487840000,
+          "boot": "1",
+          "monoMs": 7440000
+        },
+        {
+          "id": "q00",
+          "deviceStartedAt": 1793506200000,
+          "boot": "2",
+          "monoMs": 600000
+        },
+        {
+          "id": "q01",
+          "deviceStartedAt": 1793506260000,
+          "boot": "2",
+          "monoMs": 660000
+        },
+        {
+          "id": "q02",
+          "deviceStartedAt": 1793506320000,
+          "boot": "2",
+          "monoMs": 720000
+        },
+        {
+          "id": "q03",
+          "deviceStartedAt": 1793495580000,
+          "boot": "2",
+          "monoMs": 780000
+        },
+        {
+          "id": "q04",
+          "deviceStartedAt": 1793495640000,
+          "boot": "2",
+          "monoMs": 840000
+        },
+        {
+          "id": "q05",
+          "deviceStartedAt": 1793495700000,
+          "boot": "2",
+          "monoMs": 900000
+        },
+        {
+          "id": "q06",
+          "deviceStartedAt": 1793495760000,
+          "boot": "2",
+          "monoMs": 960000
+        },
+        {
+          "id": "q07",
+          "deviceStartedAt": 1793495820000,
+          "boot": "2",
+          "monoMs": 1020000
+        },
+        {
+          "id": "q08",
+          "deviceStartedAt": 1793495880000,
+          "boot": "2",
+          "monoMs": 1080000
+        }
+      ],
+      "anchors": [
+        {
+          "boot": "1",
+          "monoMs": 7320000,
+          "serverMs": 1793491320000
+        }
+      ]
+    },
+    {
+      "name": "equal spans and counts prefer the later segment",
+      "samples": [
+        {
+          "id": "e00",
+          "deviceStartedAt": 1793491200000,
+          "boot": "1",
+          "monoMs": 7200000
+        },
+        {
+          "id": "e01",
+          "deviceStartedAt": 1793491260000,
+          "boot": "1",
+          "monoMs": 7260000
+        },
+        {
+          "id": "e02",
+          "deviceStartedAt": 1793491320000,
+          "boot": "1",
+          "monoMs": 7320000
+        },
+        {
+          "id": "e03",
+          "deviceStartedAt": 1793491680000,
+          "boot": "1",
+          "monoMs": 7380000
+        },
+        {
+          "id": "e04",
+          "deviceStartedAt": 1793491740000,
+          "boot": "1",
+          "monoMs": 7440000
+        },
+        {
+          "id": "e05",
+          "deviceStartedAt": 1793491800000,
+          "boot": "1",
+          "monoMs": 7500000
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "name": "a single sample is trusted",
+      "samples": [
+        {
+          "id": "o0",
+          "deviceStartedAt": 1793516400000,
+          "boot": "1",
+          "monoMs": 1000
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "name": "the longer wrong segment wins without anchors (known limit)",
+      "samples": [
+        {
+          "id": "l00",
+          "deviceStartedAt": 1793491200000,
+          "boot": "1",
+          "monoMs": 7200000
+        },
+        {
+          "id": "l01",
+          "deviceStartedAt": 1793491260000,
+          "boot": "1",
+          "monoMs": 7260000
+        },
+        {
+          "id": "l02",
+          "deviceStartedAt": 1793491320000,
+          "boot": "1",
+          "monoMs": 7320000
+        },
+        {
+          "id": "l03",
+          "deviceStartedAt": 1793491380000,
+          "boot": "1",
+          "monoMs": 7380000
+        },
+        {
+          "id": "l04",
+          "deviceStartedAt": 1793487840000,
+          "boot": "1",
+          "monoMs": 7440000
+        },
+        {
+          "id": "l05",
+          "deviceStartedAt": 1793487900000,
+          "boot": "1",
+          "monoMs": 7500000
+        },
+        {
+          "id": "l06",
+          "deviceStartedAt": 1793487960000,
+          "boot": "1",
+          "monoMs": 7560000
+        },
+        {
+          "id": "l07",
+          "deviceStartedAt": 1793488020000,
+          "boot": "1",
+          "monoMs": 7620000
+        },
+        {
+          "id": "l08",
+          "deviceStartedAt": 1793488080000,
+          "boot": "1",
+          "monoMs": 7680000
+        },
+        {
+          "id": "l09",
+          "deviceStartedAt": 1793488140000,
+          "boot": "1",
+          "monoMs": 7740000
+        },
+        {
+          "id": "l10",
+          "deviceStartedAt": 1793488200000,
+          "boot": "1",
+          "monoMs": 7800000
+        },
+        {
+          "id": "l11",
+          "deviceStartedAt": 1793488260000,
+          "boot": "1",
+          "monoMs": 7860000
+        },
+        {
+          "id": "l12",
+          "deviceStartedAt": 1793488320000,
+          "boot": "1",
+          "monoMs": 7920000
+        },
+        {
+          "id": "l13",
+          "deviceStartedAt": 1793488380000,
+          "boot": "1",
+          "monoMs": 7980000
+        },
+        {
+          "id": "l14",
+          "deviceStartedAt": 1793488440000,
+          "boot": "1",
+          "monoMs": 8040000
+        },
+        {
+          "id": "l15",
+          "deviceStartedAt": 1793488500000,
+          "boot": "1",
+          "monoMs": 8100000
+        },
+        {
+          "id": "l16",
+          "deviceStartedAt": 1793488560000,
+          "boot": "1",
+          "monoMs": 8160000
+        },
+        {
+          "id": "l17",
+          "deviceStartedAt": 1793488620000,
+          "boot": "1",
+          "monoMs": 8220000
+        },
+        {
+          "id": "l18",
+          "deviceStartedAt": 1793488680000,
+          "boot": "1",
+          "monoMs": 8280000
+        },
+        {
+          "id": "l19",
+          "deviceStartedAt": 1793488740000,
+          "boot": "1",
+          "monoMs": 8340000
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "name": "anchors of another boot are not used",
+      "samples": [
+        {
+          "id": "x00",
+          "deviceStartedAt": 1793498400000,
+          "boot": "2",
+          "monoMs": 7200000
+        },
+        {
+          "id": "x01",
+          "deviceStartedAt": 1793498460000,
+          "boot": "2",
+          "monoMs": 7260000
+        },
+        {
+          "id": "x02",
+          "deviceStartedAt": 1793498520000,
+          "boot": "2",
+          "monoMs": 7320000
+        }
+      ],
+      "anchors": [
+        {
+          "boot": "1",
+          "monoMs": 0,
+          "serverMs": 1793484000000
+        }
+      ]
+    }
+  ]
+}

@@ -11,6 +11,8 @@ const MAX_NAME_LENGTH = 50;
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   return <button type="button" className="text-button copy-button" onClick={() => {
+    // The clipboard API is missing in insecure contexts; the token stays selectable.
+    if (!navigator.clipboard) return;
     void navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {});
   }} aria-label={`${label}をコピー`}><Icon name="contentCopy" size={18}/>{copied ? "コピーしました" : "コピー"}</button>;
 }
