@@ -164,7 +164,7 @@ internal fun TimelineMap(
     val routePaths = remember(routeSegments, dimmed) { routeRenderPaths(routeSegments, dimmed) }
     val stayClusters = timeline.stayClusters
     var stayLabels by remember { mutableStateOf<Map<String, StayPlaceLabel>>(emptyMap()) }
-    LaunchedEffect(stayClusters) {
+    LaunchedEffect(stayClusters, placeLabelRevision) {
         stayLabels = buildMap {
             stayClusters.forEach { stay -> resolveStayPlaceLabel(context, stay.coordinate)?.let { put(stay.id, it) } }
         }

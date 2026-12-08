@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -260,19 +263,24 @@ internal fun AllPlacesSheetContent(
     modifier: Modifier = Modifier,
     onPeriodChange: (PlacePeriod) -> Unit,
     onSelectPlace: (AllTimeStayPlace, StayPlaceLabel?) -> Unit,
+    /** Height in px of the header and summary rows, which the collapsed sheet must show whole. */
+    onPeekRowsHeight: (Int) -> Unit,
 ) {
     var labels by remember { mutableStateOf<Map<String, StayPlaceLabel>>(emptyMap()) }
+    var headerHeight by remember { mutableIntStateOf(0) }
+    var summaryHeight by remember { mutableIntStateOf(0) }
+    LaunchedEffect(headerHeight, summaryHeight) { onPeekRowsHeight(headerHeight + summaryHeight) }
     val dayCount = remember(stays) { stays.orEmpty().map { dayKey(it.startedAt) }.toSet().size }
     LazyColumn(modifier.fillMaxWidth(), state = listState, contentPadding = PaddingValues(bottom = bottomPadding)) {
         item(key = "header") {
-            Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("滞在した場所", style = MaterialTheme.typography.titleLarge, color = AppColors.ink, maxLines = 1, modifier = Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }.heightIn(min = 56.dp).padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("滞在した場所", style = MaterialTheme.typography.titleLarge, color = AppColors.ink, modifier = Modifier.weight(1f))
                 PeriodSelector(period, onPeriodChange)
             }
         }
         item(key = "summary") {
             Row(
-                Modifier.fillMaxWidth().height(46.dp).padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
+                Modifier.fillMaxWidth().onSizeChanged { summaryHeight = it.height }.heightIn(min = 46.dp).padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -320,7 +328,7 @@ internal fun AllPlacesSheetContent(
 
 @Composable
 private fun PeriodSelector(period: PlacePeriod, onChange: (PlacePeriod) -> Unit) {
-    Row(Modifier.height(32.dp).clip(CircleShape).background(AppColors.surfaceMuted).padding(2.dp)) {
+    Row(Modifier.heightIn(min = 32.dp).clip(CircleShape).background(AppColors.surfaceMuted).padding(2.dp)) {
         PlacePeriod.entries.forEach { value ->
             val selected = value == period
             Box(
@@ -340,7 +348,7 @@ private fun PeriodSelector(period: PlacePeriod, onChange: (PlacePeriod) -> Unit)
 private fun AllTimePlaceRow(place: AllTimeStayPlace, resolvedLabel: StayPlaceLabel?, selected: Boolean, onLabel: (StayPlaceLabel) -> Unit, onClick: () -> Unit) {
     val context = LocalContext.current
     // Lazily resolved, so only places scrolled into view hit the geocoder.
-    LaunchedEffect(place.id) {
+    LaunchedEffect(place.id, placeLabelRevision) {
         if (resolvedLabel == null) resolveStayPlaceLabel(context, place.coordinate)?.let(onLabel)
     }
     val label = resolvedLabel.named(place.coordinate)

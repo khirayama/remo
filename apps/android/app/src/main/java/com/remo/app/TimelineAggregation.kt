@@ -590,6 +590,19 @@ private fun displayPhotoLogsWithLocations(logs: List<LogEntry>, locations: List<
     )
 }
 
+/**
+ * Photo records whose shown location was not read from the photo: taken from
+ * the location log by the user's confirmation, or placed there for display.
+ * [displayed] is [displayPhotoLogs] of [stored], in the same order.
+ */
+fun estimatedPhotoIds(stored: List<LogEntry>, displayed: List<LogEntry>): Set<String> =
+    stored.zip(displayed).mapNotNullTo(HashSet()) { (record, shown) ->
+        shown.id.takeIf {
+            shown.source == EventSource.PHOTO && hasUsableCoordinates(shown.latitude, shown.longitude) &&
+                (shown.locationSource == PhotoLocationSource.INFERRED || shown.latitude != record.latitude || shown.longitude != record.longitude)
+        }
+    }
+
 fun correctedLogEntries(logs: List<LogEntry>): List<LogEntry> {
     val correctedById = correctedLocationLogs(logs).associateBy { it.entry.id }
     return logs.map { entry ->

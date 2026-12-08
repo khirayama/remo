@@ -89,6 +89,7 @@ private fun decodeTimelineEvent(value: JSONObject?, importedAt: Long): LogEntry?
         // Imported records must be treated as new local changes so they are
         // uploaded even when the export came from another account/device.
         updatedAt = maxOf(importedAt, updatedAt),
+        deviceStartedAt = parseTimelineTimestamp(value.opt("deviceStartedAt")),
     )
 }
 
