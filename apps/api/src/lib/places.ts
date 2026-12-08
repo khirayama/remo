@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AppContext } from "./auth";
-import { advanceSequenceStatement, groupsOf, MAX_CLIENT_CLOCK_SKEW_MS, TOMBSTONE_RETENTION_MS } from "./life-events";
+import { advanceSequenceStatement, type BatchRejection, groupsOf, MAX_CLIENT_CLOCK_SKEW_MS, rejectedId, TOMBSTONE_RETENTION_MS } from "./life-events";
 
 // Names the user gives to places they stay at ("Home", "Office"). A place is a
 // name at one or more anchors (a coordinate and a radius); clients show the
@@ -11,6 +11,11 @@ import { advanceSequenceStatement, groupsOf, MAX_CLIENT_CLOCK_SKEW_MS, TOMBSTONE
 export const placeRoutes = new Hono<AppContext>();
 
 export const MAX_PLACES = 2_000;
+// Deleted places are kept so other devices learn of the deletion, and only the
+// newest this many per account: with the live cap, GET /places then always
+// returns every live place and every kept tombstone. An evicted tombstone is
+// the oldest deletion, which a device that synced since has already applied.
+export const MAX_PLACE_TOMBSTONES = 2_000;
 const MAX_BATCH = 200;
 // D1 allows 100 bound parameters per statement.
 const ID_LOOKUP_SIZE = 90;
@@ -62,18 +67,19 @@ export function normalizeAnchors(value: unknown): PlaceAnchor[] | undefined {
   });
 }
 
-export function normalizePlace(input: unknown, now = Date.now()): Place | undefined {
-  if (typeof input !== "object" || input === null) return undefined;
+export function normalizePlace(input: unknown, now = Date.now()): { data?: Place; error?: string } {
+  if (typeof input !== "object" || input === null) return { error: "must be an object" };
   const raw = input as Record<string, unknown>;
   const id = typeof raw.id === "string" ? raw.id.trim() : "";
   const deleted = raw.deleted === true;
   const name = typeof raw.name === "string" ? raw.name.trim().slice(0, MAX_PLACE_NAME_LENGTH) : "";
-  if (!id || id.length > MAX_ID_LENGTH || !finite(raw.updatedAt)) return undefined;
-  if (!isLatitude(raw.latitude) || !isLongitude(raw.longitude)) return undefined;
-  if (!deleted && !name) return undefined;
+  if (!id || id.length > MAX_ID_LENGTH) return { error: `id must be 1-${MAX_ID_LENGTH} characters` };
+  if (!finite(raw.updatedAt)) return { error: "updatedAt must be a number" };
+  if (!isLatitude(raw.latitude) || !isLongitude(raw.longitude)) return { error: "latitude and longitude must be a valid coordinate" };
+  if (!deleted && !name) return { error: "name is required" };
   const mergedInto = typeof raw.mergedInto === "string" ? raw.mergedInto.trim() : "";
   const anchors = normalizeAnchors(raw.anchors);
-  return {
+  return { data: {
     id,
     name,
     latitude: raw.latitude,
@@ -83,7 +89,7 @@ export function normalizePlace(input: unknown, now = Date.now()): Place | undefi
     ...(deleted && mergedInto && mergedInto.length <= MAX_ID_LENGTH && mergedInto !== id ? { mergedInto } : {}),
     updatedAt: Math.min(Math.round(raw.updatedAt), now + MAX_CLIENT_CLOCK_SKEW_MS),
     deleted,
-  };
+  } };
 }
 
 export const PLACE_COLUMNS = "id, name, latitude, longitude, radius_meters, anchors, merged_into, updated_at, deleted";
@@ -113,11 +119,15 @@ export function placeFromRow(row: Record<string, unknown>): Place {
 }
 
 export async function readPlaces(db: D1Database, userId: string): Promise<Place[]> {
-  // Tombstones (deleted places) are listed until they are purged, so the limit
-  // has to leave room for them: with only MAX_PLACES rows a full account could
-  // push its own live places out of the list.
-  const { results } = await db.prepare(`SELECT ${PLACE_COLUMNS} FROM place WHERE user_id = ?1 ORDER BY id LIMIT ?2`)
-    .bind(userId, MAX_PLACES * 2).all<Record<string, unknown>>();
+  // Live places are bounded by the write-time limit and are never cut here.
+  // Tombstones are bounded by eviction; reading only the newest still holds an
+  // account written before the cap until its next deletion evicts the rest.
+  const { results } = await db.prepare(
+    `SELECT ${PLACE_COLUMNS} FROM place WHERE user_id = ?1 AND deleted = 0
+     UNION ALL
+     SELECT * FROM (SELECT ${PLACE_COLUMNS} FROM place WHERE user_id = ?1 AND deleted = 1 ORDER BY updated_at DESC, id LIMIT ?2)
+     ORDER BY deleted, id`,
+  ).bind(userId, MAX_PLACE_TOMBSTONES).all<Record<string, unknown>>();
   return results.map(placeFromRow);
 }
 
@@ -127,24 +137,55 @@ export class PlaceLimitError extends Error {}
  * Writes places, each only when it is newer than the stored copy. Fields a
  * client did not send keep their stored value; deleting a place erases its
  * name, coordinate, radius and anchors.
+ *
+ * With `serverClock` (edits made on the server, the MCP tools) every write
+ * applies and takes an updated_at above the stored one, decided in the same
+ * statement: two edits computed from the same read cannot tie, and the one
+ * that commits later wins.
  */
-export async function writePlaces(db: D1Database, userId: string, places: Place[]): Promise<void> {
+export async function writePlaces(db: D1Database, userId: string, places: Place[], { serverClock = false } = {}): Promise<void> {
   if (!places.length) return;
-  // Updating a stored place and writing a tombstone take no capacity of the
-  // live places, so only ids that do not exist yet count towards the limit.
+  // Capacity follows what the statements below will actually do. Updating a
+  // live place and writing a tombstone take no slot; a new place or one that
+  // comes back from a tombstone takes one, and deleting a live place in the
+  // same batch gives one back. A write older than the stored row changes
+  // nothing, so it takes and frees nothing either.
   const ids = [...new Set(places.map((place) => place.id))];
-  const stored = new Set<string>();
+  const stored = new Map<string, { deleted: boolean; updatedAt: number }>();
   for (const group of groupsOf(ids, ID_LOOKUP_SIZE)) {
     const { results } = await db.prepare(
-      `SELECT id FROM place WHERE user_id = ?1 AND id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
-    ).bind(userId, ...group).all<{ id: string }>();
-    results.forEach((row) => stored.add(row.id));
+      `SELECT id, deleted, updated_at FROM place
+       WHERE user_id = ?1 AND id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
+    ).bind(userId, ...group).all<{ id: string; deleted: number; updated_at: number }>();
+    results.forEach((row) => stored.set(row.id, { deleted: row.deleted === 1, updatedAt: Number(row.updated_at) }));
   }
-  const added = new Set(places.filter((place) => !place.deleted && !stored.has(place.id)).map((place) => place.id)).size;
-  if (added > 0) {
+  // A batch can name an id twice; only its final state takes capacity. The
+  // SQL uses a strict `>` against the stored row, so the first write wins a
+  // timestamp tie.
+  const effective = new Map<string, Place>();
+  for (const place of places) {
+    const previous = effective.get(place.id);
+    if (!previous || serverClock || place.updatedAt > previous.updatedAt) effective.set(place.id, place);
+  }
+  const added = new Set<string>();
+  const freed = new Set<string>();
+  for (const place of effective.values()) {
+    const current = stored.get(place.id);
+    if (!current) {
+      if (!place.deleted) added.add(place.id);
+      continue;
+    }
+    if (!serverClock && place.updatedAt <= current.updatedAt) continue;
+    if (place.deleted) {
+      if (!current.deleted) freed.add(place.id);
+    } else if (current.deleted) {
+      added.add(place.id);
+    }
+  }
+  if (added.size > 0) {
     const live = await db.prepare("SELECT COUNT(*) AS count FROM place WHERE user_id = ?1 AND deleted = 0")
       .bind(userId).first<{ count: number }>();
-    if ((live?.count ?? 0) + added > MAX_PLACES) throw new PlaceLimitError("The place limit has been reached");
+    if ((live?.count ?? 0) - freed.size + added.size > MAX_PLACES) throw new PlaceLimitError("The place limit has been reached");
   }
   await db.batch([
     // Places have no updated_at from the sequence (the client clock decides
@@ -159,8 +200,9 @@ export async function writePlaces(db: D1Database, userId: string, places: Place[
          radius_meters = CASE WHEN excluded.deleted = 1 THEN NULL ELSE COALESCE(excluded.radius_meters, place.radius_meters) END,
          anchors = CASE WHEN excluded.deleted = 1 THEN NULL ELSE COALESCE(excluded.anchors, place.anchors) END,
          merged_into = excluded.merged_into,
-         updated_at = excluded.updated_at, deleted = excluded.deleted
-       WHERE excluded.updated_at > place.updated_at`,
+         updated_at = ${serverClock ? "MAX(place.updated_at + 1, excluded.updated_at)" : "excluded.updated_at"},
+         deleted = excluded.deleted
+       WHERE ${serverClock ? "1" : "excluded.updated_at > place.updated_at"}`,
     ).bind(
       userId,
       place.id,
@@ -174,6 +216,11 @@ export async function writePlaces(db: D1Database, userId: string, places: Place[
       place.updatedAt,
       place.deleted ? 1 : 0,
     )),
+    ...(places.some((place) => place.deleted) ? [db.prepare(
+      `DELETE FROM place WHERE user_id = ?1 AND deleted = 1 AND id IN (
+         SELECT id FROM place WHERE user_id = ?1 AND deleted = 1 ORDER BY updated_at DESC, id LIMIT -1 OFFSET ?2
+       )`,
+    ).bind(userId, MAX_PLACE_TOMBSTONES)] : []),
   ]);
 }
 
@@ -208,15 +255,24 @@ placeRoutes.put("/places", async (c) => {
     return c.json({ error: { code: "invalid_places", message: `places must contain 1-${MAX_BATCH} items` } }, 400);
   }
   const now = Date.now();
-  const places = raw.flatMap((item) => normalizePlace(item, now) ?? []);
-  if (!places.length) return c.json({ data: { accepted: 0 } });
-  try {
-    await writePlaces(c.env.DB, c.get("user").id, places);
-  } catch (error) {
-    if (error instanceof PlaceLimitError) {
-      return c.json({ error: { code: "storage_limit", message: error.message } }, 507);
+  // Invalid items are reported, like /events/batch does, so a client can stop
+  // resending them; the valid ones are still written.
+  const places: Place[] = [];
+  const rejected: BatchRejection[] = [];
+  raw.forEach((item, index) => {
+    const parsed = normalizePlace(item, now);
+    if (parsed.data) places.push(parsed.data);
+    else rejected.push({ kind: "place", index, id: rejectedId(item), message: parsed.error ?? "invalid" });
+  });
+  if (places.length) {
+    try {
+      await writePlaces(c.env.DB, c.get("user").id, places);
+    } catch (error) {
+      if (error instanceof PlaceLimitError) {
+        return c.json({ error: { code: "storage_limit", message: error.message } }, 507);
+      }
+      throw error;
     }
-    throw error;
   }
-  return c.json({ data: { accepted: places.length } });
+  return c.json({ data: { accepted: places.length, ...(rejected.length ? { rejected } : {}) } });
 });
