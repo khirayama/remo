@@ -9,6 +9,7 @@ declare module "@remo/timeline-map" {
   export type LifeEvent = {
     id: string;
     startedAt: string;
+    deviceStartedAt?: string;
     latitude?: number;
     longitude?: number;
     originalLatitude?: number;

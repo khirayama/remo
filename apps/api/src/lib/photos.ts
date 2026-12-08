@@ -16,6 +16,43 @@ function key(userId: string, eventId: string, digest: string) {
   return `${userId}/${eventId}/${digest}.jpg`;
 }
 
+/**
+ * Queues an R2 prefix (or a single key) for purgePhotoCleanup, which never
+ * removes an image that photo_preview lists. With `before` it also keeps
+ * objects uploaded since that time, which covers an image uploaded again but
+ * not yet recorded; null sets no time bound. A request for a prefix already
+ * queued widens it and restarts its scan.
+ */
+export function queuePhotoCleanup(db: D1Database, prefix: string, before: number | null): D1PreparedStatement {
+  return db.prepare(
+    `INSERT INTO photo_cleanup (prefix, before_ms) VALUES (?1, ?2)
+     ON CONFLICT(prefix) DO UPDATE SET
+       before_ms = CASE WHEN excluded.before_ms IS NULL OR photo_cleanup.before_ms IS NULL THEN NULL
+         ELSE MAX(photo_cleanup.before_ms, excluded.before_ms) END,
+       start_after = NULL`,
+  ).bind(prefix, before);
+}
+
+// Both statements run in one batch. The first adds rows only while the account
+// and the record are under their limits, and the second adds what the first
+// inserted (changes()) to the counter, so concurrent uploads cannot both pass
+// a check made before either was counted.
+function recordPreviews(db: D1Database, userId: string, eventId: string, digests: string[]): D1PreparedStatement[] {
+  return [
+    db.prepare(
+      `INSERT OR IGNORE INTO photo_preview (user_id, event_id, digest)
+       SELECT ?1, ?2, value FROM json_each(?3)
+       LIMIT MAX(0, MIN(
+         ?4 - COALESCE((SELECT preview_count FROM user_sync_state WHERE user_id = ?1), 0),
+         ?5 - (SELECT COUNT(*) FROM photo_preview WHERE user_id = ?1 AND event_id = ?2)))`,
+    ).bind(userId, eventId, JSON.stringify(digests), MAX_PREVIEWS_PER_USER, MAX_PREVIEWS_PER_EVENT),
+    db.prepare(
+      `INSERT INTO user_sync_state (user_id, preview_count) VALUES (?1, changes())
+       ON CONFLICT(user_id) DO UPDATE SET preview_count = preview_count + excluded.preview_count`,
+    ).bind(userId),
+  ];
+}
+
 async function photoEvent(c: Context<AppContext>, eventId: string) {
   if (!idPattern.test(eventId)) return false;
   const row = await c.env.DB.prepare(
@@ -35,25 +72,29 @@ photoRoutes.get("/photos/:eventId", async (c) => {
 
   // Images uploaded before photo_preview existed: list R2 once and record them.
   const prefix = `${userId}/${eventId}/`;
+  // An image the cleanup job is about to remove must not be listed again.
+  const { results: cleanup } = await c.env.DB.prepare(
+    `SELECT prefix, before_ms FROM photo_cleanup
+     WHERE before_ms IS NOT NULL AND (prefix IN (?1, ?2) OR (prefix > ?2 AND prefix < ?3))`,
+  ).bind(`${userId}/`, prefix, `${userId}/${eventId}0`).all<{ prefix: string; before_ms: number }>();
+  const queued = (object: R2Object) => cleanup.some((row) =>
+    object.key.startsWith(row.prefix) && object.uploaded.getTime() < row.before_ms);
   const photos: string[] = [];
   let cursor: string | undefined;
   do {
     const page = await c.env.PHOTO_PREVIEWS.list({ prefix, cursor, limit: 1000 });
-    photos.push(...page.objects.map((object) => object.key.slice(prefix.length, -4)).filter((digest) => digestPattern.test(digest)));
+    photos.push(...page.objects.filter((object) => !queued(object))
+      .map((object) => object.key.slice(prefix.length, -4)).filter((digest) => digestPattern.test(digest)));
     cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor && photos.length < 1000);
-  if (photos.length) {
-    await c.env.DB.batch([
-      ...photos.map((digest) => c.env.DB.prepare(
-        "INSERT OR IGNORE INTO photo_preview(user_id, event_id, digest) VALUES (?1, ?2, ?3)",
-      ).bind(userId, eventId, digest)),
-      c.env.DB.prepare(
-        `INSERT INTO user_sync_state (user_id, preview_count) VALUES (?1, ?2)
-         ON CONFLICT(user_id) DO UPDATE SET preview_count = preview_count + ?2`,
-      ).bind(userId, photos.length),
-    ]);
-  }
-  return c.json({ data: photos.sort() });
+  } while (cursor && photos.length < MAX_PREVIEWS_PER_EVENT);
+  if (!photos.length) return c.json({ data: [] });
+  const [inserted] = await c.env.DB.batch(recordPreviews(c.env.DB, userId, eventId, photos.slice(0, MAX_PREVIEWS_PER_EVENT)));
+  if ((inserted?.meta.changes ?? 0) === photos.length) return c.json({ data: photos.sort() });
+  // The limits left room for only some of them.
+  const { results: recorded } = await c.env.DB.prepare(
+    "SELECT digest FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 ORDER BY digest LIMIT 1000",
+  ).bind(userId, eventId).all<{ digest: string }>();
+  return c.json({ data: recorded.map((row) => row.digest) });
 });
 
 photoRoutes.get("/photos/:eventId/:digest", async (c) => {
@@ -110,23 +151,33 @@ photoRoutes.put("/photos/:eventId/:digest", async (c) => {
   if ((usage?.total ?? 0) >= MAX_PREVIEWS_PER_USER || (usage?.event_total ?? 0) >= MAX_PREVIEWS_PER_EVENT) {
     return c.json({ error: { code: "storage_limit", message: "The photo preview limit has been reached" } }, 507);
   }
-  await c.env.PHOTO_PREVIEWS.put(key(userId, eventId, digest), bytes, { httpMetadata: { contentType: "image/jpeg" } });
-  await c.env.DB.batch([
+  const objectKey = key(userId, eventId, digest);
+  const object = await c.env.PHOTO_PREVIEWS.put(objectKey, bytes, { httpMetadata: { contentType: "image/jpeg" } });
+  // R2's own upload time, so only this copy (and none uploaded later) is removed.
+  const uploadedAt = object?.uploaded.getTime() ?? Date.now();
+  // The check above only saves an R2 write; the limits hold in recordPreviews.
+  // An image it turns away is queued for removal, unless another request
+  // recorded the same one meanwhile.
+  const notRecorded = "NOT EXISTS (SELECT 1 FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 AND digest = ?3)";
+  const [inserted] = await c.env.DB.batch([
+    ...recordPreviews(c.env.DB, userId, eventId, [digest]),
     c.env.DB.prepare(
-      `INSERT INTO user_sync_state (user_id, preview_count) VALUES (?1, 1)
-       ON CONFLICT(user_id) DO UPDATE SET preview_count = preview_count + 1
-       WHERE NOT EXISTS (SELECT 1 FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 AND digest = ?3)`,
-    ).bind(userId, eventId, digest),
-    c.env.DB.prepare("INSERT OR IGNORE INTO photo_preview(user_id, event_id, digest) VALUES (?1, ?2, ?3)")
-      .bind(userId, eventId, digest),
+      `INSERT INTO photo_cleanup (prefix, before_ms) SELECT ?4, ?5 WHERE ${notRecorded}
+       ON CONFLICT(prefix) DO UPDATE SET before_ms = MAX(photo_cleanup.before_ms, excluded.before_ms), start_after = NULL`,
+    ).bind(userId, eventId, digest, objectKey, uploadedAt + 1),
   ]);
-  return c.body(null, 204);
+  if (inserted?.meta.changes) return c.body(null, 204);
+  const stored = await c.env.DB.prepare(`SELECT ${notRecorded} AS missing`).bind(userId, eventId, digest).first<{ missing: number }>();
+  if (!stored?.missing) return c.body(null, 204);
+  return c.json({ error: { code: "storage_limit", message: "The photo preview limit has been reached" } }, 507);
 });
 
 // The device that owns a record sends the previews of the photos it still
 // contains. Every other preview of the record belongs to a photo that was
-// deleted from the library or moved to another record, and is removed here
-// from the list and from R2, so a deleted photo does not stay in the backup.
+// deleted from the library or moved to another record: it is removed here from
+// the list and queued for the cleanup job to remove from R2, so a deleted photo
+// does not stay in the backup. Deleting from R2 in this request could remove an
+// image another request is uploading and recording again at the same moment.
 photoRoutes.put("/photos/:eventId", async (c) => {
   const eventId = c.req.param("eventId");
   if (!await photoEvent(c, eventId)) return c.json({ error: { code: "not_found" } }, 404);
@@ -142,11 +193,13 @@ photoRoutes.put("/photos/:eventId", async (c) => {
     "SELECT digest FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 ORDER BY digest LIMIT ?3",
   ).bind(userId, eventId, MAX_PREVIEWS_PER_EVENT + 1).all<{ digest: string }>();
   const stale = results.map((row) => row.digest).filter((digest) => !keep.has(digest));
+  const removedAt = Date.now();
   for (let index = 0; index < stale.length; index += 50) {
     const group = stale.slice(index, index + 50);
     const placeholders = group.map((_, offset) => `?${offset + 3}`).join(", ");
-    // The rows go first: once they are gone the images are no longer listed,
-    // and an R2 failure leaves only unreferenced objects.
+    // The rows go first: once they are gone the images are no longer listed.
+    // The record is queued in the same transaction, once for all its dropped
+    // images: the cleanup job keeps every image photo_preview still lists.
     await c.env.DB.batch([
       c.env.DB.prepare(
         `UPDATE user_sync_state SET preview_count = MAX(0, preview_count
@@ -155,36 +208,82 @@ photoRoutes.put("/photos/:eventId", async (c) => {
       ).bind(userId, eventId, ...group),
       c.env.DB.prepare(`DELETE FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 AND digest IN (${placeholders})`)
         .bind(userId, eventId, ...group),
+      queuePhotoCleanup(c.env.DB, `${userId}/${eventId}/`, removedAt),
     ]);
-    await c.env.PHOTO_PREVIEWS.delete(group.map((digest) => key(userId, eventId, digest)));
   }
   return c.json({ data: { removed: stale.length } });
 });
 
-// Prefixes handled per scheduled run. The job runs hourly, so a large deletion
-// is cleared within a day instead of accumulating.
+// Prefixes handled per scheduled run, and R2 list pages per prefix. The job
+// runs hourly, so a large deletion is cleared within a day instead of
+// accumulating; a prefix with more objects resumes after its last key.
 const CLEANUP_PREFIXES_PER_RUN = 100;
+const CLEANUP_PAGES_PER_PREFIX = 10;
+
+type CleanupRow = { prefix: string; before_ms: number | null; start_after: string | null };
+
+const objectKeyPattern = /^([^/]+)\/([^/]+)\/([a-f0-9]{64})\.jpg$/;
+
+/**
+ * The keys among [keys] whose (user, event, digest) photo_preview lists. The
+ * same image can be uploaded and recorded again after it was queued, and the
+ * Worker's clock against R2's upload time cannot tell that reliably.
+ */
+async function recordedKeys(db: D1Database, keys: string[]): Promise<Set<string>> {
+  const parts = keys.flatMap((objectKey) => {
+    const match = objectKeyPattern.exec(objectKey);
+    return match ? [[match[1], match[2], match[3]]] : [];
+  });
+  if (!parts.length) return new Set();
+  // CROSS JOIN keeps the listed keys as the outer loop: one index lookup each.
+  const { results } = await db.prepare(
+    `SELECT p.user_id, p.event_id, p.digest FROM json_each(?1) AS item CROSS JOIN photo_preview AS p
+       ON p.user_id = json_extract(item.value, '$[0]') AND p.event_id = json_extract(item.value, '$[1]')
+         AND p.digest = json_extract(item.value, '$[2]')`,
+  ).bind(JSON.stringify(parts)).all<{ user_id: string; event_id: string; digest: string }>();
+  return new Set(results.map((row) => key(row.user_id, row.event_id, row.digest)));
+}
 
 export async function purgePhotoCleanup(db: D1Database, bucket: R2Bucket): Promise<number> {
-  const { results } = await db.prepare("SELECT prefix FROM photo_cleanup LIMIT ?1")
-    .bind(CLEANUP_PREFIXES_PER_RUN).all<{ prefix: string }>();
-  for (const { prefix } of results) {
+  const { results } = await db.prepare("SELECT prefix, before_ms, start_after FROM photo_cleanup LIMIT ?1")
+    .bind(CLEANUP_PREFIXES_PER_RUN).all<CleanupRow>();
+  for (const { prefix, before_ms: before, start_after: startAfter } of results) {
+    // Only the request that was read is finished or advanced here: one queued
+    // for the same prefix meanwhile (a later deletion) changed before_ms.
+    const finish = () => db.prepare("DELETE FROM photo_cleanup WHERE prefix = ?1 AND before_ms IS ?2").bind(prefix, before).run();
     const parts = prefix.split("/");
-    if (parts.length === 3 && parts[1]) {
+    if (before === null && parts.length === 3 && parts[1]) {
       const active = await db.prepare("SELECT 1 FROM life_event WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NULL")
         .bind(parts[0], parts[1]).first();
       if (active) {
-        await db.prepare("DELETE FROM photo_cleanup WHERE prefix = ?1").bind(prefix).run();
+        await finish();
         continue;
       }
     }
-    for (let pageNumber = 0; pageNumber < 10; pageNumber += 1) {
-      const page = await bucket.list({ prefix, limit: 1000 });
-      if (page.objects.length) await bucket.delete(page.objects.map((item) => item.key));
+    let cursor: string | undefined;
+    let lastKey: string | undefined;
+    let done = false;
+    for (let pageNumber = 0; pageNumber < CLEANUP_PAGES_PER_PREFIX; pageNumber += 1) {
+      const page = await bucket.list({
+        prefix,
+        limit: 1000,
+        ...(cursor ? { cursor } : startAfter ? { startAfter } : {}),
+      });
+      const expired = page.objects.filter((object) => before === null || object.uploaded.getTime() < before);
+      const recorded = await recordedKeys(db, expired.map((object) => object.key));
+      const removable = expired.map((object) => object.key).filter((objectKey) => !recorded.has(objectKey));
+      if (removable.length) await bucket.delete(removable);
+      lastKey = page.objects.at(-1)?.key ?? lastKey;
       if (!page.truncated) {
-        await db.prepare("DELETE FROM photo_cleanup WHERE prefix = ?1").bind(prefix).run();
+        done = true;
         break;
       }
+      cursor = page.cursor;
+    }
+    if (done) await finish();
+    else if (lastKey) {
+      await db.prepare("UPDATE photo_cleanup SET start_after = ?3 WHERE prefix = ?1 AND before_ms IS ?2")
+        .bind(prefix, before, lastKey).run();
     }
   }
   return results.length;

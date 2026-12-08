@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { AppContext } from "./auth";
+import { queuePhotoCleanup } from "./photos";
 
 export const EVENT_SOURCES = ["location", "photo"] as const;
 export type EventSource = (typeof EVENT_SOURCES)[number];
@@ -21,8 +22,12 @@ export const MAX_CLIENT_CLOCK_SKEW_MS = 5 * 60 * 1000;
 // future beyond a day of time-zone and clock slack.
 const MIN_STARTED_AT = Date.UTC(1900, 0, 1);
 const MAX_STARTED_AT_AHEAD_MS = 24 * 60 * 60 * 1000;
-// Records returned by one sync response. A chunk is never split, so a response
-// can exceed this by the samples of its last chunk.
+// deviceStartedAt is what a device clock said, which may have been set far
+// ahead, so it only has to be a plausible date.
+const MAX_DEVICE_STARTED_AT = Date.UTC(2200, 0, 1);
+// Records returned by one sync response. A chunk is never split, so an
+// incremental response can exceed this by the samples of its last chunk; a
+// full-sync page exceeds it only when it holds a single chunk that does.
 const SYNC_PAGE_SIZE = 5_000;
 // Chunk rows read by one sync response.
 const SYNC_CHUNK_PAGE = 24;
@@ -95,6 +100,7 @@ type EventInput = {
   photoCount?: unknown;
   source?: unknown;
   updatedAt?: unknown;
+  deviceStartedAt?: unknown;
 };
 
 export type TimelineEvent = {
@@ -111,6 +117,8 @@ export type TimelineEvent = {
   photoCount: number;
   source: EventSource;
   updatedAt: number;
+  /** What the device clock said, when startedAt was corrected from it. Location samples only. */
+  deviceStartedAt?: number;
 };
 
 function finiteNumber(value: unknown): number | null {
@@ -166,6 +174,7 @@ export function normalizeEvent(input: EventInput, now = Date.now()): { data?: Ti
   const eventSource = input.source == null ? "location" : source(input.source);
   const eventMediaType = input.mediaType == null ? null : mediaType(input.mediaType);
   const photoCount = Math.max(0, Math.round(finiteNumber(input.photoCount) ?? (eventSource === "photo" ? 1 : 0)));
+  const deviceStartedAt = input.deviceStartedAt == null ? null : finiteNumber(input.deviceStartedAt);
 
   if (input.id != null && !id) return { error: `id must be a non-empty string of at most ${MAX_ID_LENGTH} characters` };
   if (!id || startedAt === null) return { error: "id and startedAt are required" };
@@ -182,6 +191,9 @@ export function normalizeEvent(input: EventInput, now = Date.now()): { data?: Ti
   if (input.mediaType != null && eventMediaType === null) return { error: "mediaType is invalid" };
   if (eventSource !== "photo" && eventMediaType !== null) return { error: "mediaType only applies to photo events" };
   if (!eventSource) return { error: "source is invalid" };
+  if (input.deviceStartedAt != null && (deviceStartedAt === null || deviceStartedAt < MIN_STARTED_AT || deviceStartedAt > MAX_DEVICE_STARTED_AT)) {
+    return { error: "deviceStartedAt is out of range" };
+  }
   const hasZeroCoordinate = latitude === 0 && longitude === 0;
 
   return {
@@ -199,6 +211,7 @@ export function normalizeEvent(input: EventInput, now = Date.now()): { data?: Ti
       photoCount,
       source: eventSource,
       updatedAt: clientTimestamp(input.updatedAt, now) ?? now,
+      ...(deviceStartedAt !== null && deviceStartedAt !== startedAt ? { deviceStartedAt } : {}),
     },
   };
 }
@@ -233,8 +246,8 @@ export function mapEvent(row: Record<string, unknown>): TimelineEvent {
 
 // ---- Location chunks ---------------------------------------------------------
 
-/** One stored location sample: [id, startedAt, latitude, longitude, accuracyMeters, clientUpdatedAt, seq]. */
-type Sample = [string, number, number | null, number | null, number | null, number, number];
+/** One stored location sample: [id, startedAt, latitude, longitude, accuracyMeters, clientUpdatedAt, seq, deviceStartedAt?]. */
+type Sample = [string, number, number | null, number | null, number | null, number, number, number?];
 
 type ChunkRow = { bucket: number; payload: string; updated_at: number };
 
@@ -260,13 +273,15 @@ export function parseChunk(payload: unknown): Sample[] {
 
 function encodeSample(sample: Sample, fresh: boolean): string {
   const fields = JSON.stringify(sample.slice(0, 6));
-  return `${fields.slice(0, -1)},${fresh ? SEQ_TOKEN : Math.round(finiteNumber(sample[6]) ?? 0)}]`;
+  const deviceStartedAt = finiteNumber(sample[7]);
+  return `${fields.slice(0, -1)},${fresh ? SEQ_TOKEN : Math.round(finiteNumber(sample[6]) ?? 0)}${deviceStartedAt === null ? "" : `,${deviceStartedAt}`}]`;
 }
 
 export function sampleEvent(sample: Sample): TimelineEvent {
   const latitude = coordinate(sample[2], -90, 90);
   const longitude = coordinate(sample[3], -180, 180);
   const accuracyMeters = finiteNumber(sample[4]);
+  const deviceStartedAt = finiteNumber(sample[7]);
   const hasCoordinate = latitude !== null && longitude !== null && !(latitude === 0 && longitude === 0);
   return {
     id: sample[0],
@@ -282,12 +297,13 @@ export function sampleEvent(sample: Sample): TimelineEvent {
     photoCount: 0,
     source: "location",
     updatedAt: finiteNumber(sample[5]) ?? 0,
+    ...(deviceStartedAt === null ? {} : { deviceStartedAt }),
   };
 }
 
 function sameSample(stored: Sample, event: TimelineEvent): boolean {
   return stored[1] === event.startedAt && stored[2] === event.latitude && stored[3] === event.longitude
-    && stored[4] === event.accuracyMeters;
+    && stored[4] === event.accuracyMeters && stored[7] === event.deviceStartedAt;
 }
 
 // ---- Cursors -----------------------------------------------------------------
@@ -493,6 +509,24 @@ function sampleTombstoneStatement(db: D1Database, userId: string, deletion: Even
   ).bind(userId, deletion.id, deletion.deletedAt, offset);
 }
 
+// A newer upload than the one a deletion recorded brings the sample back; the
+// tombstone goes in the same batch, and only if the chunk write took effect.
+function clearRevivedSampleTombstoneStatement(
+  db: D1Database,
+  userId: string,
+  eventId: string,
+  revivedAt: number,
+  bucket: number,
+  offset: number,
+) {
+  const written = `EXISTS (SELECT 1 FROM location_chunk WHERE user_id = ?1 AND bucket = ?3 AND updated_at = ${seqAt("?4")})`;
+  return db.prepare(
+    `DELETE FROM life_event
+     WHERE user_id = ?1 AND id = ?2 AND source = 'location' AND deleted_at IS NOT NULL
+       AND client_updated_at <= ?5 AND ${written}`,
+  ).bind(userId, eventId, bucket, offset, revivedAt);
+}
+
 // Written only while the chunk is still the version that was merged.
 function chunkWriteStatement(db: D1Database, userId: string, bucket: number, payload: string, count: number, readVersion: number | null, offset: number) {
   return readVersion === null
@@ -635,9 +669,22 @@ lifeEventRoutes.get("/events", async (c) => {
     if (!recordsFinished) {
       nextPage = { snapshotAt, phase: "events", position: String(eventRows.at(-1)!.id) };
     } else {
-      chunkRows.forEach((row) => parseChunk(row.payload).forEach((sample) => payload.events.push(sampleEvent(sample))));
-      if (chunkRows.length === SYNC_CHUNK_PAGE) {
-        nextPage = { snapshotAt, phase: "chunks", position: String(chunkRows.at(-1)!.bucket) };
+      // Windows are added whole while the page stays within SYNC_PAGE_SIZE. A
+      // page without records always takes its first window, so one larger than
+      // the page still goes out; the next page starts after the last one taken.
+      let emitted = eventRows.length;
+      let taken = 0;
+      for (const row of chunkRows) {
+        const samples = parseChunk(row.payload);
+        if (emitted + samples.length > SYNC_PAGE_SIZE && (taken > 0 || eventRows.length > 0)) break;
+        samples.forEach((sample) => payload.events.push(sampleEvent(sample)));
+        emitted += samples.length;
+        taken += 1;
+      }
+      if (taken < chunkRows.length || chunkRows.length === SYNC_CHUNK_PAGE) {
+        // Nothing taken only happens after records: the windows start over.
+        const position = taken > 0 ? String(chunkRows[taken - 1]!.bucket) : String(-Number.MAX_SAFE_INTEGER);
+        nextPage = { snapshotAt, phase: "chunks", position };
       }
     }
     return c.json({
@@ -722,8 +769,13 @@ lifeEventRoutes.get("/events", async (c) => {
 
 // ---- Writing -------------------------------------------------------------------
 
+/** The id a rejected item carries, when it has one. */
+export const rejectedId = (value: unknown): string | null =>
+  isObject(value) && typeof value.id === "string" ? value.id : null;
+
+/** An item a write endpoint turned away; /places and /corrections answer with the same shape. */
 export type BatchRejection = {
-  kind: "event" | "deletion";
+  kind: "event" | "deletion" | "place" | "correction";
   index: number;
   id: string | null;
   message: string;
@@ -755,7 +807,9 @@ function planChunk(
   for (const event of upserts) {
     const current = byId.get(event.id);
     if (current && (event.updatedAt < current[5] || (event.updatedAt === current[5] && sameSample(current, event)))) continue;
-    byId.set(event.id, [event.id, event.startedAt, event.latitude, event.longitude, event.accuracyMeters, event.updatedAt, 0]);
+    const sample: Sample = [event.id, event.startedAt, event.latitude, event.longitude, event.accuracyMeters, event.updatedAt, 0];
+    if (event.deviceStartedAt !== undefined) sample.push(event.deviceStartedAt);
+    byId.set(event.id, sample);
     fresh.add(event.id);
     changed += 1;
   }
@@ -816,7 +870,6 @@ lifeEventRoutes.post("/events/batch", async (c) => {
 
   const now = Date.now();
   const rejected: BatchRejection[] = [];
-  const rejectedId = (value: unknown) => isObject(value) && typeof value.id === "string" ? value.id : null;
   const events: TimelineEvent[] = [];
   const eventIndexes = new Map<TimelineEvent, number>();
   for (const [index, value] of rawEvents.entries()) {
@@ -879,9 +932,35 @@ lifeEventRoutes.post("/events/batch", async (c) => {
     }
   }
 
+  // A deleted location sample leaves a tombstone in life_event. The same
+  // client clock decides whether a later upload revives it: an older upload is
+  // already deleted and must not go back into the chunk, and a newer one wins
+  // and clears the tombstone.
+  const locationEvents = events.filter((event) => event.source !== "photo");
+  const locationTombstones = new Map<string, number>();
+  for (const group of groupsOf([...new Set(locationEvents.map((event) => event.id))], ID_LOOKUP_SIZE)) {
+    const { results } = await db.prepare(
+      `SELECT id, client_updated_at FROM life_event
+       WHERE user_id = ?1 AND deleted_at IS NOT NULL AND source = 'location'
+         AND id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
+    ).bind(user.id, ...group).all<{ id: string; client_updated_at: number }>();
+    results.forEach((row) => locationTombstones.set(row.id, finiteNumber(row.client_updated_at) ?? 0));
+  }
+  const revivedSamples = new Map<string, number>();
+  const isStale = (event: TimelineEvent) => {
+    const deletedAt = locationTombstones.get(event.id);
+    if (deletedAt === undefined) return false;
+    if (event.updatedAt <= deletedAt) return true;
+    revivedSamples.set(event.id, Math.max(revivedSamples.get(event.id) ?? event.updatedAt, event.updatedAt));
+    return false;
+  };
+  // A stale sample is resolved, not rejected: the deletion wins, and the next
+  // download removes the copy this device still has.
+  accepted -= locationEvents.filter(isStale).length;
+
   // Location samples and their removals, by time window.
   const pendingUpserts = new Map<number, TimelineEvent[]>();
-  events.filter((event) => event.source !== "photo").forEach((event) => addTo(pendingUpserts, chunkBucket(event.startedAt), event));
+  locationEvents.filter((event) => !isStale(event)).forEach((event) => addTo(pendingUpserts, chunkBucket(event.startedAt), event));
   const pendingRemovals = new Map<number, EventDeletion[]>();
 
   // A deletion names only the record. Clients say where it is stored when
@@ -994,6 +1073,10 @@ lifeEventRoutes.post("/events/batch", async (c) => {
       const offset = sequenced.length - 1 - planSequenceIndex.get(plan.bucket)!;
       for (const eventId of plan.indexed) {
         indexStatements.push(indexedSampleStatement(db, user.id, eventId, plan.bucket, offset, false));
+        const revivedAt = revivedSamples.get(eventId);
+        if (revivedAt !== undefined) {
+          indexStatements.push(clearRevivedSampleTombstoneStatement(db, user.id, eventId, revivedAt, plan.bucket, offset));
+        }
       }
       for (const removal of plan.removed) {
         indexStatements.push(indexedSampleStatement(db, user.id, removal.id, plan.bucket, offset, true));
@@ -1050,13 +1133,13 @@ lifeEventRoutes.post("/events/batch", async (c) => {
 // Deleting everything removes the rows themselves. Other devices keep their
 // own copies (each device is the source of truth for its records) and do not
 // upload them again: a device only uploads records it has not backed up yet.
+// The preview images are left to the cleanup job as one request for the whole
+// account, bounded by this time so images uploaded afterwards stay.
 lifeEventRoutes.delete("/data", async (c) => {
   const user = c.get("user");
   const db = c.env.DB;
   await db.batch([
-    db.prepare(
-      "INSERT OR IGNORE INTO photo_cleanup(prefix) SELECT user_id || '/' || id || '/' FROM life_event WHERE user_id = ?1 AND source = 'photo' AND deleted_at IS NULL",
-    ).bind(user.id),
+    queuePhotoCleanup(db, `${user.id}/`, Date.now()),
     db.prepare("DELETE FROM photo_preview WHERE user_id = ?1").bind(user.id),
     db.prepare("DELETE FROM life_event WHERE user_id = ?1").bind(user.id),
     db.prepare("DELETE FROM location_sample_index WHERE user_id = ?1").bind(user.id),

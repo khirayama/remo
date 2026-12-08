@@ -72,6 +72,26 @@ describe("timeline record validation", () => {
     expect(normalizeEvent({ id: "1", startedAt: 10, updatedAt: now + 60 * 60 * 1000 }, now).data?.updatedAt).toBe(now + 5 * 60 * 1000);
   });
 
+  it("accepts the device clock time of a corrected record, even far ahead of the server", () => {
+    const now = Date.UTC(2026, 8, 30);
+    const ahead = now + 400 * 24 * 60 * 60 * 1000;
+    expect(normalizeEvent({ id: "1", startedAt: now, deviceStartedAt: ahead }, now).data?.deviceStartedAt).toBe(ahead);
+    expect(normalizeEvent({ id: "1", startedAt: now, deviceStartedAt: Date.UTC(1900, 0, 1) }, now).data?.deviceStartedAt).toBe(Date.UTC(1900, 0, 1));
+    expect(normalizeEvent({ id: "1", startedAt: now, deviceStartedAt: Date.UTC(2200, 0, 1) }, now).data?.deviceStartedAt).toBe(Date.UTC(2200, 0, 1));
+  });
+
+  it("rejects an implausible device clock time", () => {
+    for (const deviceStartedAt of [Date.UTC(1899, 0, 1), Date.UTC(2200, 0, 1) + 1, Number.NaN, Number.POSITIVE_INFINITY, "10"]) {
+      expect(normalizeEvent({ id: "1", startedAt: 10, deviceStartedAt }).error).toContain("deviceStartedAt");
+    }
+  });
+
+  it("drops a device clock time that says nothing", () => {
+    for (const deviceStartedAt of [10, null, undefined]) {
+      expect(normalizeEvent({ id: "1", startedAt: 10, deviceStartedAt }).data).not.toHaveProperty("deviceStartedAt");
+    }
+  });
+
   it("ignores the zero coordinate", () => {
     expect(normalizeEvent({ id: "zero", startedAt: 10, latitude: 0, longitude: 0 }).data).toMatchObject({ latitude: null, longitude: null });
   });

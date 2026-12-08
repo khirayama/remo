@@ -8,9 +8,9 @@ import { app } from "../src/index";
 import fixture20261011 from "../../../fixtures/timeline/remo-timeline-2026-10-11.sample.json";
 import { apiTokenRoutes, MAX_API_TOKENS } from "../src/lib/api-tokens";
 import type { AppContext } from "../src/lib/auth";
-import { correctionRoutes } from "../src/lib/corrections";
+import { correctionRoutes, MAX_LIVE_CORRECTIONS } from "../src/lib/corrections";
 import { lifeEventRoutes } from "../src/lib/life-events";
-import { formatLocal, localDayStart, MAX_RANGE_DAYS } from "../src/lib/mcp";
+import { formatLocal, isValidDate, localDayStart, MAX_RANGE_DAYS } from "../src/lib/mcp";
 import { placeRoutes } from "../src/lib/places";
 import { d1, migrate } from "./support/sqlite-d1";
 
@@ -212,6 +212,9 @@ describe("MCP endpoint", () => {
     expect((await callTool(token, "list_stays", { from: "2026-10-01", to: "2026-10-01", timeZone: "Asia/Tokyo", placeId: "nope" })).isError).toBe(true);
     expect((await callTool(token, "get_timeline", { date: "2026-02-30", timeZone: "Asia/Tokyo" })).isError).toBe(true);
     expect((await callTool(token, "get_timeline", { date: "2026-10-01", timeZone: "Mars/Olympus" })).isError).toBe(true);
+    // The last day of 9999 exists but adding a day to it breaks date formatting.
+    expect(isValidDate("9999-12-31")).toBe(false);
+    expect((await callTool(token, "get_timeline", { date: "9999-12-31", timeZone: "Asia/Tokyo" })).isError).toBe(true);
   });
 
   it("only reads the token owner's backup", async () => {
@@ -248,6 +251,33 @@ describe("places", () => {
   });
 });
 
+describe("MCP rate limiting", () => {
+  it("limits unauthenticated attempts per address in a namespace of their own", async () => {
+    const { database } = setup();
+    const seen: string[] = [];
+    const limiter = (name: string, success: boolean) => ({
+      limit: async ({ key }: { key: string }) => { seen.push(`${name}:${key}`); return { success }; },
+    });
+    const request = (bindings: Record<string, unknown>) => app.request("/api/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.7" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    }, { DB: d1(database), APP_ENV: "development", ...bindings } as never);
+
+    const limited = await request({ API_RATE_LIMITER: limiter("api", true), MCP_AUTH_RATE_LIMITER: limiter("mcp", false) });
+    expect(limited.status).toBe(429);
+    expect(seen).toEqual(["mcp:mcp-auth:203.0.113.7"]);
+
+    seen.length = 0;
+    expect((await request({ API_RATE_LIMITER: limiter("api", true), MCP_AUTH_RATE_LIMITER: limiter("mcp", true) })).status).toBe(401);
+    // The shared per-user write budget is not spent on unauthenticated requests.
+    expect(seen).toEqual(["mcp:mcp-auth:203.0.113.7"]);
+
+    // Production without the binding fails closed.
+    expect((await request({ APP_ENV: "production", API_RATE_LIMITER: limiter("api", true) })).status).toBe(503);
+  });
+});
+
 describe("corrections", () => {
   const correction = (id: string, extra: Record<string, unknown> = {}) => ({
     id, kind: "join_stay", startedAt: 1_000, endedAt: 2_000, createdAt: 5, ...extra,
@@ -264,6 +294,16 @@ describe("corrections", () => {
       correction("a", { source: "mcp" }),
     ] });
     expect(first.body.data.accepted).toBe(2);
+    // Invalid items are reported in the /events/batch shape instead of dropped silently.
+    expect(first.body.data.rejected).toEqual([
+      { kind: "correction", index: 2, id: "too-long", message: expect.any(String) },
+      { kind: "correction", index: 3, id: "bad-kind", message: expect.any(String) },
+    ]);
+    const onlyInvalid = await user.json("/corrections", "PUT", { corrections: [null, { id: 3 }] });
+    expect(onlyInvalid.body.data).toEqual({ accepted: 0, rejected: [
+      { kind: "correction", index: 0, id: null, message: "must be an object" },
+      { kind: "correction", index: 1, id: null, message: expect.any(String) },
+    ] });
     const all = await user.json("/corrections?after=0", "GET");
     expect(all.body.data.hasMore).toBe(false);
     expect(all.body.data.corrections).toEqual([
@@ -288,6 +328,20 @@ describe("corrections", () => {
 
     expect((await user.json("/data", "DELETE")).status).toBe(204);
     expect((await user.json("/corrections?after=0", "GET")).body.data.corrections).toEqual([]);
+  });
+
+  it("accepts resends and same-batch deletions at the correction limit", async () => {
+    const { as, database } = setup();
+    database.exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${MAX_LIVE_CORRECTIONS - 1})
+      INSERT INTO timeline_correction (user_id, id, kind, started_at, ended_at, created_at, source, deleted_at, updated_at)
+      SELECT 'user-1', 'c' || i, 'exclude', 0, 1_000, 0, 'app', NULL, 1 FROM n`);
+    const user = as("user-1");
+    // A resend of a stored live correction creates nothing.
+    expect((await user.json("/corrections", "PUT", { corrections: [correction("c0")] })).status).toBe(200);
+    // At the cap, deleting one and adding one in one batch still fits.
+    expect((await user.json("/corrections", "PUT", { corrections: [correction("c1", { deleted: true }), correction("new")] })).status).toBe(200);
+    // The account is full again, so another new correction does not.
+    expect((await user.json("/corrections", "PUT", { corrections: [correction("new2")] })).status).toBe(507);
   });
 
   it("pages through many corrections", async () => {
@@ -357,6 +411,21 @@ describe("MCP corrections and places", () => {
     expect((await callTool(token, "delete_correction", { correctionId: "nope", timeZone: "Asia/Tokyo" })).isError).toBe(true);
     expect((await callTool(token, "join_stays", { startedAt: "2026-10-11T00:00:00+09:00", endedAt: "2026-10-12T01:00:00+09:00", timeZone: "Asia/Tokyo" })).isError).toBe(true);
     expect((await callTool(token, "join_stays", { startedAt: "2026-10-11 12:00", endedAt: "2026-10-11T13:00:00+09:00", timeZone: "Asia/Tokyo" })).isError).toBe(true);
+  });
+
+  it("reports what the device clock said for a corrected location sample", async () => {
+    const { as, callTool } = setup();
+    const user = as("user-1");
+    const startedAt = Date.parse("2026-10-11T13:00:00+09:00");
+    const sample = { latitude: 35.6, longitude: 139.7, source: "location", updatedAt: startedAt };
+    await user.upload([
+      { ...sample, id: "corrected", startedAt, deviceStartedAt: startedAt - 3_600_000 },
+      { ...sample, id: "plain", startedAt: startedAt + 60_000 },
+    ]);
+    const { token } = await user.issueToken();
+    const result = await callTool(token, "get_location_samples", { startedAt: "2026-10-11T12:59:00+09:00", endedAt: "2026-10-11T13:05:00+09:00", timeZone: "Asia/Tokyo" });
+    expect(result.data.samples[0]).toMatchObject({ at: "2026-10-11T13:00:00+09:00", deviceStartedAt: "2026-10-11T12:00:00+09:00" });
+    expect(result.data.samples[1]).not.toHaveProperty("deviceStartedAt");
   });
 
   it("excludes location fixes and shows them as excluded", async () => {

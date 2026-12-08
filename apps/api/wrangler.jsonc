@@ -20,7 +20,8 @@
   "ratelimits": [
     { "name": "AUTH_RATE_LIMITER", "namespace_id": "2001", "simple": { "limit": 10, "period": 60 } },
     { "name": "API_RATE_LIMITER", "namespace_id": "2002", "simple": { "limit": 600, "period": 60 } },
-    { "name": "API_READ_RATE_LIMITER", "namespace_id": "2003", "simple": { "limit": 3000, "period": 60 } }
+    { "name": "API_READ_RATE_LIMITER", "namespace_id": "2003", "simple": { "limit": 3000, "period": 60 } },
+    { "name": "MCP_AUTH_RATE_LIMITER", "namespace_id": "2004", "simple": { "limit": 3000, "period": 60 } }
   ],
   "vars": {
     "APP_ENV": "development",
@@ -42,7 +43,8 @@
       "ratelimits": [
         { "name": "AUTH_RATE_LIMITER", "namespace_id": "2001", "simple": { "limit": 10, "period": 60 } },
         { "name": "API_RATE_LIMITER", "namespace_id": "2002", "simple": { "limit": 600, "period": 60 } },
-        { "name": "API_READ_RATE_LIMITER", "namespace_id": "2003", "simple": { "limit": 3000, "period": 60 } }
+        { "name": "API_READ_RATE_LIMITER", "namespace_id": "2003", "simple": { "limit": 3000, "period": 60 } },
+        { "name": "MCP_AUTH_RATE_LIMITER", "namespace_id": "2004", "simple": { "limit": 3000, "period": 60 } }
       ],
       "vars": {
         "APP_ENV": "development",
@@ -65,7 +67,8 @@
       "ratelimits": [
         { "name": "AUTH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
         { "name": "API_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } },
-        { "name": "API_READ_RATE_LIMITER", "namespace_id": "1003", "simple": { "limit": 3000, "period": 60 } }
+        { "name": "API_READ_RATE_LIMITER", "namespace_id": "1003", "simple": { "limit": 3000, "period": 60 } },
+        { "name": "MCP_AUTH_RATE_LIMITER", "namespace_id": "1004", "simple": { "limit": 3000, "period": 60 } }
       ],
       "triggers": { "crons": ["17 * * * *"] },
       "vars": {

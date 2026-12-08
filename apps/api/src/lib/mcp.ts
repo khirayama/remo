@@ -51,9 +51,12 @@ export const MAX_SAMPLE_WINDOW_MS = 3 * 60 * 60 * 1000;
 class ToolError extends Error {}
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+/** Day arithmetic adds a day to the input, so the last day must not be 9999-12-31. */
+export const MIN_MCP_DATE = "1900-01-01";
+export const MAX_MCP_DATE = "2100-12-31";
 
 export function isValidDate(value: string): boolean {
-  if (!DATE_PATTERN.test(value)) return false;
+  if (!DATE_PATTERN.test(value) || value < MIN_MCP_DATE || value > MAX_MCP_DATE) return false;
   const [year, month, day] = value.split("-").map(Number) as [number, number, number];
   const date = new Date(Date.UTC(year, month - 1, day));
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
@@ -68,7 +71,7 @@ export function isValidTimeZone(value: string): boolean {
   }
 }
 
-const dateSchema = z.string().refine(isValidDate, "Use an existing calendar date in yyyy-MM-dd format");
+const dateSchema = z.string().refine(isValidDate, `Use a calendar date from ${MIN_MCP_DATE} to ${MAX_MCP_DATE} (yyyy-MM-dd)`);
 const timeZoneSchema = z
   .string()
   .refine(isValidTimeZone, "Use an IANA time zone such as Asia/Tokyo")
@@ -147,6 +150,7 @@ function toLifeEvent(event: TimelineEvent): LifeEvent {
     photoCount: event.photoCount,
     source: event.source,
     updatedAt: new Date(event.updatedAt).toISOString(),
+    ...(event.deviceStartedAt === undefined ? {} : { deviceStartedAt: new Date(event.deviceStartedAt).toISOString() }),
   };
 }
 
@@ -163,17 +167,26 @@ class BackupReader {
   async events(from: number, to: number): Promise<LifeEvent[]> {
     const firstBucket = Math.floor(from / CHUNK_MS);
     const lastBucket = Math.floor((to - 1) / CHUNK_MS);
-    for (const bucket of this.chunks.keys()) if (bucket < firstBucket) this.chunks.delete(bucket);
-    const missingFrom = Math.max(firstBucket, ...[...this.chunks.keys()].map((bucket) => bucket + 1));
+    // Keep only the windows this range can use; windows outside it are never
+    // read again, whether the caller moves forward or back.
+    for (const bucket of this.chunks.keys()) {
+      if (bucket < firstBucket || bucket > lastBucket) this.chunks.delete(bucket);
+    }
+    const missing: number[] = [];
+    for (let bucket = firstBucket; bucket <= lastBucket; bucket += 1) {
+      if (!this.chunks.has(bucket)) missing.push(bucket);
+    }
+    // One bounded read covers the missing windows (and, harmlessly, any cached
+    // window between them).
     const [chunkResult, photoResult] = await this.db.batch<Record<string, unknown>>([
       this.db.prepare("SELECT bucket, payload FROM location_chunk WHERE user_id = ?1 AND bucket BETWEEN ?2 AND ?3")
-        .bind(this.userId, missingFrom, lastBucket),
+        .bind(this.userId, missing.length ? missing[0] : firstBucket, missing.length ? missing[missing.length - 1] : firstBucket - 1),
       this.db.prepare(
         `SELECT ${EVENT_COLUMNS} FROM life_event
          WHERE user_id = ?1 AND source = 'photo' AND deleted_at IS NULL AND started_at >= ?2 AND started_at < ?3`,
       ).bind(this.userId, from, to),
     ]);
-    for (let bucket = missingFrom; bucket <= lastBucket; bucket += 1) this.chunks.set(bucket, []);
+    for (const bucket of missing) this.chunks.set(bucket, []);
     for (const row of chunkResult?.results ?? []) {
       this.chunks.set(Number(row.bucket), parseChunk(row.payload).map(sampleEvent));
     }
@@ -640,7 +653,7 @@ export function createServer(db: D1Database, userId: string, scope: ApiTokenScop
     {
       title: "Get raw location samples",
       description:
-        `Get the recorded location fixes in a window of at most ${MAX_SAMPLE_WINDOW_MS / 3_600_000} hours within one local day, to check a suspected jump or stay. Each fix has its accuracy, whether an exclude correction removes it, whether it is part of a stay, and where the timeline draws it when that differs from the recorded coordinate.`,
+        `Get the recorded location fixes in a window of at most ${MAX_SAMPLE_WINDOW_MS / 3_600_000} hours within one local day, to check a suspected jump or stay. Each fix has its accuracy, whether an exclude correction removes it, whether it is part of a stay, and where the timeline draws it when that differs from the recorded coordinate. deviceStartedAt is present when the device clock was wrong: it is the time the clock showed, and at is the corrected time.`,
       inputSchema: z.object({ startedAt: instantSchema, endedAt: instantSchema, timeZone: timeZoneSchema }),
       annotations: { readOnlyHint: true },
     },
@@ -671,6 +684,7 @@ export function createServer(db: D1Database, userId: string, scope: ApiTokenScop
               accuracyMeters: event.accuracyMeters === undefined ? null : Math.round(event.accuracyMeters),
               excluded: !kept.has(event.id),
               inStay: inStay.has(event.id),
+              ...(event.deviceStartedAt ? { deviceStartedAt: formatLocal(Date.parse(event.deviceStartedAt), timeZone) } : {}),
               ...(location?.corrected ? { drawnLatitude: round(location.latitude, 5), drawnLongitude: round(location.longitude, 5) } : {}),
             };
           });
@@ -766,8 +780,11 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
     if (!place) throw new ToolError(`Place not found: ${placeId}`);
     return { place, places };
   };
-  // Newer than the stored copy even when a device clock ran ahead of the server's.
+  // writePlaces with serverClock raises it above the stored copy in SQL, so an
+  // edit wins even when a device clock ran ahead or another edit shares this
+  // millisecond.
   const nextUpdatedAt = (place?: Place) => Math.max(Date.now(), (place?.updatedAt ?? 0) + 1);
+  const savePlaces = (places: Place[]) => writePlaces(db, userId, places, { serverClock: true });
   const coordinate = { latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) };
   const radius = z.number().min(25).max(500).describe("Radius in meters (25-500). Stays within it are at the place.");
 
@@ -815,7 +832,7 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
             deleted: false,
           };
         }
-        await writePlaces(db, userId, [place]);
+        await savePlaces([place]);
         return { place: placeOutput(place) };
       }),
   );
@@ -835,7 +852,7 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
         const anchors = [...(place.anchors ?? []), { latitude, longitude, radiusMeters: clampRadius(radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS) }];
         if (anchors.length > MAX_PLACE_ANCHORS) throw new ToolError(`A place can have at most ${MAX_PLACE_ANCHORS} anchors.`);
         const updated: Place = { ...place, anchors, updatedAt: nextUpdatedAt(place) };
-        await writePlaces(db, userId, [updated]);
+        await savePlaces([updated]);
         return { place: placeOutput(updated) };
       }),
   );
@@ -854,7 +871,7 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
         const anchors = place.anchors ?? [];
         if (anchorIndex >= anchors.length) throw new ToolError(`The place has ${anchors.length} further anchor(s).`);
         const updated: Place = { ...place, anchors: anchors.filter((_, index) => index !== anchorIndex), updatedAt: nextUpdatedAt(place) };
-        await writePlaces(db, userId, [updated]);
+        await savePlaces([updated]);
         return { place: placeOutput(updated) };
       }),
   );
@@ -883,7 +900,7 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
         const anchors = [...(target.anchors ?? []), ...sources.flatMap((source) => placeAnchors(source as NamedPlace))];
         if (anchors.length > MAX_PLACE_ANCHORS) throw new ToolError(`A place can have at most ${MAX_PLACE_ANCHORS} anchors.`);
         const merged: Place = { ...target, anchors, updatedAt: nextUpdatedAt(target) };
-        await writePlaces(db, userId, [
+        await savePlaces([
           merged,
           ...sources.map((source): Place => ({ ...source, name: "", deleted: true, mergedInto: target.id, updatedAt: nextUpdatedAt(source) })),
         ]);
@@ -902,7 +919,7 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
     ({ placeId }) =>
       runTool("delete_place", async () => {
         const { place } = await livePlace(placeId);
-        await writePlaces(db, userId, [{ ...place, name: "", deleted: true, updatedAt: nextUpdatedAt(place) }]);
+        await savePlaces([{ ...place, name: "", deleted: true, updatedAt: nextUpdatedAt(place) }]);
         return { deleted: { id: place.id, name: place.name } };
       }),
   );
@@ -918,16 +935,28 @@ const mcpHandler = createMcpHandler(({ authInfo }) => {
 
 /** /api/mcp: authenticates the API token, then serves the MCP request. */
 export async function handleMcp(c: Context<{ Bindings: Env }>): Promise<Response> {
+  const limiter = c.env.API_RATE_LIMITER;
+  const authLimiter = c.env.MCP_AUTH_RATE_LIMITER;
+  // Limit before the token lookup: a well-formed random token would otherwise
+  // reach D1 on every request with no account to charge the read to. Many
+  // clients can share one address (NAT), so this has its own namespace.
+  const address = c.req.header("CF-Connecting-IP")
+    ?? c.req.header("X-Forwarded-For")?.split(",")[0]?.trim()
+    ?? "unknown";
+  if (!limiter || !authLimiter) {
+    if (c.env.APP_ENV === "production") {
+      return c.json({ error: "rate_limiter_unavailable" }, 503);
+    }
+  }
+  if (authLimiter) {
+    const { success } = await authLimiter.limit({ key: `mcp-auth:${address}` });
+    if (!success) return c.json({ error: "rate_limited" }, 429);
+  }
   const token = await resolveApiToken(c.env.DB, c.req.header("authorization"));
   if (!token) {
     return c.json({ error: "invalid_token" }, 401, { "WWW-Authenticate": "Bearer" });
   }
-  const limiter = c.env.API_RATE_LIMITER;
-  if (!limiter) {
-    if (c.env.APP_ENV === "production") {
-      return c.json({ error: "rate_limiter_unavailable" }, 503);
-    }
-  } else {
+  if (limiter) {
     const { success } = await limiter.limit({ key: `mcp:${token.userId}` });
     if (!success) return c.json({ error: "rate_limited" }, 429);
   }
