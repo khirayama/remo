@@ -85,6 +85,7 @@ class AutomaticCaptureService : Service(), SensorEventListener {
     private var heartbeatScheduled = false
     private var locationRequestGeneration = 0L
     private var destroyed = false
+    private val bootSession by lazy { bootSession(applicationContext) }
     private val stats = CaptureStats()
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -122,6 +123,8 @@ class AutomaticCaptureService : Service(), SensorEventListener {
         stats.startedElapsed = modeChangedElapsed
         lastAcceptedFixElapsed = modeChangedElapsed
         createChannel()
+        // Loads the clock anchors before the first fix arrives.
+        RemoApplication.enqueuePersistence { LogStore.get(this).reload() }
         logServiceStart()
         requestActivityRecognition()
     }
@@ -130,10 +133,17 @@ class AutomaticCaptureService : Service(), SensorEventListener {
         if (!hasLocationPermission()) {
             diagnose("service_stop", mapOf("reason" to "no_location_permission"))
             preferences(this).edit { putBoolean(KEY_ENABLED, false) }
+            // The service may have been started with startForegroundService().
+            // Post a notification before stopping, or the platform treats the
+            // missing startForeground() as a failure (ANR/RemoteServiceException).
+            startForegroundWithCurrentMode()
+            stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
         if (!isEnabled(this)) {
+            startForegroundWithCurrentMode()
+            stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -203,12 +213,17 @@ class AutomaticCaptureService : Service(), SensorEventListener {
         if (destroyed || !isEnabled(this)) return
         // Handling the fix can change the mode; the journal names the one it arrived in.
         val arrivedIn = mode
-        val outcome = recordLocation(location, origin)
-        logFix(location, origin, arrivedIn, outcome)
+        // Solved once, so the journal and the record cannot disagree.
+        val fixTime = captureTime(
+            location.time.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            bootSession, location.elapsedRealtimeNanos / 1_000_000L, LogStore.get(this).clockAnchors,
+        )
+        val outcome = recordLocation(location, origin, fixTime)
+        logFix(location, origin, arrivedIn, outcome, fixTime.startedAt)
     }
 
     /** Returns what happened to the fix: `logged`, `merged`, or the reason it was dropped. */
-    private fun recordLocation(location: Location, origin: String): String {
+    private fun recordLocation(location: Location, origin: String, fixTime: CaptureTime): String {
         stats.received += 1
         if (location.hasAccuracy() && (!location.accuracy.isFinite() || location.accuracy < 0f || location.accuracy > MAX_ACCURACY_M)) return dropped("accuracy")
         if (!hasUsableCoordinates(location.latitude, location.longitude)) return dropped("coordinates")
@@ -269,7 +284,11 @@ class AutomaticCaptureService : Service(), SensorEventListener {
         if (!withinInterval && sinceLastLogged != null && CapturePolicy.isRedundantCoarseFix(accuracy, previousEntry?.accuracyMeters, sinceLastLogged)) return dropped("coarse")
         val entry = LogEntry(
                 id = if (withinInterval) previousEntry!!.id else UUID.randomUUID().toString(),
-                startedAt = location.time.takeIf { it > 0L } ?: now,
+                startedAt = fixTime.startedAt,
+                deviceStartedAt = fixTime.deviceStartedAt,
+                clockBoot = bootSession,
+                clockMonoMs = bootSession?.let { fixElapsed },
+                clockBasis = fixTime.basis,
                 latitude = location.latitude,
                 longitude = location.longitude,
                 accuracyMeters = accuracy?.toDouble(),
@@ -300,11 +319,11 @@ class AutomaticCaptureService : Service(), SensorEventListener {
      * altitude a fix carries, and how far it lies from the fix before it, is what tells
      * a satellite fix from a network one that still reports the place the device left.
      */
-    private fun logFix(location: Location, origin: String, arrivedIn: CaptureMode, outcome: String) {
+    private fun logFix(location: Location, origin: String, arrivedIn: CaptureMode, outcome: String, fixTimeMs: Long) {
         val fixElapsed = location.elapsedRealtimeNanos / 1_000_000L
         val previous = lastSeenFix
         lastSeenFix = CapturePolicy.Sample(fixElapsed, location.latitude, location.longitude, null)
-        CaptureDiagnostics.logFix(this, location.time.takeIf { it > 0L } ?: System.currentTimeMillis(), mapOf(
+        CaptureDiagnostics.logFix(this, fixTimeMs, mapOf(
             "r" to outcome,
             "o" to origin,
             "m" to arrivedIn.wireName,
@@ -905,7 +924,16 @@ class AutomaticCaptureService : Service(), SensorEventListener {
         fun setEnabled(context: Context, enabled: Boolean) {
             preferences(context).edit { putBoolean(KEY_ENABLED, enabled) }
             val intent = Intent(context, AutomaticCaptureService::class.java)
-            if (enabled) ContextCompat.startForegroundService(context, intent) else context.stopService(intent)
+            if (!enabled) {
+                context.stopService(intent)
+                return
+            }
+            // A location foreground service started without the permission is
+            // refused by the system before it can call startForeground, which
+            // shows up as a missing startForeground (ANR/RemoteServiceException).
+            val permitted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (permitted) ContextCompat.startForegroundService(context, intent)
         }
 
         private fun Float.formatForReason(): String = "%.1f".format(Locale.US, this)

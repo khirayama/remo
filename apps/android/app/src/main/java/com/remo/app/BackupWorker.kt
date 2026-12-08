@@ -15,11 +15,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** The stored session is no longer accepted: the user has to sign in again. */
 class SessionExpiredException : Exception("セッションの有効期限が切れました")
 
+/** A restore of a long history needs ~1,700 pages; this only stops a server that never advances. */
+private const val MAX_PULL_PAGES = 10_000
 private const val SLEEP_BACKUP_OVERLAP_MS = 7 * 24 * 60 * 60 * 1000L
 private const val SLEEP_BACKUP_AHEAD_MS = 24 * 60 * 60 * 1000L
 
@@ -37,6 +40,10 @@ internal fun decodeSentSleep(value: String?): Map<Long, Long> = runCatching {
         json.keys().forEach { key -> key.toLongOrNull()?.let { put(it, json.optLong(key)) } }
     }
 }.getOrElse { emptyMap() }
+
+/** The ids of the refused items of a batch; an id the server could not read is found by its position. */
+internal fun refusedIds(rejected: List<BatchRejection>, sentIds: List<String>): Set<String> =
+    rejected.mapNotNullTo(HashSet()) { it.id ?: sentIds.getOrNull(it.index) }
 
 internal fun encodeSentSleep(sent: Map<Long, Long>): String = JSONObject().apply {
     sent.forEach { (startedAt, endedAt) -> put(startedAt.toString(), endedAt) }
@@ -56,6 +63,7 @@ object BackupCoordinator {
     const val STATUS_WAITING = "バックアップ待ち"
     const val STATUS_DONE = "バックアップ済み"
     const val STATUS_PHOTOS_WAITING = "写真バックアップ待ち"
+    const val STATUS_STORAGE_LIMIT = "保存上限に達しました · 端末に保存済み"
     const val STATUS_OTHER_ACCOUNT = "別のアカウントの記録があります"
 
     private val mutex = Mutex()
@@ -108,7 +116,7 @@ object BackupCoordinator {
             remove("sync_last_success_${accountKey(token)}")
             remove("sync_last_success_${token.hashCode()}")
         }
-        SecureTokenStore.accountId()?.let { LogStore.get(context).releaseOwner(it) }
+        SecureTokenStore.accountId()?.let { ignoringDatabaseError(Unit) { LogStore.get(context).releaseOwner(it) } }
         resetSession()
     }
 
@@ -188,19 +196,28 @@ object BackupCoordinator {
         }
         val now = SystemClock.elapsedRealtime()
         if (!force && lastAttemptAt?.let { now - it < 60_000L } == true) {
-            return@withLock if (store.revision != syncedRevision || store.hasPendingChanges) STATUS_WAITING else status
+            // What a full account leaves pending is not waiting for the next run alone.
+            return@withLock if (store.revision != syncedRevision || (store.hasPendingChanges && status != STATUS_STORAGE_LIMIT)) STATUS_WAITING else status
         }
         if (!force && store.revision == syncedRevision && !store.hasPendingChanges
             && lastSuccessAt?.let { now - it < 15 * 60_000L } == true) return@withLock status
         lastAttemptAt = now
         status = STATUS_WAITING
         try {
+            if (store.hasClockCandidates()) {
+                // Nothing is uploaded before a response of this boot session has
+                // anchored the clock; a sent record's time is never changed.
+                ApiClient.fetchEventHead(token)
+                correctClock(context, store)
+            }
+            // A kind the account has no room for stays pending; the others go on.
+            var full = false
             while (true) {
                 val deletions = store.pendingDeletions(ApiClient.BATCH_SIZE)
                 if (deletions.isEmpty()) break
                 // A refused deletion is malformed and can never succeed, so it
                 // is dropped like an accepted one.
-                ApiClient.pushDeletions(deletions, token)
+                if (!withinStorageLimit { ApiClient.pushDeletions(deletions, token) }) { full = true; break }
                 store.markDeletionsSynced(deletions)
             }
             // Each batch is marked as it is acknowledged, so an interrupted
@@ -209,7 +226,11 @@ object BackupCoordinator {
             while (true) {
                 val batch = store.dirtyEntries(ApiClient.BATCH_SIZE)
                 if (batch.isEmpty()) break
-                val rejected = ApiClient.pushEvents(batch, token)
+                // A fix timed before the anchor arrived can be written after the pass above.
+                if (batch.any { it.clockBoot != null && it.clockBasis == null } && correctClock(context, store)) continue
+                var refused = emptyList<BatchRejection>()
+                if (!withinStorageLimit { refused = ApiClient.pushEvents(batch, token) }) { full = true; break }
+                val rejected = refused
                     .filter { it.kind == "event" }
                     .mapNotNull { item -> item.id?.let { it to (item.message ?: "送信できませんでした") } }
                     .toMap()
@@ -237,19 +258,19 @@ object BackupCoordinator {
                 // corrections, places and sleep), so an unchanged head means
                 // the places and corrections are unchanged too.
                 val pulled = pull(context, store, token)
-                syncPlaces(store, token, pullRemote = pulled)
-                syncCorrections(context, store, token, pullRemote = pulled)
+                if (!syncPlaces(store, token, pullRemote = pulled)) full = true
+                if (!syncCorrections(context, store, token, pullRemote = pulled)) full = true
                 // Never keep an old account's response after sign-out/account change.
                 if (SecureTokenStore.get() != token) return@withLock STATUS_WAITING
                 lastPullAt = SystemClock.elapsedRealtime()
             }
-            val photosPending = try {
+            val photos = try {
                 PhotoBackup.uploadPending(context, token)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (isSessionRejected(error)) throw error
-                true
+                PhotoBackup.Outcome.PENDING
             }
             // Records the download wrote do not need another backup round.
             syncedRevision = if (store.hasPendingChanges) revisionAfterPush else store.revision
@@ -259,7 +280,8 @@ object BackupCoordinator {
             // else being uploaded must not be reported as a complete backup.
             val rejectedCount = store.rejectedCount()
             status = when {
-                photosPending -> STATUS_PHOTOS_WAITING
+                full || photos == PhotoBackup.Outcome.STORAGE_LIMIT -> STATUS_STORAGE_LIMIT
+                photos == PhotoBackup.Outcome.PENDING -> STATUS_PHOTOS_WAITING
                 rejectedCount > 0 -> "$STATUS_DONE（${rejectedCount}件は送信できません）"
                 else -> STATUS_DONE
             }
@@ -269,6 +291,15 @@ object BackupCoordinator {
             throw error
         }
     } }
+
+    /** Applies the device clock correction to the records waiting for upload. True when any was written. */
+    private suspend fun correctClock(context: Context, store: LogStore): Boolean {
+        val summary = store.correctClock(bootSession(context)) ?: return false
+        if (summary.moved > 0) {
+            CaptureDiagnostics.log(context, "clock_corrected", mapOf("count" to summary.moved, "maxShiftMs" to summary.maxShiftMs, "basis" to summary.movedByBasis))
+        }
+        return true
+    }
 
     /**
      * Backs up sleep read from Health Connect. Nothing is stored locally except the cursor:
@@ -305,11 +336,19 @@ object BackupCoordinator {
         var page: String? = if (stored == null) preferences.getString(fullPageKey(token), null) else null
         var cursor = stored
         var reached: SyncCursor? = null
+        // A server that repeats a page would otherwise loop forever while
+        // holding the sync mutex. A long restore needs ~1,700 pages.
+        var previousToken: String? = null
+        var pages = 0
         while (true) {
+            if (++pages > MAX_PULL_PAGES) throw IOException("sync did not advance")
             val result = ApiClient.fetchEventPage(token, cursor, page)
             if (SecureTokenStore.get() != token) return false
             store.applyRemote(result.events, result.deletions)
             reached = result.cursor ?: reached
+            val next = result.nextPage ?: result.nextCursorToken
+            if (next != null && next == previousToken) throw IOException("sync did not advance")
+            previousToken = next
             if (result.nextPage != null) {
                 page = result.nextPage
                 preferences.edit { putString(fullPageKey(token), page) }
@@ -329,35 +368,43 @@ object BackupCoordinator {
         return true
     }
 
-    /** Sends this device's places; the account's are read only when a download ran. */
-    private suspend fun syncPlaces(store: LogStore, token: String, pullRemote: Boolean) {
-        store.dirtyPlaces().chunked(200).forEach { batch ->
-            ApiClient.pushPlaces(batch, token)
-            store.markPlacesSynced(batch)
+    /** Sends this device's places; the account's are read only when a download ran. False when the account has no room for them. */
+    private suspend fun syncPlaces(store: LogStore, token: String, pullRemote: Boolean): Boolean {
+        var fits = true
+        for (batch in store.dirtyPlaces().chunked(200)) {
+            var refused = emptyList<BatchRejection>()
+            fits = withinStorageLimit { refused = ApiClient.pushPlaces(batch, token) }
+            if (!fits) break
+            store.markPlacesSynced(batch, refusedIds(refused, batch.map(NamedPlace::id)))
         }
         if (pullRemote) store.applyRemotePlaces(ApiClient.fetchPlaces(token))
+        return fits
     }
 
-    /** Sends this device's corrections, then reads the account's from its cursor. */
-    private suspend fun syncCorrections(context: Context, store: LogStore, token: String, pullRemote: Boolean) {
+    /** Sends this device's corrections, then reads the account's from its cursor. False when the account has no room for them. */
+    private suspend fun syncCorrections(context: Context, store: LogStore, token: String, pullRemote: Boolean): Boolean {
+        var fits = true
         while (true) {
             val batch = store.dirtyCorrections(ApiClient.CORRECTION_BATCH_SIZE)
             if (batch.isEmpty()) break
-            ApiClient.pushCorrections(batch, token)
-            store.markCorrectionsSynced(batch)
+            var refused = emptyList<BatchRejection>()
+            fits = withinStorageLimit { refused = ApiClient.pushCorrections(batch, token) }
+            if (!fits) break
+            store.markCorrectionsSynced(batch, refusedIds(refused, batch.map(TimelineCorrection::id)))
         }
         // Nothing was downloaded, so the account's corrections are unchanged;
         // the ones created here were just sent.
-        if (!pullRemote) return
+        if (!pullRemote) return fits
         var cursor = preferences(context).getLong(correctionCursorKey(token), 0L)
         while (true) {
             val page = ApiClient.fetchCorrections(cursor, token)
-            if (SecureTokenStore.get() != token) return
+            if (SecureTokenStore.get() != token) return fits
             store.applyRemoteCorrections(page.corrections)
             cursor = page.cursor
             if (!page.hasMore) break
         }
         preferences(context).edit { putLong(correctionCursorKey(token), cursor) }
+        return fits
     }
 
     private suspend fun clearDevice(context: Context) {
@@ -382,6 +429,8 @@ object BackupCoordinator {
             preferences(context).edit { remove(cursorKey(token)); remove(fullPageKey(token)); remove(correctionCursorKey(token)); remove(sleepCursorKey(token)); remove(sleepSentKey(token)) }
         }
         AutomaticCaptureService.setEnabled(context, false)
+        // Set before the records go, so a scan starting from here on already skips them.
+        PhotoLibrary.setDeletionCutoff(context, System.currentTimeMillis())
         clearDevice(context)
         syncedRevision = -1L
         lastAttemptAt = null

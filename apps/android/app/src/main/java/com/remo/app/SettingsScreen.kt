@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -68,6 +69,8 @@ import kotlinx.coroutines.launch
 
 internal data class SettingsState(
     val autoCapture: Boolean,
+    /** Location capture does not need this; it only changes what the screen says. */
+    val online: Boolean,
     val locationAccess: LocationAccess,
     val photoAccess: Boolean,
     val photoLocationAccess: Boolean,
@@ -119,7 +122,7 @@ internal fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                     ActionRow(
                         Icons.Outlined.LocationOn,
                         "位置情報の記録",
-                        subtitle = if (state.autoCapture) "移動中は10秒、静止時は5分ごとに記録" else "停止中",
+                        subtitle = CaptureStatusText.settingsSubtitle(state.autoCapture, state.online),
                         trailing = {
                             Switch(
                                 checked = state.autoCapture,
@@ -129,6 +132,15 @@ internal fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                         },
                         onClick = actions.onCapture,
                     )
+                    if (state.autoCapture && !state.online) {
+                        GroupDivider()
+                        Text(
+                            CaptureStatusText.OFFLINE_FOOTER,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.inkSecondary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
                     GroupDivider()
                     // Anything short of "all the time" still records, so it is a warning rather than an error.
                     val locationReady = state.locationAccess == LocationAccess.ALWAYS
@@ -271,7 +283,7 @@ private fun BackupSignInCard(onOpenAuth: () -> Unit) {
                         Text("ログインすると記録と写真の縮小画像をバックアップします。元写真と動画本体は含まれません。", style = MaterialTheme.typography.bodySmall, color = AppColors.inkSecondary, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
-                Button(onClick = onOpenAuth, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).height(48.dp)) { Text("ログイン・新規登録") }
+                Button(onClick = onOpenAuth, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp)) { Text("ログイン・新規登録") }
             }
         }
     }

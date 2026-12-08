@@ -64,6 +64,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,17 +78,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.maps.model.LatLng
 
-/** Collapsed sheet: handle + day header + summary chips. */
+/** Collapsed sheet: handle + day header + summary chips, at the default font size. */
 internal val SheetPeekContentHeight = 124.dp
+
+/** The part of [SheetPeekContentHeight] that does not grow with the font size: the drag handle. */
+internal val SheetHandleHeight = SheetPeekContentHeight - 102.dp
 
 /** Unassigned photos taken within this gap of each other share one timeline row. */
 private const val PHOTO_GROUP_GAP_MS = 30 * 60 * 1000L
@@ -170,9 +177,14 @@ internal fun TimelineSheetContent(
     onNotStay: (startedAt: Long, endedAt: Long) -> Unit,
     onExcludeOutliers: (List<OutlierCandidate>) -> Unit,
     onUndoCorrection: (TimelineCorrection) -> Unit,
+    /** Height in px of the header and summary rows, which the collapsed sheet must show whole. */
+    onPeekRowsHeight: (Int) -> Unit,
 ) {
     val context = LocalContext.current
     var showPicker by remember { mutableStateOf(false) }
+    var headerHeight by remember { mutableIntStateOf(0) }
+    var summaryHeight by remember { mutableIntStateOf(0) }
+    LaunchedEffect(headerHeight, summaryHeight) { onPeekRowsHeight(headerHeight + summaryHeight) }
     var placeLabels by remember(selectedDate) { mutableStateOf<Map<String, StayPlaceLabel>>(emptyMap()) }
     var placesExpanded by rememberSaveable { mutableStateOf(false) }
     val items = remember(timeline, sleep) { buildSheetItems(timeline, sleep) }
@@ -182,7 +194,7 @@ internal fun TimelineSheetContent(
         val stays = timeline.activities.filter { it.kind == TimelineActivityKind.STAY }
         stays.mapIndexed { index, stay -> stay.id to stays.getOrNull(index - 1) }.toMap()
     }
-    val dayCorrections = remember(selectedDate, corrections) {
+    val dayCorrections = remember(selectedDate, corrections, java.util.TimeZone.getDefault().id) {
         val dayStart = parseDate(selectedDate).timeInMillis
         val dayEnd = parseDate(shiftDay(selectedDate, 1)).timeInMillis
         corrections.filter { !it.deleted && it.endedAt >= dayStart && it.startedAt < dayEnd }
@@ -190,10 +202,10 @@ internal fun TimelineSheetContent(
 
     LazyColumn(modifier.fillMaxWidth(), state = listState, contentPadding = PaddingValues(bottom = bottomPadding)) {
         item(key = "header") {
-            DayHeader(selectedDate, onDateChange) { showPicker = true }
+            Box(Modifier.onSizeChanged { headerHeight = it.height }) { DayHeader(selectedDate, onDateChange) { showPicker = true } }
         }
         item(key = "summary") {
-            DaySummaryRow(summary, loaded)
+            Box(Modifier.onSizeChanged { summaryHeight = it.height }) { DaySummaryRow(summary, loaded) }
         }
         if (loaded && timeline.outliers.isNotEmpty()) {
             item(key = "outliers") {
@@ -263,7 +275,7 @@ internal fun TimelineSheetContent(
         }
     }
     // Resolve stay names once per day so rows and the places section agree.
-    LaunchedEffect(timeline) {
+    LaunchedEffect(timeline, placeLabelRevision) {
         timeline.activities.filter { it.kind == TimelineActivityKind.STAY }.forEach { stay ->
             val coordinate = stay.coordinate ?: return@forEach
             if (stay.id !in placeLabels) resolveStayPlaceLabel(context, coordinate)?.let { onLabel(stay.id, it) }
@@ -275,7 +287,7 @@ internal fun TimelineSheetContent(
 private fun DayHeader(selectedDate: String, onDateChange: (String) -> Unit, onOpenPicker: () -> Unit) {
     val today = dayKey(System.currentTimeMillis())
     val isToday = selectedDate >= today
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "日付を選択", onClick = onOpenPicker).padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -302,7 +314,7 @@ private fun DayHeader(selectedDate: String, onDateChange: (String) -> Unit, onOp
 private fun DaySummaryRow(summary: DaySummary, loaded: Boolean) {
     Row(
         // Distance, stays, photos and sleep together are wider than most phones.
-        Modifier.fillMaxWidth().height(46.dp).horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 46.dp).horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -313,7 +325,7 @@ private fun DaySummaryRow(summary: DaySummary, loaded: Boolean) {
                 if (summary.distanceMeters >= 1.0) SummaryChip(Icons.Outlined.Route, AppColors.teal, formatDistance(summary.distanceMeters))
                 if (summary.stayCount > 0) SummaryChip(Icons.Outlined.Place, AppColors.green, "滞在 ${summary.stayCount}")
                 if (summary.photoCount + summary.videoCount > 0) {
-                    SummaryChip(Icons.Outlined.PhotoCamera, AppColors.amber, "${summary.photoCount + summary.videoCount}")
+                    SummaryChip(Icons.Outlined.PhotoCamera, AppColors.amber, "${summary.photoCount + summary.videoCount}", description = "写真と動画 ${summary.photoCount + summary.videoCount}件")
                 }
                 if (summary.sleepMs > 0L) SummaryChip(Icons.Outlined.Bedtime, AppColors.indigo, "睡眠 ${activityDurationLabel(summary.sleepMs)}")
             }
@@ -322,9 +334,11 @@ private fun DaySummaryRow(summary: DaySummary, loaded: Boolean) {
 }
 
 @Composable
-internal fun SummaryChip(icon: ImageVector, tint: Color, text: String) {
+internal fun SummaryChip(icon: ImageVector, tint: Color, text: String, description: String? = null) {
     Row(
-        Modifier.height(32.dp).background(AppColors.surfaceMuted, MaterialTheme.shapes.small).padding(horizontal = 10.dp),
+        // `description` replaces `text` for TalkBack when the icon carries the meaning ("4" next to a camera).
+        Modifier.heightIn(min = 32.dp).background(AppColors.surfaceMuted, MaterialTheme.shapes.small).padding(horizontal = 10.dp)
+            .then(if (description != null) Modifier.clearAndSetSemantics { contentDescription = description } else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -697,7 +711,7 @@ private fun LazyListScope.stayPlacesSection(
 private fun StayPlaceRow(place: StayPlace, resolvedLabel: StayPlaceLabel?, onLabel: (StayPlaceLabel) -> Unit, onClick: () -> Unit) {
     val context = LocalContext.current
     // Lazily resolved, so only places scrolled into view hit the geocoder.
-    LaunchedEffect(place.id, place.coordinate) {
+    LaunchedEffect(place.id, place.coordinate, placeLabelRevision) {
         if (resolvedLabel == null) resolveStayPlaceLabel(context, place.coordinate)?.let(onLabel)
     }
     val label = resolvedLabel.named(place.coordinate)

@@ -15,6 +15,12 @@ class RemoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        ApiClient.serverTimeListener = ApiClient.ServerTimeListener { sent, received, serverTime, date ->
+            responseAnchor(bootSession(this), sent, received, serverTime, date)?.let { anchor ->
+                // The request itself succeeded; a database failure is reported by the store.
+                ignoringDatabaseError(Unit) { LogStore.get(this).saveClockAnchor(anchor) }
+            }
+        }
         // Line gradients and chevron textures need the current Maps renderer.
         MapsInitializer.initialize(this, MapsInitializer.Renderer.LATEST) {}
     }

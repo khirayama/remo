@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -58,6 +60,12 @@ data class LogEntry(
     val photoCount: Int = 0,
     val source: EventSource = EventSource.LOCATION,
     val updatedAt: Long = System.currentTimeMillis(),
+    /** What the device clock said, only when it differs from [startedAt] (docs/DEVICE-CLOCK.md). */
+    val deviceStartedAt: Long? = null,
+    // The clock fields below stay on this device; they are never synced or exported.
+    val clockBoot: String? = null,
+    val clockMonoMs: Long? = null,
+    val clockBasis: ClockBasis? = null,
 ) {
     val displayTitle: String
         get() = if (source == EventSource.PHOTO) "写真" else "位置情報"
@@ -111,6 +119,9 @@ data class NamedPlace(
 /** A deletion waiting to be sent, with the hints that tell the server where the record is stored. */
 data class PendingDeletion(val id: String, val deletedAt: Long, val startedAt: Long?, val source: EventSource?)
 
+/** What one clock correction pass moved. */
+data class ClockCorrectionSummary(val moved: Int, val maxShiftMs: Long, val movedByBasis: Map<String, Int>)
+
 /** A day whose records changed since its stays were last detected. */
 data class DirtyDay(val day: String, val token: Long)
 
@@ -131,7 +142,7 @@ data class RangeSummary(val locationCount: Int, val photoCount: Int)
  */
 class LogStore internal constructor(context: Context, databaseName: String = "rem_logs.db", legacyStorageName: String = STORAGE_NAME) {
     private val preferences = context.getSharedPreferences(legacyStorageName, Context.MODE_PRIVATE)
-    private val helper = object : SQLiteOpenHelper(context, databaseName, null, 6) {
+    private val helper = object : SQLiteOpenHelper(context, databaseName, null, 8) {
         override fun onCreate(db: SQLiteDatabase) {
             createTables(db)
         }
@@ -148,11 +159,19 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
                 db.execSQL("ALTER TABLE entries ADD COLUMN rejected_message TEXT")
                 db.execSQL(REJECTED_INDEX)
             }
+            // The refusal of a place or correction is recorded on it. Older
+            // versions get the current corrections table from the steps above.
+            if (oldVersion in 4..6) db.execSQL("ALTER TABLE places ADD COLUMN rejected_epoch INTEGER NOT NULL DEFAULT 0")
+            if (oldVersion in 5..6) db.execSQL("ALTER TABLE corrections ADD COLUMN rejected_epoch INTEGER NOT NULL DEFAULT 0")
+            if (oldVersion in 4..7) migrateClock(db)
         }
     }.apply { setWriteAheadLoggingEnabled(true) }
     private val mutex = Mutex()
     private var loaded = false
     private var epoch = 1L
+    /** A copy of the anchors table, so a fix can be timed without waiting for the database. */
+    @Volatile var clockAnchors: List<ClockAnchor> = emptyList()
+        private set
     var revision: Long by mutableStateOf(0L)
         private set
     var generation: Long by mutableStateOf(0L)
@@ -160,22 +179,37 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
     /** Records and deletions that still have to be uploaded. */
     var hasPendingChanges: Boolean by mutableStateOf(false)
         private set
+    /** False when the database could not be opened (disk full, corrupt file): nothing is stored and the home screen says so. */
+    var storageAvailable: Boolean by mutableStateOf(true)
+        private set
 
     // One owner for UI and capture writes. Disk work never runs on the UI thread.
     private suspend fun <T> access(block: (SQLiteDatabase) -> T): T = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val db = helper.writableDatabase
-            if (!loaded) {
-                migrateLegacy(db)
-                epoch = metadata(db, EPOCH_KEY)?.toLongOrNull() ?: 1L
-                loaded = true
-                refreshPending(db)
-            }
-            block(db)
+            block(openDatabase())
         }
     }
 
-    suspend fun reload() = access { Unit }
+    private fun openDatabase(): SQLiteDatabase = try {
+        val db = helper.writableDatabase
+        if (!loaded) {
+            migrateLegacy(db)
+            epoch = metadata(db, EPOCH_KEY)?.toLongOrNull() ?: 1L
+            clockAnchors = readClockAnchors(db)
+            loaded = true
+            refreshPending(db)
+        }
+        if (!storageAvailable) Snapshot.withMutableSnapshot { storageAvailable = true }
+        db
+    } catch (error: Exception) {
+        Log.e("RemoLogStore", "timeline database unavailable", error)
+        Snapshot.withMutableSnapshot { storageAvailable = false }
+        // A failed legacy migration is the same to callers: there is no usable database.
+        throw error as? SQLiteException ?: SQLiteException("timeline database unavailable", error)
+    }
+
+    /** Opens the database ahead of use. A failure is reported by [storageAvailable]. */
+    suspend fun reload() = ignoringDatabaseError(Unit) { access { } }
     internal suspend fun close() = withContext(Dispatchers.IO) { mutex.withLock { helper.close() } }
 
     // ---- Reading ----------------------------------------------------------------
@@ -332,9 +366,12 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         refreshPending(db)
     }
 
-    /** Records the server refused: they are stored, but they are not in the backup. */
+    /** Records, places and corrections the server refused: they are stored, but they are not in the backup. */
     suspend fun rejectedCount(): Int = access { db ->
-        db.rawQuery("SELECT COUNT(*) FROM entries WHERE rejected_message IS NOT NULL", null).use { it.moveToFirst(); it.getInt(0) }
+        db.rawQuery(
+            "SELECT (SELECT COUNT(*) FROM entries WHERE rejected_message IS NOT NULL) + (SELECT COUNT(*) FROM places WHERE rejected_epoch = ?1) + (SELECT COUNT(*) FROM corrections WHERE rejected_epoch = ?1)",
+            arrayOf(epoch.toString()),
+        ).use { it.moveToFirst(); it.getInt(0) }
     }
 
     /** Photo records the server refused; their previews cannot be uploaded either. */
@@ -400,6 +437,66 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         changed
     }
 
+    // ---- Device clock -----------------------------------------------------------
+
+    /**
+     * Keeps the newest anchors of the anchor's boot session, which is the
+     * current one, and forgets other sessions that have nothing left to upload.
+     */
+    suspend fun saveClockAnchor(anchor: ClockAnchor) = access { db ->
+        transaction(db) {
+            db.insertOrThrow("clock_anchors", null, ContentValues().apply {
+                put("boot", anchor.boot); put("mono_ms", anchor.monoMs); put("server_ms", anchor.serverMs)
+            })
+            db.execSQL(
+                "DELETE FROM clock_anchors WHERE boot = ?1 AND rowid NOT IN (SELECT rowid FROM clock_anchors WHERE boot = ?1 ORDER BY mono_ms DESC LIMIT $MAX_CLOCK_ANCHORS_PER_BOOT)",
+                arrayOf<Any>(anchor.boot),
+            )
+            db.execSQL(
+                "DELETE FROM clock_anchors WHERE boot != ? AND NOT EXISTS (SELECT 1 FROM entries WHERE entries.clock_boot = clock_anchors.boot AND entries.synced_epoch < ?)",
+                arrayOf<Any>(anchor.boot, epoch),
+            )
+        }
+        clockAnchors = readClockAnchors(db)
+    }
+
+    /** Whether a record waiting for upload may still get a better time. */
+    suspend fun hasClockCandidates(): Boolean = access { db ->
+        db.rawQuery("SELECT 1 FROM entries WHERE $CLOCK_CORRECTABLE LIMIT 1", arrayOf(epoch.toString())).use { it.moveToFirst() }
+    }
+
+    /**
+     * Solves the time of the records waiting for upload again. updatedAt stays:
+     * this is not an edit that should win over one made elsewhere. Null when
+     * nothing was written.
+     */
+    suspend fun correctClock(currentBoot: String?): ClockCorrectionSummary? = access { db ->
+        val candidates = db.rawQuery("SELECT $CLOCK_COLUMNS FROM entries WHERE $CLOCK_CORRECTABLE", arrayOf(epoch.toString())).use(::readClockRecords)
+        if (candidates.isEmpty()) return@access null
+        val anchors = readClockAnchors(db)
+        val anchoredBoots = anchors.mapTo(HashSet(), ClockAnchor::boot)
+        // Without an anchor the whole session is the evidence, sent records included.
+        val evidence = candidates.mapTo(HashSet(), ClockRecord::boot).filterNot { it in anchoredBoots }.flatMap { boot ->
+            db.rawQuery("SELECT $CLOCK_COLUMNS FROM entries WHERE clock_boot = ? AND clock_mono_ms IS NOT NULL", arrayOf(boot)).use(::readClockRecords)
+        }
+        val rewrites = planClockCorrection(candidates + evidence, anchors, currentBoot)
+        if (rewrites.isEmpty()) return@access null
+        val moved = rewrites.filter { it.shiftMs > 0L }
+        transaction(db) {
+            rewrites.forEach { rewrite ->
+                db.update("entries", ContentValues().apply {
+                    put("started_at", rewrite.startedAt); put("device_started_at", rewrite.deviceStartedAt)
+                    put("clock_basis", rewrite.basis.wireValue)
+                    // A refusal was about the old time.
+                    if (rewrite.shiftMs > 0L) putNull("rejected_message")
+                }, "id = ?", arrayOf(rewrite.id))
+            }
+            moved.flatMap { listOf(it.previousStartedAt, it.startedAt) }.distinctBy(::dayKey).forEach { markDay(db, it) }
+        }
+        if (moved.isNotEmpty()) published(db)
+        ClockCorrectionSummary(moved.size, moved.maxOfOrNull(ClockRewrite::shiftMs) ?: 0L, moved.groupingBy { it.basis.wireValue }.eachCount())
+    }
+
     // ---- Whose records these are ------------------------------------------------
 
     /** The account these records are backed up to, or null when they never were. */
@@ -455,9 +552,14 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         db.rawQuery("SELECT id, name, latitude, longitude, updated_at, deleted, radius_meters, anchors, merged_into FROM places WHERE synced_epoch < ?", arrayOf(epoch.toString())).use(::readPlaces)
     }
 
-    suspend fun markPlacesSynced(sent: List<NamedPlace>) = access { db ->
+    /**
+     * Marks sent places as handled, unless they were edited while the request
+     * was in flight. A [refused] one is not sent again until it changes, and is
+     * counted as not backed up until then.
+     */
+    suspend fun markPlacesSynced(sent: List<NamedPlace>, refused: Set<String> = emptySet()) = access { db ->
         transaction(db) {
-            sent.forEach { db.execSQL("UPDATE places SET synced_epoch = ? WHERE id = ? AND updated_at = ?", arrayOf<Any>(epoch, it.id, it.updatedAt)) }
+            sent.forEach { db.execSQL("UPDATE places SET synced_epoch = ?, rejected_epoch = ? WHERE id = ? AND updated_at = ?", arrayOf<Any>(epoch, if (it.id in refused) epoch else 0L, it.id, it.updatedAt)) }
         }
         refreshPending(db)
     }
@@ -515,11 +617,12 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         ).use(::readCorrections)
     }
 
-    suspend fun markCorrectionsSynced(sent: List<TimelineCorrection>) = access { db ->
+    /** Like [markPlacesSynced]. */
+    suspend fun markCorrectionsSynced(sent: List<TimelineCorrection>, refused: Set<String> = emptySet()) = access { db ->
         transaction(db) {
             // A correction deleted while the request was in flight is not the one
             // the server acknowledged, so it stays queued.
-            sent.forEach { db.execSQL("UPDATE corrections SET synced_epoch = ? WHERE id = ? AND created_at = ? AND deleted = ?", arrayOf<Any>(epoch, it.id, it.createdAt, if (it.deleted) 1 else 0)) }
+            sent.forEach { db.execSQL("UPDATE corrections SET synced_epoch = ?, rejected_epoch = ? WHERE id = ? AND created_at = ? AND deleted = ?", arrayOf<Any>(epoch, if (it.id in refused) epoch else 0L, it.id, it.createdAt, if (it.deleted) 1 else 0)) }
         }
         refreshPending(db)
     }
@@ -542,7 +645,7 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
                     markDaysInRange(db, remote.startedAt, remote.endedAt)
                     changed = true
                 } else if (remote.deleted && !local.deleted) {
-                    db.execSQL("UPDATE corrections SET deleted = 1, synced_epoch = ? WHERE id = ?", arrayOf<Any>(epoch, remote.id))
+                    db.execSQL("UPDATE corrections SET deleted = 1, synced_epoch = ?, rejected_epoch = 0 WHERE id = ?", arrayOf<Any>(epoch, remote.id))
                     markDaysInRange(db, local.startedAt, local.endedAt)
                     changed = true
                 }
@@ -691,6 +794,25 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         }
     }
 
+    private fun readClockAnchors(db: SQLiteDatabase): List<ClockAnchor> =
+        db.rawQuery("SELECT boot, mono_ms, server_ms FROM clock_anchors", null).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(ClockAnchor(cursor.getString(0), cursor.getLong(1), cursor.getLong(2))) }
+        }
+
+    private fun readClockRecords(cursor: Cursor): List<ClockRecord> = buildList(cursor.count) {
+        while (cursor.moveToNext()) {
+            add(ClockRecord(
+                id = cursor.getString(0),
+                startedAt = cursor.getLong(1),
+                deviceStartedAt = if (cursor.isNull(2)) null else cursor.getLong(2),
+                boot = cursor.getString(3),
+                monoMs = cursor.getLong(4),
+                basis = clockBasis(if (cursor.isNull(5)) null else cursor.getString(5)),
+                pending = cursor.getLong(6) < epoch,
+            ))
+        }
+    }
+
     private fun migrateLegacy(db: SQLiteDatabase) {
         val migrated = db.rawQuery("SELECT name FROM metadata WHERE name = 'legacy_imported'", null).use { it.moveToFirst() }
         if (migrated) return
@@ -743,7 +865,12 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         private const val OWNER_KEY = "owner"
         private const val EPOCH_KEY = "epoch"
         private const val IMPORT_BATCH = 2_000
-        private const val COLUMNS = "id, started_at, latitude, longitude, original_latitude, original_longitude, location_source, auto_placement_disabled, accuracy_meters, media_type, photo_count, source, updated_at"
+        private const val COLUMNS = "id, started_at, latitude, longitude, original_latitude, original_longitude, location_source, auto_placement_disabled, accuracy_meters, media_type, photo_count, source, updated_at, device_started_at, clock_boot, clock_mono_ms, clock_basis"
+        private const val CLOCK_COLUMNS = "id, started_at, device_started_at, clock_boot, clock_mono_ms, clock_basis, synced_epoch"
+        // The condition of the partial index entries_clock_open, so the pass
+        // before each upload reads only the records it may rewrite.
+        private const val CLOCK_OPEN = "clock_boot IS NOT NULL AND (clock_basis IS NULL OR clock_basis = 'inferred')"
+        private const val CLOCK_CORRECTABLE = "$CLOCK_OPEN AND clock_mono_ms IS NOT NULL AND synced_epoch < ?"
 
         private fun createTables(db: SQLiteDatabase) {
             db.execSQL(
@@ -752,15 +879,17 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
                     original_latitude REAL, original_longitude REAL, location_source TEXT,
                     auto_placement_disabled INTEGER NOT NULL DEFAULT 0, accuracy_meters REAL, media_type TEXT,
                     photo_count INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, updated_at INTEGER NOT NULL,
-                    synced_epoch INTEGER NOT NULL DEFAULT 0, rejected_message TEXT)""",
+                    synced_epoch INTEGER NOT NULL DEFAULT 0, rejected_message TEXT,
+                    device_started_at INTEGER, clock_boot TEXT, clock_mono_ms INTEGER, clock_basis TEXT)""",
             )
             db.execSQL("CREATE INDEX entries_time ON entries(started_at)")
             db.execSQL("CREATE INDEX entries_sync ON entries(synced_epoch)")
             db.execSQL("CREATE INDEX entries_photo ON entries(started_at) WHERE source = 'photo'")
             db.execSQL(REJECTED_INDEX)
+            createClockSchema(db)
             db.execSQL("CREATE TABLE deleted (id TEXT PRIMARY KEY NOT NULL, synced INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER, started_at INTEGER, source TEXT)")
             db.execSQL("CREATE TABLE dirty_days (day TEXT PRIMARY KEY NOT NULL, token INTEGER NOT NULL)")
-            db.execSQL("CREATE TABLE places (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, synced_epoch INTEGER NOT NULL DEFAULT 0, radius_meters REAL, anchors TEXT, merged_into TEXT)")
+            db.execSQL("CREATE TABLE places (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, synced_epoch INTEGER NOT NULL DEFAULT 0, radius_meters REAL, anchors TEXT, merged_into TEXT, rejected_epoch INTEGER NOT NULL DEFAULT 0)")
             db.execSQL("CREATE TABLE metadata (name TEXT PRIMARY KEY NOT NULL, value TEXT)")
             createCorrectionsTable(db)
         }
@@ -770,10 +899,24 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
                 """CREATE TABLE corrections (
                     id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, started_at INTEGER NOT NULL,
                     ended_at INTEGER NOT NULL, created_at INTEGER NOT NULL, source TEXT NOT NULL,
-                    deleted INTEGER NOT NULL DEFAULT 0, synced_epoch INTEGER NOT NULL DEFAULT 0)""",
+                    deleted INTEGER NOT NULL DEFAULT 0, synced_epoch INTEGER NOT NULL DEFAULT 0,
+                    rejected_epoch INTEGER NOT NULL DEFAULT 0)""",
             )
             db.execSQL("CREATE INDEX corrections_sync ON corrections(synced_epoch)")
             db.execSQL("CREATE INDEX corrections_time ON corrections(started_at, ended_at)")
+        }
+
+        private fun createClockSchema(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE clock_anchors (boot TEXT NOT NULL, mono_ms INTEGER NOT NULL, server_ms INTEGER NOT NULL)")
+            db.execSQL("CREATE INDEX entries_clock_boot ON entries(clock_boot, synced_epoch) WHERE clock_boot IS NOT NULL")
+            db.execSQL("CREATE INDEX entries_clock_open ON entries(synced_epoch) WHERE $CLOCK_OPEN")
+        }
+
+        /** Version 8 added what the device clock correction needs. */
+        private fun migrateClock(db: SQLiteDatabase) {
+            listOf("device_started_at INTEGER", "clock_boot TEXT", "clock_mono_ms INTEGER", "clock_basis TEXT")
+                .forEach { db.execSQL("ALTER TABLE entries ADD COLUMN $it") }
+            createClockSchema(db)
         }
 
         /** Version 4 stored only a place's name and coordinate. */
@@ -822,6 +965,8 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
             put("accuracy_meters", entry.accuracyMeters); put("media_type", entry.mediaType?.wireValue)
             put("photo_count", entry.photoCount); put("source", entry.source.wireValue)
             put("updated_at", entry.updatedAt); put("synced_epoch", syncedEpoch)
+            put("device_started_at", entry.deviceStartedAt); put("clock_boot", entry.clockBoot)
+            put("clock_mono_ms", entry.clockMonoMs); put("clock_basis", entry.clockBasis?.wireValue)
             // Any write is a change here, so a record the server refused is tried again.
             putNull("rejected_message")
         }
@@ -850,6 +995,10 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
                     photoCount = cursor.getInt(10).coerceAtLeast(0),
                     source = source,
                     updatedAt = cursor.getLong(12),
+                    deviceStartedAt = if (cursor.isNull(13)) null else cursor.getLong(13),
+                    clockBoot = if (cursor.isNull(14)) null else cursor.getString(14),
+                    clockMonoMs = if (cursor.isNull(15)) null else cursor.getLong(15),
+                    clockBasis = clockBasis(if (cursor.isNull(16)) null else cursor.getString(16)),
                 ))
             }
         }
@@ -892,4 +1041,17 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
             )
         }
     }
+}
+
+/**
+ * Runs [block], answering [fallback] when SQLite fails: a full disk or a corrupt
+ * file must not take the app down. Only for callers that can safely go on
+ * without the result; the backup has to see the failure, or it would advance
+ * past records that were never stored.
+ */
+internal inline fun <T> ignoringDatabaseError(fallback: T, block: () -> T): T = try {
+    block()
+} catch (error: SQLiteException) {
+    Log.e("RemoLogStore", "timeline database error", error)
+    fallback
 }

@@ -70,12 +70,15 @@ object PhotoBackup {
         if (code == 401) throw ApiException(401, "Authentication required", "unauthorized")
     }
 
+    /** [STORAGE_LIMIT] is work remaining because the account's previews are full. */
+    enum class Outcome { COMPLETE, PENDING, STORAGE_LIMIT }
+
     /**
      * Uploads previews of photos that are not backed up yet and tells the server which
-     * previews each changed record still has. Returns true while work remains.
+     * previews each changed record still has.
      */
-    suspend fun uploadPending(context: Context, token: String): Boolean = withContext(Dispatchers.IO) {
-        val account = SecureTokenStore.accountId() ?: return@withContext false
+    suspend fun uploadPending(context: Context, token: String): Outcome = withContext(Dispatchers.IO) {
+        val account = SecureTokenStore.accountId() ?: return@withContext Outcome.COMPLETE
         val store = LogStore.get(context)
         val index = PhotoIndexStore.get(context)
         val photos = store.photoEntries()
@@ -84,7 +87,7 @@ object PhotoBackup {
         val pass = CompletedPass(account, PhotoLibrary.indexGeneration, photos.size, photos.maxOfOrNull(LogEntry::updatedAt) ?: 0L, rejected.size)
         // Walking the whole library on every backup is wasted work when neither
         // the library nor the photo records changed since everything was uploaded.
-        if (completedPass == pass) return@withContext false
+        if (completedPass == pass) return@withContext Outcome.COMPLETE
         val active = photos.mapTo(HashSet(), LogEntry::id).apply { removeAll(rejected) }
         val markers = index.uploadedMarkers(account).toMutableMap()
         val manifests = index.pendingManifests()
@@ -96,8 +99,10 @@ object PhotoBackup {
         index.archived().values.forEach { row -> digests[row.eventId]?.add(row.digest) }
         var uploaded = 0
         var unavailable = false
+        var full = false
+        fun remaining() = if (full) Outcome.STORAGE_LIMIT else Outcome.PENDING
         for (photo in PhotoLibrary.queryAll(context)) {
-            if (uploaded >= 200) return@withContext true
+            if (uploaded >= 200) return@withContext remaining()
             val eventId = PhotoLibrary.eventIdFor(context, photo) ?: continue
             if (eventId !in active) continue
             val marker = "${photo.id}:${photo.modifiedAt}:${photo.size}:$eventId"
@@ -132,9 +137,12 @@ object PhotoBackup {
                     // in the backup yet, the preview is too large, or the
                     // account's previews are full): skip it and upload the rest,
                     // but do not call the pass complete.
-                    code == 507 || (code in 400..499 && code != 429) -> unavailable = true
+                    code == 507 || (code in 400..499 && code != 429) -> {
+                        unavailable = true
+                        if (code == 507 && isStorageLimit(request)) full = true
+                    }
                     // Rate limited or the server is unwell: stop this pass.
-                    else -> return@withContext true
+                    else -> return@withContext remaining()
                 }
             } finally { request.disconnect() }
         }
@@ -156,8 +164,12 @@ object PhotoBackup {
             }
         }
         if (!unavailable && !manifestsPending) completedPass = pass
-        unavailable || manifestsPending
+        if (unavailable || manifestsPending) remaining() else Outcome.COMPLETE
     }
+
+    private fun isStorageLimit(request: HttpURLConnection): Boolean = runCatching {
+        ApiClient.errorCode(request.errorStream.bufferedReader().use { it.readText() }) == "storage_limit"
+    }.getOrDefault(false)
 
     /** Tells the server which previews a record still has; it removes the others. */
     private fun sendManifest(eventId: String, digests: List<String>, token: String): Boolean {

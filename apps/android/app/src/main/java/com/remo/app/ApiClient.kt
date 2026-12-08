@@ -1,5 +1,6 @@
 package com.remo.app
 
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -69,6 +70,13 @@ data class BatchRejection(val kind: String, val index: Int, val id: String?, val
 
 object ApiClient {
     private val baseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
+
+    /** Told the server time of every response, to anchor the monotonic clock (docs/DEVICE-CLOCK.md). */
+    fun interface ServerTimeListener {
+        suspend fun onResponse(sentElapsedMs: Long, receivedElapsedMs: Long, serverTimeHeader: String?, dateHeaderMs: Long)
+    }
+
+    @Volatile var serverTimeListener: ServerTimeListener? = null
 
     suspend fun authenticate(email: String, password: String, signUp: Boolean): String = withContext(Dispatchers.IO) {
         val endpoint = if (signUp) "sign-up" else "sign-in"
@@ -148,11 +156,17 @@ object ApiClient {
         val deleted = meta?.optJSONArray("deletions")
         fun text(name: String) = meta?.let { if (it.isNull(name)) null else it.optString(name).takeIf(String::isNotBlank) }
         EventPage(
-            events = List(values.length()) { decodeEvent(values.getJSONObject(it)) },
+            // One record the client cannot read must not fail the whole page
+            // and stall the cursor for every other record.
+            events = (0 until values.length()).mapNotNull { index ->
+                runCatching { decodeEvent(values.getJSONObject(index)) }.getOrNull()
+            },
             // Only records deleted one by one are listed; "delete everything"
             // on another device never removes this device's records.
-            deletions = List(deleted?.length() ?: 0) { index ->
-                deleted!!.getJSONObject(index).let { RemoteDeletion(it.getString("id"), it.optLong("deletedAt")) }
+            deletions = (0 until (deleted?.length() ?: 0)).mapNotNull { index ->
+                val item = deleted?.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optString("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+                RemoteDeletion(id, item.optLong("deletedAt"))
             },
             cursor = SyncCursor.parse(text("cursor")),
             nextPage = text("nextPage"),
@@ -160,7 +174,7 @@ object ApiClient {
         )
     }
 
-    private fun eventPayload(entry: LogEntry): JSONObject = JSONObject()
+    internal fun eventPayload(entry: LogEntry): JSONObject = JSONObject()
             .put("id", entry.id)
             .put("startedAt", entry.startedAt)
             .put("latitude", entry.latitude ?: JSONObject.NULL)
@@ -174,6 +188,7 @@ object ApiClient {
             .put("photoCount", entry.photoCount)
             .put("source", entry.source.wireValue)
             .put("updatedAt", entry.updatedAt)
+            .apply { entry.deviceStartedAt?.let { put("deviceStartedAt", it) } }
 
     /**
      * A 2xx response means the server handled the request, but individual
@@ -214,7 +229,7 @@ object ApiClient {
         requireSuccess(request("POST", "/api/v1/sleep/batch", body.toString(), token))
     }
 
-    private fun postBatch(body: JSONObject, token: String?): List<BatchRejection> {
+    private suspend fun postBatch(body: JSONObject, token: String?): List<BatchRejection> {
         val response = request("POST", "/api/v1/events/batch", body.toString(), token)
         requireSuccess(response)
         return parseBatchRejections(response.body)
@@ -242,11 +257,14 @@ object ApiClient {
         List(values.length()) { index -> decodePlace(values.getJSONObject(index)) }
     }
 
-    suspend fun pushPlaces(places: List<NamedPlace>, token: String?) = withContext(Dispatchers.IO) {
+    suspend fun pushPlaces(places: List<NamedPlace>, token: String?): List<BatchRejection> = withContext(Dispatchers.IO) {
         val body = JSONObject().put("places", JSONArray().apply {
             places.forEach { put(placePayload(it)) }
         })
-        requireSuccess(request("PUT", "/api/v1/places", body.toString(), token))
+        val response = request("PUT", "/api/v1/places", body.toString(), token)
+        requireSuccess(response)
+        // The server can answer 2xx and still refuse items, like /events/batch.
+        parseBatchRejections(response.body)
     }
 
     private fun placePayload(place: NamedPlace): JSONObject = JSONObject()
@@ -293,7 +311,7 @@ object ApiClient {
     /** The server takes up to 200 corrections per request. */
     const val CORRECTION_BATCH_SIZE = 200
 
-    suspend fun pushCorrections(corrections: List<TimelineCorrection>, token: String?) = withContext(Dispatchers.IO) {
+    suspend fun pushCorrections(corrections: List<TimelineCorrection>, token: String?): List<BatchRejection> = withContext(Dispatchers.IO) {
         require(corrections.isNotEmpty() && corrections.size <= CORRECTION_BATCH_SIZE)
         val body = JSONObject().put("corrections", JSONArray().apply {
             corrections.forEach { correction ->
@@ -307,7 +325,10 @@ object ApiClient {
                     .put("deleted", correction.deleted))
             }
         })
-        requireSuccess(request("PUT", "/api/v1/corrections", body.toString(), token))
+        val response = request("PUT", "/api/v1/corrections", body.toString(), token)
+        requireSuccess(response)
+        // The server can answer 2xx and still refuse items, like /events/batch.
+        parseBatchRejections(response.body)
     }
 
     /** Writes after [after], in the order they were written; follow up while [CorrectionPage.hasMore]. */
@@ -391,7 +412,7 @@ object ApiClient {
         value.optString("scope", "read").ifBlank { "read" },
     )
 
-    private fun decodeEvent(value: JSONObject): LogEntry {
+    internal fun decodeEvent(value: JSONObject): LogEntry {
         val latitude = value.optDouble("latitude").takeUnless(Double::isNaN)
         val longitude = value.optDouble("longitude").takeUnless(Double::isNaN)
         val coordinates = if (hasUsableCoordinates(latitude, longitude)) latitude to longitude else null
@@ -414,10 +435,11 @@ object ApiClient {
             photoCount = value.optInt("photoCount", 0).coerceAtLeast(0),
             source = source,
             updatedAt = value.optLong("updatedAt", value.getLong("startedAt")),
+            deviceStartedAt = (value.opt("deviceStartedAt") as? Number)?.toLong(),
         )
     }
 
-    private fun request(method: String, path: String, body: String? = null, token: String? = null): Response {
+    private suspend fun request(method: String, path: String, body: String? = null, token: String? = null): Response {
         val connection = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
@@ -433,7 +455,13 @@ object ApiClient {
             }
         }
         return try {
+            // Connecting first keeps the handshake out of the timed round trip.
+            connection.connect()
+            val sentAt = SystemClock.elapsedRealtime()
             if (body != null) connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            connection.responseCode
+            val receivedAt = SystemClock.elapsedRealtime()
+            serverTimeListener?.onResponse(sentAt, receivedAt, connection.getHeaderField("X-Remo-Server-Time"), connection.getHeaderFieldDate("Date", 0L))
             Response(
                 statusCode = connection.responseCode,
                 body = (if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream)
@@ -464,7 +492,7 @@ object ApiClient {
         if (code == null) message else "$message ($code)"
     }.getOrElse { "通信に失敗しました（APIレスポンスを解析できませんでした）" }
 
-    private fun errorCode(body: String): String? = runCatching {
+    internal fun errorCode(body: String): String? = runCatching {
         val payload = JSONObject(body)
         payload.optJSONObject("error")?.optString("code")?.takeIf(String::isNotBlank)
             ?: payload.optString("code").takeIf(String::isNotBlank)
@@ -481,4 +509,20 @@ class ApiException(
     val statusCode: Int,
     override val message: String,
     val code: String? = null,
-) : Exception(message)
+) : Exception(message) {
+    /** The account is full for the kind of data that was sent; the server is working. */
+    val isStorageLimit: Boolean get() = statusCode == 507 && code == "storage_limit"
+}
+
+/**
+ * Runs an upload. False when the server answered that this kind of data is
+ * full, so the caller leaves it pending and goes on with the other kinds.
+ * Every other failure is thrown.
+ */
+internal inline fun withinStorageLimit(block: () -> Unit): Boolean = try {
+    block()
+    true
+} catch (error: ApiException) {
+    if (!error.isStorageLimit) throw error
+    false
+}
