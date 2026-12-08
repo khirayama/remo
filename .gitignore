@@ -4,7 +4,7 @@
 .dev.vars*
 !.dev.vars.example
 .claude/settings.local.json
-node_modules/
+node_modules
 dist/
 coverage/
 .wrangler/
@@ -25,6 +25,9 @@ apps/ios/LocalSecrets.plist
 *.p12
 *.p8
 *.mobileprovision
+
+# Verification runs (scratch state + proof artifacts)
+.verification/
 
 # Runtime logs and generated screenshots
 *.log

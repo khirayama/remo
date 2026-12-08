@@ -78,10 +78,12 @@ type TimelineCorrection = {
 - `GET /api/v1/places` は各場所に `radiusMeters`・`anchors`・`mergedInto` を（値があるときだけ）含める。
 - `PUT /api/v1/places` は送らなかった項目をサーバーの値のまま残す（古いアプリが名前を変えても基準点は消えない）。削除すると基準点と半径も消す。
 - 端末は送られてきた項目を保存し、編集した場所を送るときは全項目を送る。
+- `PUT /api/v1/places` の応答は `{ "data": { "accepted": n, "rejected"?: [...] } }`。不正な場所は `/events/batch` と同じ形（`{ kind: "place", index, id, message }`）で `rejected` に入れ、正しい場所だけを保存する（`rejected` は空なら省く）。
+- MCP からの編集は、サーバーが保存済みの `updatedAt` より大きい値を同じ SQL 文で決めるので、同じミリ秒の編集でも後から書いた方が残る。
 
 ### 補正（`/api/v1/corrections`）
 
-- `PUT /api/v1/corrections` `{ "corrections": [TimelineCorrection, ...] }`（1〜200 件）→ `{ "data": { "accepted": n } }`。サーバーは新しい id を追加し、既存の id には `deleted: true` だけを反映する（`source` はサーバーが `app` にする）。削除されていない補正が 10,000 件を超えると `507 storage_limit`。
+- `PUT /api/v1/corrections` `{ "corrections": [TimelineCorrection, ...] }`（1〜200 件）→ `{ "data": { "accepted": n, "rejected"?: [...] } }`（不正な補正は `{ kind: "correction", index, id, message }` で `rejected` に入る。空なら省く）。サーバーは新しい id を追加し、既存の id には `deleted: true` だけを反映する（`source` はサーバーが `app` にする）。削除されていない補正が 10,000 件を超えると `507 storage_limit`。
 - `GET /api/v1/corrections?after=<cursor>` → `{ "data": { "corrections": [...], "cursor": <number>, "hasMore": <bool> } }`。`after` 以降に書かれた補正（削除済みを含む）を書いた順に最大 1,000 件返す。`cursor` を次の `after` にし、`hasMore` が false になるまで続ける。最初は `after=0`。
 - 端末の手順（場所の同期の直後）: 未送信の補正（作成・削除）を 200 件ずつ送って送信済みにする → カーソル以降を受け取る → 受け取った補正のうち、手元にないものは追加、`deleted` なら手元も削除済みにする。追加・削除のたびに、範囲が掛かる現地の日を「変更された日」にして滞在キャッシュを作り直す。
 - カーソルはアカウントごとに持つ。未送信の判定は場所と同じ世代（epoch）方式で、所有アカウントの切り替えで世代が進むと全件を送り直す（サーバーは同じ id を重複して作らない）。
