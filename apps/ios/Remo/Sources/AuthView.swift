@@ -129,7 +129,7 @@ private struct ModeSegments: View {
             Rectangle().fill(RemoStyle.outlineStrong).frame(width: 1)
             segment("新規登録", value: true)
         }
-        .frame(height: 40)
+        .frame(minHeight: 40)
         .clipShape(Capsule())
         .overlay(Capsule().stroke(RemoStyle.outlineStrong, lineWidth: 1))
     }
@@ -169,7 +169,7 @@ private struct AuthField<Content: View>: View {
         .tint(RemoStyle.green)
         .padding(.leading, 12)
         .padding(.trailing, 4)
-        .frame(height: 56)
+        .frame(minHeight: 56)
         .background(RemoStyle.surface, in: RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous).stroke(focused ? RemoStyle.green : RemoStyle.outlineStrong, lineWidth: focused ? 2 : 1))
         .accessibilityElement(children: .contain)

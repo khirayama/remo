@@ -52,7 +52,7 @@ final class AuthStore: ObservableObject {
                 "name": email.split(separator: "@").first.map(String.init) ?? "Remo user",
             ])
 
-            let (data, response) = try await AppConfig.session.data(for: request)
+            let (data, response) = try await AppConfig.data(for: request)
             let http = try httpResponse(response)
             guard (200..<300).contains(http.statusCode) else {
                 // The server may require a confirmed address before the first sign-in.
@@ -89,7 +89,7 @@ final class AuthStore: ObservableObject {
             var request = URLRequest(url: endpointURL("api/auth/sign-out"))
             request.httpMethod = "POST"
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            _ = try? await AppConfig.session.data(for: request)
+            _ = try? await AppConfig.data(for: request)
         }
         token = nil
         user = nil
@@ -110,7 +110,7 @@ final class AuthStore: ObservableObject {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: ["password": password])
-            let (data, response) = try await AppConfig.session.data(for: request)
+            let (data, response) = try await AppConfig.data(for: request)
             let http = try httpResponse(response)
             guard (200..<300).contains(http.statusCode) else {
                 if errorCode(from: data) == "invalid_password" { return "パスワードが正しくありません" }
@@ -141,7 +141,7 @@ final class AuthStore: ObservableObject {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)
         }
-        let (data, response) = try await AppConfig.session.data(for: request)
+        let (data, response) = try await AppConfig.data(for: request)
         let http = try httpResponse(response)
         if http.statusCode == 401 { throw APIRequestError.unauthorized }
         return (data, http)
@@ -224,7 +224,7 @@ final class AuthStore: ObservableObject {
     private func fetchCurrentUser(token: String) async throws -> RemoUser {
         var request = URLRequest(url: endpointURL("api/v1/me"))
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await AppConfig.session.data(for: request)
+        let (data, response) = try await AppConfig.data(for: request)
         let http = try httpResponse(response)
         if http.statusCode == 401 { throw AuthError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {

@@ -34,6 +34,10 @@ struct TimelineHomeView: View {
     let logs: [LogEntry]
     /// The day `logs` belong to; it trails `date` while a day is being read.
     let logsDate: Date?
+    /// Changes whenever `logs` is replaced.
+    let logsRevision: Int
+    /// Changes when the system clock or time zone does: every day and time on screen is formatted again.
+    let timeRevision: Int
     /// The library organized once per change; rows and markers look up their photo here.
     let assetIndex: PhotoAssetIndex<PHAsset>
     /// Sleep that ended on `date`, read from HealthKit.
@@ -41,6 +45,8 @@ struct TimelineHomeView: View {
     /// Bedtimes and wake-ups on `date`, including tonight's bedtime.
     let sleepMoments: [SleepMoment]
     let isCapturing: Bool
+    /// Recording continues offline; this only changes what the pill says.
+    let isOnline: Bool
     let canLocate: Bool
     let onEditPhoto: (LogEntry) -> Void
     let onOpenSettings: () -> Void
@@ -78,14 +84,20 @@ struct TimelineHomeView: View {
     @State private var selectedPlaceID: String?
     @State private var allPlaceLabels: [String: StayPlaceLabel] = [:]
     @State private var allPlacesCamera = AllPlacesCamera()
+    /// Bumped when the network returns so lazily resolved rows retry.
+    @State private var labelRevision = 0
+    /// Bumped when the corrections or named places change, so rebuilding the
+    /// timeline does not depend on a signature built from every record.
+    @State private var adjustmentsRevision = 0
 
     private var loaded: Bool { loadedDate == date }
 
-    /// Changes to the corrections or the named places change the day's timeline.
-    private var adjustmentsSignature: String {
-        let corrections = corrections.map { "\($0.id):\($0.deleted)" }.sorted().joined(separator: ",")
-        let places = namedPlaces.places.map { "\($0.id):\($0.updatedAt.timeIntervalSince1970):\($0.deleted):\($0.radiusMeters ?? -1):\($0.anchors?.count ?? -1):\($0.mergedInto ?? "")" }.sorted().joined(separator: ",")
-        return corrections + "#" + places
+    /// Everything a rebuild depends on, as cheap values.
+    private struct SnapshotKey: Equatable {
+        let date: Date
+        let logsDate: Date?
+        let logsRevision: Int
+        let adjustmentsRevision: Int
     }
 
     var body: some View {
@@ -197,7 +209,7 @@ struct TimelineHomeView: View {
         // Picking an activity in the sheet hands the map back to that activity.
         .onChange(of: focus) { _, focus in if focus != nil { stopReplay() } }
         .onChange(of: snapshotRevision) { _, _ in if snapshot.replay == nil { stopReplay() } }
-        .task(id: logs.map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" }.joined(separator: "|") + "@\(date.timeIntervalSince1970)@\(logsDate?.timeIntervalSince1970 ?? 0)@\(adjustmentsSignature)") {
+        .task(id: SnapshotKey(date: date, logsDate: logsDate, logsRevision: logsRevision, adjustmentsRevision: adjustmentsRevision)) {
             // The records of the previous day are still shown while the new day is read.
             guard logsDate == date else { return }
             let requestedDate = date
@@ -217,9 +229,22 @@ struct TimelineHomeView: View {
             focus = nil
             stopReplay()
         }
+        // A correction changes the day's stays and route.
+        .onChange(of: corrections) { _, _ in
+            adjustmentsRevision += 1
+        }
         // A renamed place shows its new name everywhere at once.
         .onChange(of: namedPlaces.places) { _, _ in
+            adjustmentsRevision += 1
             allPlaceLabels = [:]
+            Task { await placeResolver.resolve(snapshot.stayPlaces) }
+        }
+        // Place names need the network. Retry the ones that failed offline as
+        // soon as it is back, instead of waiting for the next day to be opened.
+        .onReceive(NotificationCenter.default.publisher(for: .remoConnectivityRestored)) { _ in
+            StayPlaceLabelResolver.invalidateFailures()
+            allPlaceLabels = [:]
+            labelRevision += 1
             Task { await placeResolver.resolve(snapshot.stayPlaces) }
         }
         // A camera request belongs to the map it was made on.
@@ -227,7 +252,7 @@ struct TimelineHomeView: View {
             cameraRequest = nil
             stopReplay()
         }
-        .task(id: "\(stayIndex.revision)@\(period.rawValue)@\(adjustmentsSignature)") {
+        .task(id: "\(stayIndex.revision)@\(period.rawValue)@\(adjustmentsRevision)") {
             guard let stays = stayIndex.stays else { return }
             let period = period
             let namedPlaces = namedPlaces.places
@@ -254,6 +279,7 @@ struct TimelineHomeView: View {
                 mode = .day
                 date = day
             }
+            .id(timeRevision)
         }
     }
 
@@ -299,7 +325,7 @@ struct TimelineHomeView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     MapControlButton(systemName: "gearshape", label: "設定", action: onOpenSettings)
-                    RecordingPill(recording: isCapturing, action: onOpenSettings)
+                    RecordingPill(recording: isCapturing, online: isOnline, action: onOpenSettings)
                 }
                 ModeToggle(mode: $mode)
             }
@@ -341,7 +367,7 @@ struct TimelineHomeView: View {
                     AllPlacesHeader(period: $period)
                     AllPlacesSummaryRow(places: places, stays: periodStays, progress: stayIndex.progress)
                 } else {
-                    DayHeader(date: $date)
+                    DayHeader(date: $date).id(timeRevision)
                     DaySummaryRow(summary: DaySummary(snapshot: snapshot, sleep: sleep), loaded: loaded)
                 }
             }
@@ -353,6 +379,7 @@ struct TimelineHomeView: View {
                     places: places ?? [],
                     selectedPlaceID: selectedPlaceID,
                     labels: $allPlaceLabels,
+                    labelRevision: labelRevision,
                     expanded: expanded,
                     bottomPadding: safeBottom + 24,
                     onSelect: { place in
@@ -360,6 +387,7 @@ struct TimelineHomeView: View {
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { expanded = false }
                     },
                 )
+                .id(timeRevision)
                 .gesture(drag, including: expanded ? .subviews : .all)
             } else {
             TimelineSheetList(
@@ -383,6 +411,7 @@ struct TimelineHomeView: View {
                 onSelectPhotos: { photoSelection = PhotoSelection(entries: $0) },
                 onOpenHistory: { historyTarget = $0 },
             )
+            .id(timeRevision)
             // Collapsed, the whole sheet drags; open, the list scrolls instead.
             .gesture(drag, including: expanded ? .subviews : .all)
             }
@@ -525,13 +554,14 @@ private struct ReplayBar: View {
 
 private struct RecordingPill: View {
     let recording: Bool
+    let online: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Circle().fill(recording ? RemoStyle.mint : RemoStyle.outlineStrong).frame(width: 8, height: 8)
-                Text(recording ? "記録中" : "記録を停止中").font(RemoFont.labelLarge).foregroundStyle(RemoStyle.ink)
+                Text(CaptureStatusText.pill(isRecording: recording, isOnline: online)).font(RemoFont.labelLarge).foregroundStyle(RemoStyle.ink)
             }
             .padding(.leading, 12)
             .padding(.trailing, 14)
@@ -576,7 +606,7 @@ private struct DayHeader: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
-        .frame(height: 56)
+        .frame(minHeight: 56)
         .sheet(isPresented: $showingPicker) {
             RemoDatePickerSheet(initial: date) { date = $0 }
         }
@@ -623,7 +653,7 @@ private struct DaySummaryRow: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 32)
+        .frame(minHeight: 32)
         .padding(.horizontal, 20)
         .padding(.top, 2)
         .padding(.bottom, 12)
@@ -632,9 +662,9 @@ private struct DaySummaryRow: View {
     private func chips(compact: Bool) -> some View {
         HStack(spacing: compact ? 6 : 8) {
             if summary.distance >= 1 { SummaryChip(systemName: "point.topleft.down.to.point.bottomright.curvepath", tint: RemoStyle.teal, text: formatDistance(summary.distance), compact: compact) }
-            if summary.stayCount > 0 { SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: compact ? "\(summary.stayCount)" : "滞在 \(summary.stayCount)", compact: compact) }
-            if summary.mediaCount > 0 { SummaryChip(systemName: "camera", tint: RemoStyle.amber, text: "\(summary.mediaCount)", compact: compact) }
-            if summary.sleep > 0 { SummaryChip(systemName: "moon", tint: RemoStyle.indigo, text: compact ? activityDurationLabel(summary.sleep) : "睡眠 \(activityDurationLabel(summary.sleep))", compact: compact) }
+            if summary.stayCount > 0 { SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: compact ? "\(summary.stayCount)" : "滞在 \(summary.stayCount)", compact: compact, label: "滞在 \(summary.stayCount)") }
+            if summary.mediaCount > 0 { SummaryChip(systemName: "camera", tint: RemoStyle.amber, text: "\(summary.mediaCount)", compact: compact, label: "写真と動画 \(summary.mediaCount)件") }
+            if summary.sleep > 0 { SummaryChip(systemName: "moon", tint: RemoStyle.indigo, text: compact ? activityDurationLabel(summary.sleep) : "睡眠 \(activityDurationLabel(summary.sleep))", compact: compact, label: "睡眠 \(activityDurationLabel(summary.sleep))") }
         }
     }
 }
@@ -644,6 +674,8 @@ private struct SummaryChip: View {
     let tint: Color
     let text: String
     var compact = false
+    /// Read by VoiceOver instead of `text` when the icon carries the meaning ("4" next to a camera).
+    var label: String? = nil
 
     var body: some View {
         HStack(spacing: 6) {
@@ -651,8 +683,10 @@ private struct SummaryChip: View {
             Text(text).font(RemoFont.labelLarge.monospacedDigit()).foregroundStyle(RemoStyle.ink).lineLimit(1).minimumScaleFactor(0.8)
         }
         .padding(.horizontal, compact ? 7 : 10)
-        .frame(height: 32)
+        .frame(minHeight: 32)
         .background(RemoStyle.surfaceMuted, in: RoundedRectangle(cornerRadius: RemoRadius.small, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label ?? text)
     }
 }
 
@@ -1335,7 +1369,7 @@ private struct PlaceHistorySheet: View {
                             .font(RemoFont.labelMedium)
                             .foregroundStyle(selected ? RemoStyle.onGreenContainer : RemoStyle.inkSecondary)
                             .padding(.horizontal, 10)
-                            .frame(height: 26)
+                            .frame(minHeight: 26)
                             .background(selected ? RemoStyle.greenContainer : RemoStyle.surfaceMuted, in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -1487,7 +1521,7 @@ private struct ModeToggle: View {
                         .font(RemoFont.labelLarge)
                         .foregroundStyle(mode == value ? RemoStyle.onGreenContainer : RemoStyle.inkSecondary)
                         .padding(.horizontal, 14)
-                        .frame(height: 30)
+                        .frame(minHeight: 30)
                         .background(mode == value ? RemoStyle.greenContainer : .clear, in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -1515,7 +1549,7 @@ private struct AllPlacesHeader: View {
                             .foregroundStyle(period == value ? RemoStyle.onGreenContainer : RemoStyle.inkSecondary)
                             .lineLimit(1)
                             .padding(.horizontal, 12)
-                            .frame(height: 28)
+                            .frame(minHeight: 28)
                             .background(period == value ? RemoStyle.greenContainer : .clear, in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -1527,7 +1561,7 @@ private struct AllPlacesHeader: View {
         }
         .padding(.leading, 20)
         .padding(.trailing, 16)
-        .frame(height: 56)
+        .frame(minHeight: 56)
     }
 }
 
@@ -1553,7 +1587,7 @@ private struct AllPlacesSummaryRow: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 32)
+        .frame(minHeight: 32)
         .padding(.horizontal, 20)
         .padding(.top, 2)
         .padding(.bottom, 12)
@@ -1564,6 +1598,8 @@ private struct AllPlacesList: View {
     let places: [AllTimeStayPlace]
     let selectedPlaceID: String?
     @Binding var labels: [String: StayPlaceLabel]
+    /// Changes when connectivity returns, so failed lookups run again.
+    let labelRevision: Int
     let expanded: Bool
     let bottomPadding: CGFloat
     let onSelect: (AllTimeStayPlace) -> Void
@@ -1590,7 +1626,7 @@ private struct AllPlacesList: View {
                         .buttonStyle(RowButtonStyle())
                         .accessibilityHint("訪問履歴を表示")
                         // Lazily resolved, so only places scrolled into view hit the geocoder.
-                        .task(id: place.id) {
+                        .task(id: "\(place.id)@\(labelRevision)") {
                             guard labels[place.id] == nil, let label = await StayPlaceLabelResolver.label(for: place.coordinate) else { return }
                             labels[place.id] = label
                         }

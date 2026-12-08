@@ -102,6 +102,7 @@ private struct RemotePhotoTile: View {
                 }
             }
             .task(id: digest) { image = await PhotoBackup.remoteImage(eventID: entry.id, digest: digest) }
+            .accessibilityLabel(entry.mediaType == .video ? "動画" : "写真")
     }
 }
 
@@ -145,7 +146,9 @@ struct PhotoViewer: View {
         self.remoteDigest = remoteDigest
         self.onClose = onClose
         self.onEditLocation = onEditLocation
-        _loading = State(initialValue: asset != nil)
+        // A backed-up preview still has to download; starting in the error
+        // state would say the photo is missing while it is on its way.
+        _loading = State(initialValue: asset != nil || remoteDigest != nil)
     }
 
     var body: some View {
@@ -183,7 +186,13 @@ struct PhotoViewer: View {
         }
         .overlay(alignment: .bottom) {
             HStack(spacing: 12) {
-                Text(formatCoordinates(entry)).font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(.white.opacity(0.75)).frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(formatCoordinates(entry)).font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(.white.opacity(0.75))
+                    if isEstimatedPhotoLocation(entry) {
+                        Text("位置ログから推定").font(RemoFont.labelSmall).foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: onEditLocation) {
                     HStack(spacing: 8) {
                         RemoGlyph(name: RemoGlyphName.place, size: 18)
@@ -192,7 +201,7 @@ struct PhotoViewer: View {
                     .foregroundStyle(.white)
                     .padding(.leading, 12)
                     .padding(.trailing, 16)
-                    .frame(height: 40)
+                    .frame(minHeight: 40)
                     .background(.white.opacity(0.16), in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -215,6 +224,12 @@ struct PhotoViewer: View {
             loading = false
         }
     }
+}
+
+/// True when the shown position was not read from the photo but estimated from
+/// the location log: applied in the editor, or placed automatically for display.
+func isEstimatedPhotoLocation(_ entry: LogEntry) -> Bool {
+    hasUsableCoordinates(entry.latitude, entry.longitude) && (entry.locationSource == .inferred || entry.isAutoPlaced)
 }
 
 private func locationSourceLabel(_ entry: LogEntry) -> String {
@@ -416,7 +431,7 @@ private struct CoordinateField: View {
             TextField(label, text: $text).font(RemoFont.bodyLarge.monospacedDigit()).keyboardType(.numbersAndPunctuation).focused($focused)
         }
         .padding(.horizontal, 12)
-        .frame(height: 56)
+        .frame(minHeight: 56)
         .overlay(RoundedRectangle(cornerRadius: RemoRadius.extraSmall, style: .continuous).stroke(focused ? RemoStyle.green : RemoStyle.outlineStrong, lineWidth: focused ? 2 : 1))
     }
 }

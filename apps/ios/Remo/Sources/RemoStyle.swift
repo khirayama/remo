@@ -94,21 +94,24 @@ extension UIColor {
     }
 }
 
-/// Type scale matching Android's `RemoTypography` (sp → pt). Everything is set
-/// in the system gothic (sans) face; headings get their hierarchy from weight.
+/// The roles of Android's `RemoTypography`, set on iOS text styles so text
+/// follows the user's Dynamic Type size. At the default size each style is
+/// within 2pt of the Android sp value (14sp has no text style; it becomes 15pt).
+/// Everything is set in the system gothic (sans) face; headings get their
+/// hierarchy from weight.
 enum RemoFont {
-    static let display = Font.system(size: 30, weight: .bold)
-    static let headline = Font.system(size: 22, weight: .bold)
-    static let title = Font.system(size: 20, weight: .bold)
-    static let titleMedium = Font.system(size: 16, weight: .semibold)
-    static let dialogTitle = Font.system(size: 18, weight: .semibold)
-    static let titleSmall = Font.system(size: 15, weight: .semibold)
-    static let bodyLarge = Font.system(size: 16)
-    static let bodyMedium = Font.system(size: 14)
-    static let bodySmall = Font.system(size: 12)
-    static let labelLarge = Font.system(size: 14, weight: .medium)
-    static let labelMedium = Font.system(size: 12, weight: .medium)
-    static let labelSmall = Font.system(size: 11, weight: .medium)
+    static let display = Font.system(.title, weight: .bold)
+    static let headline = Font.system(.title2, weight: .bold)
+    static let title = Font.system(.title3, weight: .bold)
+    static let titleMedium = Font.system(.callout, weight: .semibold)
+    static let dialogTitle = Font.system(.headline, weight: .semibold)
+    static let titleSmall = Font.system(.subheadline, weight: .semibold)
+    static let bodyLarge = Font.system(.callout)
+    static let bodyMedium = Font.system(.subheadline)
+    static let bodySmall = Font.system(.caption)
+    static let labelLarge = Font.system(.subheadline, weight: .medium)
+    static let labelMedium = Font.system(.caption, weight: .medium)
+    static let labelSmall = Font.system(.caption2, weight: .medium)
 }
 
 /// Corner radii matching Android's `RemoShapes`.
@@ -270,7 +273,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .font(RemoFont.labelLarge)
             .foregroundStyle(isEnabled ? RemoStyle.onGreen : RemoStyle.ink.opacity(0.38))
             .frame(maxWidth: .infinity)
-            .frame(height: 48)
+            .frame(minHeight: 48)
             .background(isEnabled ? RemoStyle.green : RemoStyle.ink.opacity(0.12), in: Capsule())
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
@@ -373,10 +376,12 @@ struct RemoDatePickerSheet: View {
 
 enum RemoFormat {
     static let locale = Locale(identifier: "ja_JP")
+    /// Follows the system time zone: these live as long as the app, which can
+    /// be carried into another zone.
     static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = locale
-        calendar.timeZone = .current
+        calendar.timeZone = .autoupdatingCurrent
         return calendar
     }()
 
@@ -384,7 +389,7 @@ enum RemoFormat {
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.calendar = calendar
-        formatter.timeZone = .current
+        formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat = format
         return formatter
     }
@@ -395,6 +400,19 @@ enum RemoFormat {
     static let dayTime = formatter("M月d日（E） HH:mm")
     static let dateTime = formatter("yyyy年M月d日 HH:mm")
     static let backup = formatter("M月d日 HH:mm")
+}
+
+/// The start, in `calendar`'s zone, of the calendar day `date` fell on in
+/// `zone`. A selected day stays the same day when the time zone moves, instead
+/// of sliding to a neighbour; it never ends up after today.
+func sameCalendarDay(_ date: Date, from zone: TimeZone, calendar: Calendar = .current, now: Date = Date()) -> Date {
+    var previous = Calendar(identifier: .gregorian)
+    previous.timeZone = zone
+    var next = Calendar(identifier: .gregorian)
+    next.timeZone = calendar.timeZone
+    let components = previous.dateComponents([.year, .month, .day], from: date)
+    guard let moved = next.date(from: components) else { return calendar.startOfDay(for: date) }
+    return min(next.startOfDay(for: moved), next.startOfDay(for: now))
 }
 
 /// "9月1日（火）"

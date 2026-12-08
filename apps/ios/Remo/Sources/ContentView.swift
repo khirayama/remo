@@ -45,8 +45,22 @@ struct LogEntry: Codable, Identifiable, Equatable {
     var photoCount: Int
     var source: EventSource
     var updatedAt: Date
+    /// What the device clock said, only when `startedAt` was corrected to another time.
+    var deviceStartedAt: Date?
+    /// Where this fix lies on the monotonic clock and how `startedAt` was
+    /// found. They only mean something on this device: never exported or uploaded.
+    var clockBoot: String?
+    var clockMonoMs: Int64?
+    var clockBasis: ClockBasis?
+    /// Set only on the copy shown on screen when a photo's position was filled
+    /// in from the location log; never stored, exported or uploaded.
+    var isAutoPlaced = false
 
-    init(id: String = UUID().uuidString, startedAt: Date = Date(), latitude: Double? = nil, longitude: Double? = nil, originalLatitude: Double? = nil, originalLongitude: Double? = nil, locationSource: PhotoLocationSource? = nil, photoLocationAutoPlacementDisabled: Bool? = false, accuracyMeters: Double? = nil, mediaType: MediaType? = nil, photoCount: Int = 0, source: EventSource = .location, updatedAt: Date = Date()) {
+    private enum CodingKeys: String, CodingKey {
+        case id, startedAt, latitude, longitude, originalLatitude, originalLongitude, locationSource, photoLocationAutoPlacementDisabled, accuracyMeters, mediaType, photoCount, source, updatedAt, deviceStartedAt
+    }
+
+    init(id: String = UUID().uuidString, startedAt: Date = Date(), latitude: Double? = nil, longitude: Double? = nil, originalLatitude: Double? = nil, originalLongitude: Double? = nil, locationSource: PhotoLocationSource? = nil, photoLocationAutoPlacementDisabled: Bool? = false, accuracyMeters: Double? = nil, mediaType: MediaType? = nil, photoCount: Int = 0, source: EventSource = .location, updatedAt: Date = Date(), deviceStartedAt: Date? = nil, clockBoot: String? = nil, clockMonoMs: Int64? = nil, clockBasis: ClockBasis? = nil) {
         self.id = id
         self.startedAt = startedAt
         self.latitude = hasUsableCoordinates(latitude, longitude) ? latitude : nil
@@ -60,6 +74,10 @@ struct LogEntry: Codable, Identifiable, Equatable {
         self.photoCount = max(0, photoCount)
         self.source = source
         self.updatedAt = updatedAt
+        self.deviceStartedAt = source == .location && deviceStartedAt != startedAt ? deviceStartedAt : nil
+        self.clockBoot = clockBoot
+        self.clockMonoMs = clockMonoMs
+        self.clockBasis = clockBasis
     }
 
     var displayTitle: String { source == .photo ? "写真" : "位置情報" }
@@ -89,6 +107,9 @@ final class LogStore: ObservableObject {
     }
 
     func add(_ entry: LogEntry) { database.upsert([entry]) }
+
+    /// Writes a location sample just taken, at [monoMs] on the monotonic clock.
+    func addCaptured(_ entry: LogEntry, monoMs: Int64) { database.addCaptured(entry, boot: DeviceTime.bootSession, monoMs: monoMs) }
 
     /// Writes the photo records of a library scan.
     func upsertScanned(_ entries: [LogEntry]) { database.upsertScanned(entries) }
@@ -149,19 +170,36 @@ final class StayPlaceLabelResolver: ObservableObject {
     /// Keyed by `StayPlace.id` and by every visit's `StayCluster.id`.
     @Published private(set) var labels: [String: StayPlaceLabel] = [:]
     private static var cache: [String: StayPlaceLabel] = [:]
+    /// Offline lookups fail without an answer; don't retry every row for a minute.
+    private static var failureGate = GeocodeFailureGate()
 
     /// One place's label, shared with the per-day cache; used by lazily shown rows.
     static func label(for coordinate: CLLocationCoordinate2D) async -> StayPlaceLabel? {
-        // A name the user gave to the place replaces the geocoder's.
+        // A name the user gave to the place replaces the geocoder's, and still
+        // shows while offline because it is stored on the device.
         NamedPlaces.shared.label(await geocoded(coordinate), at: coordinate)
+    }
+
+    /// Lets the next display retry the places the geocoder could not name offline.
+    static func invalidateFailures() {
+        failureGate.reset()
     }
 
     private static func geocoded(_ coordinate: CLLocationCoordinate2D) async -> StayPlaceLabel? {
         let key = String(format: "%.4f,%.4f", coordinate.latitude, coordinate.longitude)
         if let cached = cache[key] { return cached }
+        // CLGeocoder needs the network. Skip the request entirely while offline
+        // so a row does not wait for a timeout.
+        guard ConnectivityMonitor.shared.isOnline else { return nil }
+        let now = Date()
+        guard failureGate.shouldAttempt(key, now: now) else { return nil }
         let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
         guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location, preferredLocale: RemoFormat.locale).first,
-              let label = stayPlaceLabel(placemark) else { return nil }
+              let label = stayPlaceLabel(placemark) else {
+            failureGate.recordFailure(key, now: Date())
+            return nil
+        }
+        failureGate.recordSuccess(key)
         cache[key] = label
         return label
     }
@@ -270,6 +308,15 @@ private struct TrackerHomeView: View {
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
     /// Only the selected day is kept in memory; it is read again whenever the stored records change.
     @State private var dayRecords: (date: Date, logs: [LogEntry])?
+    /// Bumped whenever `dayRecords` is replaced, so the timeline rebuilds from
+    /// a cheap key instead of comparing every record on each body evaluation.
+    @State private var logsRevision = 0
+    /// Bumped when the system clock or time zone changes.
+    @State private var timeRevision = 0
+    /// The zone `selectedDate` and the export range are days of.
+    @State private var dayZone = TimeZone.current
+    /// The library revision whose records the last completed scan stored; nil asks for a scan.
+    @State private var scannedLibraryRevision: Int?
     @State private var selectedLog: LogEntry?
     @State private var showingSettings = false
     @State private var locationAccess = LocationAccess.current
@@ -291,8 +338,12 @@ private struct TrackerHomeView: View {
     @State private var exportEndDate = Calendar.current.startOfDay(for: Date())
     @State private var syncInFlight = false
     @State private var syncQueued = false
-    @State private var lastSyncAttemptAt: Date?
-    @State private var lastPullAt: Date?
+    // A forced request made while a sync runs must stay forced when it is rerun,
+    // or the five-minute throttle would drop it.
+    @State private var syncQueuedForce = false
+    // Monotonic milliseconds (DeviceTime), so setting the clock back does not pause automatic backup.
+    @State private var lastSyncAttemptAt: Int64?
+    @State private var lastPullAt: Int64?
     @State private var lastBackupAt: Date? = UserDefaults.standard.object(forKey: "remo.last-backup-at") as? Date
     /// Records the server refused; counted in the backup status and settings.
     @State private var rejectedRecords = 0
@@ -305,6 +356,7 @@ private struct TrackerHomeView: View {
     @State private var confirmingReplace = false
     @State private var showingIntro = !UserDefaults.standard.bool(forKey: introShownKey) && CLLocationManager().authorizationStatus == .notDetermined
     @StateObject private var stayIndex = StayIndexStore()
+    @StateObject private var connectivity = ConnectivityMonitor.shared
 
     private static let introShownKey = "remo.intro.shown"
     private var canLocate: Bool { locationAccess != .none }
@@ -317,11 +369,14 @@ private struct TrackerHomeView: View {
                 date: $selectedDate,
                 logs: dayRecords?.logs ?? [],
                 logsDate: dayRecords?.date,
+                logsRevision: logsRevision,
+                timeRevision: timeRevision,
                 assetIndex: photoLibrary.assetIndex,
                 // Another day's sleep is not shown while the selected day is being read.
                 sleep: daySleep.flatMap { $0.date == selectedDate ? $0.sessions : nil } ?? [],
                 sleepMoments: daySleep.flatMap { $0.date == selectedDate ? $0.moments : nil } ?? [],
                 isCapturing: capturing,
+                isOnline: connectivity.isOnline,
                 canLocate: canLocate,
                 onEditPhoto: { selectedLog = $0 },
                 onOpenSettings: { withAnimation(.easeOut(duration: 0.25)) { showingSettings = true } },
@@ -334,6 +389,7 @@ private struct TrackerHomeView: View {
             )
             if showingSettings {
                 SettingsView(state: settingsState, actions: settingsActions)
+                    .id(timeRevision)
                     .transition(.move(edge: .trailing))
                     .zIndex(1)
             }
@@ -348,16 +404,17 @@ private struct TrackerHomeView: View {
             if !Task.isCancelled { status = nil }
         }
         .task {
+            connectivity.start()
             // The system prompts appear without context of their own: on a first
             // launch the intro explains them and starts recording from there.
             if !showingIntro { automaticCapture.startIfPossible(); photoLibrary.requestAccess() }
             if !store.storageAvailable { showingStorageError = true }
-            rejectedRecords = store.database.rejectedCount()
+            refreshRejectedCount()
             await refreshSleep()
             await indexPhotos(syncAfter: false)
             await sync(force: true)
         }
-        .task(id: "\(sleepRevision)@\(selectedDate.timeIntervalSince1970)") {
+        .task(id: "\(sleepRevision)@\(selectedDate.timeIntervalSince1970)@\(timeRevision)") {
             let date = selectedDate
             guard sleepAccess.requested, let end = Calendar.current.date(byAdding: .day, value: 1, to: date),
                   let lookahead = Calendar.current.date(byAdding: .day, value: 1, to: end) else { daySleep = nil; return }
@@ -366,11 +423,12 @@ private struct TrackerHomeView: View {
             guard !Task.isCancelled else { return }
             daySleep = (date, sessions.filter { (date..<end).contains($0.endedAt) }, sleepMoments(sessions, in: date..<end))
         }
-        .task(id: "\(store.revision)@\(selectedDate.timeIntervalSince1970)") {
+        .task(id: "\(store.revision)@\(selectedDate.timeIntervalSince1970)@\(timeRevision)") {
             let date = selectedDate, database = store.database
             let logs = await Task.detached(priority: .userInitiated) { database.entries(onDayOf: date) }.value
             guard !Task.isCancelled else { return }
             dayRecords = (date, logs)
+            logsRevision += 1
         }
         .onChange(of: photoLibrary.status) { _, _ in Task { await indexPhotos() } }
         .onReceive(photoLibrary.$revision.dropFirst()) { _ in Task { await indexPhotos() } }
@@ -379,12 +437,14 @@ private struct TrackerHomeView: View {
             stayIndex.schedule(database: store.database)
             namedPlaces.reload(from: store.database)
             corrections.reload(from: store.database)
-            rejectedRecords = store.database.rejectedCount()
+            refreshRejectedCount()
         }
         .onChange(of: store.writeFailed) { _, failed in
             guard failed else { return }
             status = "記録を保存できませんでした。端末の空き容量を確認してください"
             store.writeFailed = false
+            // The scanned photo records may be what was lost.
+            scannedLibraryRevision = nil
         }
         .alert("記録を保存できません", isPresented: $showingStorageError) {
             Button("OK", role: .cancel) {}
@@ -394,10 +454,15 @@ private struct TrackerHomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             locationAccess = .current
             if !showingIntro { automaticCapture.startIfPossible() }
-            photoLibrary.reload()
+            // A change of zone that was not announced while suspended is picked up here.
+            NSTimeZone.resetSystemTimeZone()
+            if TimeZone.current.identifier != dayZone.identifier { systemTimeChanged() }
+            photoLibrary.reloadIfChanged()
             // While the app is in the background the access can be taken away and last night's sleep can arrive.
             Task { await auth.refreshUserIfNeeded(); await refreshSleep(); await indexPhotos(syncAfter: false); await sync(force: true) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in systemTimeChanged() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange).receive(on: DispatchQueue.main)) { _ in systemTimeChanged() }
         .onReceive(NotificationCenter.default.publisher(for: .remoAutomaticLogSaved)) { _ in Task { await sync() } }
         .fullScreenCover(item: $selectedLog) { log in
             PhotoLocationEditor(
@@ -471,8 +536,8 @@ private struct TrackerHomeView: View {
             Button("キャンセル", role: .cancel) {}
         } message: {
             Text(signedIn && !ownershipConflict
-                ? "この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。"
-                : "この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。")
+                ? "この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。削除前に撮った写真は、再び取り込まれません。"
+                : "この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。削除前に撮った写真は、再び取り込まれません。")
         }
         .alert("別のアカウントの記録があります", isPresented: $ownershipConflict) {
             Button("このアカウントに保存") { resolveOwnership(replace: false) }
@@ -491,9 +556,10 @@ private struct TrackerHomeView: View {
     }
 
     private let sessionExpiredStatus = "再ログインが必要です"
+    private let storageLimitStatus = "保存上限に達しました · 端末に保存済み"
 
     private var settingsState: SettingsState {
-        SettingsState(autoCapture: capturing, locationAccess: locationAccess, photoAccess: photoLibrary.hasAccess, sleepAccess: sleepAccess, syncStatus: syncStatus, lastBackupAt: lastBackupAt, rejectedRecords: rejectedRecords, email: auth.phase == .signedIn ? auth.user.flatMap { $0.email.isEmpty ? nil : $0.email } ?? "ログイン中" : nil)
+        SettingsState(autoCapture: capturing, isOnline: connectivity.isOnline, locationAccess: locationAccess, photoAccess: photoLibrary.hasAccess, sleepAccess: sleepAccess, syncStatus: syncStatus, lastBackupAt: lastBackupAt, rejectedRecords: rejectedRecords, email: auth.phase == .signedIn ? auth.user.flatMap { $0.email.isEmpty ? nil : $0.email } ?? "ログイン中" : nil)
     }
 
     private var settingsActions: SettingsActions {
@@ -516,6 +582,26 @@ private struct TrackerHomeView: View {
             onDeleteAccount: { accountDeletionPassword = ""; confirmingAccountDeletion = true },
             onApiTokens: { showingApiTokens = true },
         )
+    }
+
+    /// Day boundaries and labels follow the system clock and time zone.
+    private func systemTimeChanged() {
+        NSTimeZone.resetSystemTimeZone()
+        let zone = TimeZone.current
+        if zone.identifier != dayZone.identifier {
+            selectedDate = sameCalendarDay(selectedDate, from: dayZone)
+            exportStartDate = sameCalendarDay(exportStartDate, from: dayZone)
+            exportEndDate = sameCalendarDay(exportEndDate, from: dayZone)
+            dayZone = zone
+            photoLibrary.rebuildIndex()
+            scannedLibraryRevision = nil
+        }
+        timeRevision += 1
+        stayIndex.schedule(database: store.database)
+    }
+
+    private func refreshRejectedCount() {
+        rejectedRecords = store.database.rejectedCount()
     }
 
     private func dayRange(_ start: Date, _ end: Date) -> (from: Date, to: Date) {
@@ -619,6 +705,8 @@ private struct TrackerHomeView: View {
     private func clearDevice() {
         store.clearAll()
         PhotoTimelineIndexer.forgetAssignments()
+        scannedLibraryRevision = nil
+        PhotoBackup.clearRemoteCache()
         stayIndex.clear()
     }
 
@@ -631,20 +719,32 @@ private struct TrackerHomeView: View {
         // Android and Web already limit backup attempts; keep iOS from issuing
         // a round-trip for every local sample as well. Five minutes is the
         // shared cadence; explicit actions still pass force.
-        let now = Date()
-        if !force, let lastSyncAttemptAt, now.timeIntervalSince(lastSyncAttemptAt) < 5 * 60 {
+        let now = DeviceTime.monotonicMs()
+        if !force, let lastSyncAttemptAt, now - lastSyncAttemptAt < 5 * 60 * 1000 {
             return
         }
-        guard !syncInFlight else { syncQueued = true; return }
+        guard !syncInFlight else {
+            syncQueued = true
+            syncQueuedForce = syncQueuedForce || force
+            return
+        }
         lastSyncAttemptAt = now
-        let shouldPull = force || (lastPullAt.map { now.timeIntervalSince($0) >= 2 * 60 } ?? true)
+        let shouldPull = force || (lastPullAt.map { now - $0 >= 2 * 60 * 1000 } ?? true)
         syncInFlight = true
         syncStatus = "バックアップ中…"
         defer {
             syncInFlight = false
-            if syncQueued { syncQueued = false; Task { await sync() } }
+            // Refused places and corrections do not change the store's revision, and a sync can fail after marking them.
+            refreshRejectedCount()
+            if syncQueued {
+                syncQueued = false
+                let queuedForce = syncQueuedForce
+                syncQueuedForce = false
+                Task { await sync(force: queuedForce) }
+            }
         }
         do {
+            let storageFull: Bool
             switch try await BackupCoordinator.shared.synchronize(pull: shouldPull, database: store.database) {
             case .local:
                 syncStatus = "端末に保存済み"
@@ -653,19 +753,21 @@ private struct TrackerHomeView: View {
                 syncStatus = "別のアカウントの記録があります"
                 ownershipConflict = true
                 return
-            case .synced:
-                break
+            case let .synced(full):
+                storageFull = full
             }
-            if shouldPull { lastPullAt = Date() }
+            if shouldPull { lastPullAt = DeviceTime.monotonicMs() }
             let photoBackup = try await PhotoBackup.uploadPending(assets: photoLibrary.assets, database: store.database)
-            rejectedRecords = store.database.rejectedCount()
+            refreshRejectedCount()
             // A refused record is not backed up: the status says so instead of
             // claiming everything is in the backup.
-            syncStatus = photoBackup.pending
-                ? "写真バックアップ待ち"
-                : rejectedRecords > 0
-                    ? "バックアップ済み（\(rejectedRecords)件は送信できません）"
-                    : "バックアップ済み"
+            syncStatus = storageFull || photoBackup.storageFull
+                ? storageLimitStatus
+                : photoBackup.pending
+                    ? "写真バックアップ待ち"
+                    : rejectedRecords > 0
+                        ? "バックアップ済み（\(rejectedRecords)件は送信できません）"
+                        : "バックアップ済み"
             if photoBackup.more {
                 Task {
                     do { try await Task.sleep(for: .seconds(65)) } catch { return }
@@ -717,12 +819,25 @@ private struct TrackerHomeView: View {
         // A change during a scan is not lost: one rerun follows it.
         guard !photoIndexer.isIndexing else { photoIndexQueued = true; return }
         photoIndexQueued = false
+        // Scanning an unchanged library again on every foreground is wasted work.
+        let revision = photoLibrary.revision
+        guard scannedLibraryRevision != revision else { return }
         let database = store.database
         let photoRecords = database.photoEntries()
+        let deletions = PhotoTimelineIndexer.deletionGeneration
         let result = await photoIndexer.indexAll(existingEventIDs: Set(photoRecords.map(\.id)))
+        // Everything was deleted while the scan ran: what it found belongs to
+        // the removed records, so nothing is written and the library is scanned again.
+        guard deletions == PhotoTimelineIndexer.deletionGeneration else {
+            photoIndexQueued = false
+            await indexPhotos(syncAfter: false)
+            return
+        }
         store.upsertScanned(inheritPhotoCorrections(result.entries, inheritedFrom: result.inheritedCorrections, current: photoRecords))
         let present = Set(database.photoEntries().map(\.id))
         store.deleteAll(result.staleEventIDs.intersection(present))
+        // A cancelled scan, and one that held deletions back for a second look, has to run again.
+        if !Task.isCancelled, !PhotoTimelineIndexer.hasDeferredDeletions { scannedLibraryRevision = revision }
         if photoIndexQueued {
             photoIndexQueued = false
             await indexPhotos(syncAfter: false)
@@ -768,6 +883,8 @@ private struct TrackerHomeView: View {
         do {
             // Without an account, or with another account's records, only this device is cleared.
             if signedIn && !ownershipConflict { try await LifeEventSync.deleteAll() }
+            // Otherwise the next library scan would bring the deleted photos back.
+            PhotoTimelineIndexer.excludePhotos(takenUpTo: Date())
             clearDevice()
             if automaticCapture.isEnabled { automaticCapture.toggle() }
             status = "すべての記録を削除し、位置情報の記録を停止しました"
@@ -782,8 +899,26 @@ private struct IntroView: View {
     let onLater: () -> Void
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 20) {
+                Spacer()
+                explanation
+                Spacer()
+                actions
+            }
+            .padding(24)
+            // At large text sizes the explanation scrolls and the two buttons stay in reach.
+            VStack(spacing: 0) {
+                ScrollView { explanation.padding(24) }
+                actions.padding(.horizontal, 24).padding(.vertical, 16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(RemoStyle.background)
+    }
+
+    private var explanation: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Spacer()
             Text("毎日を、静かに。\n自分のために。").font(RemoFont.display).foregroundStyle(RemoStyle.ink)
             Text("Remoは位置と写真を1日の地図にまとめます。はじめに、次の許可を確認します。")
                 .font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.inkSecondary)
@@ -794,20 +929,22 @@ private struct IntroView: View {
             }
             Text("記録は端末に保存され、ログインしたときだけバックアップされます。記録は設定からいつでも停止できます。")
                 .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkTertiary)
-            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var actions: some View {
+        VStack(spacing: 20) {
             Button(action: onStart) {
-                Text("記録を始める").font(RemoFont.labelLarge).frame(maxWidth: .infinity).frame(height: 48)
+                Text("記録を始める").font(RemoFont.labelLarge).frame(maxWidth: .infinity).frame(minHeight: 48)
             }
             .background(RemoStyle.green, in: Capsule())
             .foregroundStyle(RemoStyle.onGreen)
             Button(action: onLater) {
-                Text("あとで").font(RemoFont.labelLarge).frame(maxWidth: .infinity).frame(height: 40)
+                Text("あとで").font(RemoFont.labelLarge).frame(maxWidth: .infinity).frame(minHeight: 40)
             }
             .foregroundStyle(RemoStyle.green)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RemoStyle.background)
     }
 
     private func introRow(_ systemName: String, _ title: String, _ text: String) -> some View {
@@ -960,6 +1097,16 @@ enum TimelineImport {
         return formatter
     }()
     private static let ISO8601 = ISO8601DateFormatter()
+    /// Imported times outside this range (1900-2100) are rejected: a value
+    /// outside Int64's range would otherwise trap when exported to milliseconds.
+    private static let minimumTimestamp: TimeInterval = -2_208_988_800
+    private static let maximumTimestamp: TimeInterval = 4_102_444_800
+
+    private static func int64(_ value: Any?) -> Int64? {
+        guard let double = number(value)?.doubleValue, double.isFinite,
+              double >= Double(Int64.min), double <= Double(Int64.max) else { return nil }
+        return Int64(double.rounded())
+    }
 
     static func decode(data: Data, importedAt: Date = Date()) throws -> [LogEntry] {
         try decodeDocument(data: data, importedAt: importedAt).entries
@@ -985,8 +1132,9 @@ enum TimelineImport {
     }
 
     static func decodeEvent(_ raw: [String: Any], importedAt: Date) -> LogEntry? {
+        // The API's id limit. Truncating instead could merge two records.
         guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !id.isEmpty else { return nil }
+              !id.isEmpty, id.count <= 120 else { return nil }
         guard let startedAt = date(raw["startedAt"]) else { return nil }
         let source = EventSource(rawValue: raw["source"] as? String ?? "") ?? .location
         let coordinate = coordinates(raw["latitude"], raw["longitude"])
@@ -999,7 +1147,7 @@ enum TimelineImport {
             return value
         }()
         return LogEntry(
-            id: String(id.prefix(120)),
+            id: id,
             startedAt: startedAt,
             latitude: coordinate?.latitude,
             longitude: coordinate?.longitude,
@@ -1012,11 +1160,12 @@ enum TimelineImport {
             photoCount: photoCount,
             source: source,
             updatedAt: importedAt,
+            deviceStartedAt: date(raw["deviceStartedAt"]),
         )
     }
 
     private static func decodePlace(_ raw: [String: Any]) -> NamedPlace? {
-        guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+        guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty, id.count <= 120,
               let coordinate = coordinates(raw["latitude"], raw["longitude"]) else { return nil }
         let anchors = (raw["anchors"] as? [[String: Any]] ?? []).compactMap { anchor -> PlaceAnchor? in
             guard let latitude = number(anchor["latitude"])?.doubleValue,
@@ -1027,7 +1176,7 @@ enum TimelineImport {
         }
         let radius = (number(raw["radiusMeters"])?.doubleValue).map(normalizedPlaceRadius)
         return NamedPlace(
-            id: String(id.prefix(120)),
+            id: id,
             name: String((raw["name"] as? String ?? "").prefix(80)),
             latitude: coordinate.latitude,
             longitude: coordinate.longitude,
@@ -1040,26 +1189,33 @@ enum TimelineImport {
     }
 
     private static func decodeCorrection(_ raw: [String: Any]) -> TimelineCorrection? {
-        guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+        guard let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty, id.count <= 120,
               let kind = TimelineCorrectionKind(rawValue: raw["kind"] as? String ?? ""),
               let startedAt = date(raw["startedAt"]), let endedAt = date(raw["endedAt"]), endedAt >= startedAt else { return nil }
         return TimelineCorrection(
-            id: String(id.prefix(120)),
+            id: id,
             kind: kind,
             startedAt: startedAt,
-            endedAt: endedAt,
-            createdAt: number(raw["createdAt"]).map { Int64($0.doubleValue.rounded()) } ?? TimelineCorrection.now,
+            // A correction covers at most a day, like the API and the other apps.
+            endedAt: min(endedAt, startedAt.addingTimeInterval(maxCorrectionSpan)),
+            createdAt: int64(raw["createdAt"]) ?? TimelineCorrection.now,
             source: TimelineCorrectionSource(rawValue: raw["source"] as? String ?? "") ?? .app,
             deleted: raw["deleted"] as? Bool ?? false,
         )
     }
 
     private static func date(_ value: Any?) -> Date? {
+        let parsed: Date?
         if let text = value as? String {
-            return fractionalISO8601.date(from: text) ?? ISO8601.date(from: text)
+            parsed = fractionalISO8601.date(from: text) ?? ISO8601.date(from: text)
+        } else if let numeric = number(value)?.doubleValue, numeric.isFinite {
+            parsed = Date(timeIntervalSince1970: abs(numeric) < 10_000_000_000 ? numeric : numeric / 1_000)
+        } else {
+            parsed = nil
         }
-        guard let numeric = number(value)?.doubleValue, numeric.isFinite else { return nil }
-        return Date(timeIntervalSince1970: abs(numeric) < 10_000_000_000 ? numeric : numeric / 1_000)
+        guard let parsed, parsed.timeIntervalSince1970 >= minimumTimestamp,
+              parsed.timeIntervalSince1970 <= maximumTimestamp else { return nil }
+        return parsed
     }
 
     private static func coordinates(_ latitude: Any?, _ longitude: Any?) -> CLLocationCoordinate2D? {

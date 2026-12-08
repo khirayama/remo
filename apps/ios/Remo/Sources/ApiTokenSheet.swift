@@ -119,7 +119,7 @@ struct ApiTokenSheet: View {
                 TextField("名前（任意）", text: $name)
                     .font(RemoFont.bodyLarge)
                     .padding(.horizontal, 16)
-                    .frame(height: 48)
+                    .frame(minHeight: 48)
                     .background(RemoStyle.surfaceMuted, in: RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
                     .disabled(busy)
                     .submitLabel(.done)
@@ -207,7 +207,7 @@ struct ApiTokenSheet: View {
                     if open {
                         ScrollView(.horizontal) {
                             Text(example.snippet)
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(RemoStyle.ink)
                                 .fixedSize()
                                 .textSelection(.enabled)
@@ -269,7 +269,7 @@ private struct CopyableValue: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(value)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(RemoStyle.ink)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
