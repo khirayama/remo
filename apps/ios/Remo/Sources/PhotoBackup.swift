@@ -10,9 +10,53 @@ func remotePhotoCacheKey(accountID: String, eventID: String, digest: String) -> 
     "\(accountID):\(eventID):\(digest)" as NSString
 }
 
+/// A small least-recently-used cache of preview digests by record.
+struct RemoteDigestCache {
+    let limit: Int
+    private var values: [String: [String]] = [:]
+    /// Least recently used first.
+    private var order: [String] = []
+
+    init(limit: Int) { self.limit = limit }
+
+    mutating func value(for key: String) -> [String]? {
+        guard let value = values[key] else { return nil }
+        touch(key)
+        return value
+    }
+
+    /// An empty answer can mean the preview is not uploaded yet, so it is
+    /// asked for again next time instead of remembered.
+    mutating func insert(_ digests: [String], for key: String) {
+        guard !digests.isEmpty else { return }
+        values[key] = digests
+        touch(key)
+        while order.count > limit { values[order.removeFirst()] = nil }
+    }
+
+    mutating func removeAll() {
+        values = [:]
+        order = []
+    }
+
+    private mutating func touch(_ key: String) {
+        order.removeAll { $0 == key }
+        order.append(key)
+    }
+}
+
 @MainActor
 enum PhotoBackup {
-    static func clearRemoteCache() { remotePhotoCache.removeAllObjects() }
+    static func clearRemoteCache() {
+        remotePhotoCache.removeAllObjects()
+        remoteDigestLists.removeAll()
+    }
+
+    /// The previews the backup holds for a record, so a row that appears again
+    /// does not ask again. Bounded, and dropped with the cached images.
+    private static var remoteDigestLists = RemoteDigestCache(limit: 200)
+    /// The foreground sync and the background task share the upload; only one pass runs at a time.
+    private static var uploading = false
 
     /// What a preview upload means for the rest of the pass.
     enum Disposition: Equatable {
@@ -74,9 +118,14 @@ enum PhotoBackup {
 
     /// Uploads previews of photos that are not backed up yet and tells the
     /// server which previews each changed record still has. `pending` is true
-    /// while work remains; `more` asks for another pass soon.
-    static func uploadPending(assets: [PHAsset], database: LogDatabase) async throws -> (pending: Bool, more: Bool) {
-        guard let token = KeychainToken.load(), let account = AuthStore.storedUserID() else { return (false, false) }
+    /// while work remains; `more` asks for another pass soon; `storageFull`
+    /// means a preview was refused because the backup reached its limit.
+    static func uploadPending(assets: [PHAsset], database: LogDatabase) async throws -> (pending: Bool, more: Bool, storageFull: Bool) {
+        // The running pass covers the same records.
+        guard !uploading else { return (true, false, false) }
+        uploading = true
+        defer { uploading = false }
+        guard let token = KeychainToken.load(), let account = AuthStore.storedUserID() else { return (false, false, false) }
         let active = Set(database.photoEntries().map(\.id))
         // A record the server refused cannot hold a preview; uploading one
         // would only be refused too.
@@ -84,7 +133,7 @@ enum PhotoBackup {
         let pass = CompletedPass(account: account, indexGeneration: PhotoTimelineIndexer.generation, photoRecords: active, rejectedRecords: rejected, assetCount: assets.count)
         // Walking the whole library on every backup is wasted work when neither
         // the library nor the records changed since everything was uploaded.
-        if completedPass == pass { return (false, false) }
+        if completedPass == pass { return (false, false, false) }
         let index = PhotoIndexDatabase.shared
         var markers = index.uploadedMarkers()
         /// Digests already stored with the assignments, so learning one does
@@ -97,16 +146,22 @@ enum PhotoBackup {
         /// Digests of the previews each record waiting for a manifest still has.
         var digests: [String: [String]] = [:]
         /// Records with a photo whose preview could not be produced: their manifest waits.
-        var incomplete = Set<String>()
+        /// So does a record with an assigned photo that is not among `assets`: it
+        /// was deleted or hidden after the last scan (a background pass does not
+        /// scan), and a manifest without it would remove its preview before the
+        /// next scan can archive it.
+        let present = Set(assets.map(\.localIdentifier))
+        var incomplete = Set(index.assignments().filter { !present.contains($0.key) }.values)
         var uploaded = 0
         var unavailable = false
         /// A preview this record cannot upload now; the pass still tries it again later.
         var skipped = false
+        var storageFull = false
         // Videos upload their poster frame the same way: PHImageManager
         // returns a thumbnail for a video asset, so only the image filter is
         // gone here.
         for asset in assets {
-            if uploaded >= 200 || Task.isCancelled { return (true, true) }
+            if uploaded >= 200 || Task.isCancelled { return (true, true, storageFull) }
             guard let eventID = PhotoTimelineIndexer.eventID(for: asset), active.contains(eventID), !rejected.contains(eventID) else { continue }
             let marker = "remo.photo-uploaded.\(account).\(asset.localIdentifier).\(asset.modificationDate?.timeIntervalSince1970 ?? 0).\(eventID)"
             // Markers were one UserDefaults key per photo before the photo index kept them.
@@ -141,9 +196,9 @@ enum PhotoBackup {
             upload.httpMethod = "PUT"
             upload.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
             upload.httpBody = data
-            guard let (_, response) = try? await AppConfig.session.data(for: upload), let http = response as? HTTPURLResponse else {
+            guard let (body, response) = try? await AppConfig.data(for: upload), let http = response as? HTTPURLResponse else {
                 // A network failure stops this pass; the next one retries.
-                return (true, false)
+                return (true, false, storageFull)
             }
             switch disposition(for: http.statusCode) {
             case .uploaded:
@@ -152,11 +207,12 @@ enum PhotoBackup {
                 throw SyncError.unauthorized
             case .stopPass:
                 // Rate limited or the server is unavailable: stop and retry later.
-                return (true, false)
+                return (true, false, storageFull)
             case .skip:
                 // This one record cannot be uploaded now (too large, unknown,
                 // out of quota); the rest of the pass, and the manifests, go on.
                 skipped = true
+                if LifeEventSync.isStorageLimit(status: http.statusCode, data: body) { storageFull = true }
                 continue
             }
             index.markUploaded(marker, digest: digest)
@@ -186,7 +242,7 @@ enum PhotoBackup {
             else { manifestsPending = true }
         }
         if !unavailable && !skipped && !manifestsPending { completedPass = pass }
-        return (unavailable || skipped || manifestsPending, false)
+        return (unavailable || skipped || manifestsPending, false, storageFull)
     }
 
     /// Tells the server which previews a record still has; it removes the others.
@@ -195,7 +251,7 @@ enum PhotoBackup {
         manifest.httpMethod = "PUT"
         manifest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         manifest.httpBody = try JSONSerialization.data(withJSONObject: ["digests": digests])
-        guard let (_, response) = try? await AppConfig.session.data(for: manifest), let http = response as? HTTPURLResponse else { return false }
+        guard let (_, response) = try? await AppConfig.data(for: manifest), let http = response as? HTTPURLResponse else { return false }
         if http.statusCode == 401 { throw SyncError.unauthorized }
         // 404: the record is not in the backup (yet); there is nothing to remove.
         return (200..<300).contains(http.statusCode) || http.statusCode == 404
@@ -207,12 +263,17 @@ enum PhotoBackup {
     }
 
     static func remoteIDs(eventID: String) async -> [String] {
+        guard let accountID = AuthStore.storedUserID() else { return [] }
+        let key = "\(accountID):\(eventID)"
+        if let cached = remoteDigestLists.value(for: key) { return cached }
         guard let token = KeychainToken.load() else { return [] }
         do {
-            let (data, response) = try await AppConfig.session.data(for: request(url(eventID), token: token))
+            let (data, response) = try await AppConfig.data(for: request(url(eventID), token: token))
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-            return object["data"] as? [String] ?? []
+            let ids = object["data"] as? [String] ?? []
+            remoteDigestLists.insert(ids, for: key)
+            return ids
         } catch { return [] }
     }
 
@@ -222,7 +283,7 @@ enum PhotoBackup {
         if let cached = remotePhotoCache.object(forKey: cacheKey) { return cached }
         guard let token = KeychainToken.load() else { return nil }
         do {
-            let (data, response) = try await AppConfig.session.data(for: request(url(eventID, digest: digest), token: token))
+            let (data, response) = try await AppConfig.data(for: request(url(eventID, digest: digest), token: token))
             guard (response as? HTTPURLResponse)?.statusCode == 200, let image = UIImage(data: data) else { return nil }
             remotePhotoCache.setObject(image, forKey: cacheKey)
             return image

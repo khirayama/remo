@@ -185,13 +185,15 @@ final class LogDatabase: @unchecked Sendable {
     func upsert(_ entries: [LogEntry]) {
         guard !entries.isEmpty else { return }
         write { connection in
-            for entry in entries {
-                try self.store(connection, entry, syncedEpoch: 0)
-                try connection.run("DELETE FROM tombstones WHERE id = ?", [.text(entry.id)])
-                try connection.run("DELETE FROM pending_deletes WHERE id = ?", [.text(entry.id)])
-            }
+            for entry in entries { try self.storeLocal(connection, entry) }
             return true
         }
+    }
+
+    private func storeLocal(_ connection: SQLiteConnection, _ entry: LogEntry) throws {
+        try store(connection, entry, syncedEpoch: 0)
+        try connection.run("DELETE FROM tombstones WHERE id = ?", [.text(entry.id)])
+        try connection.run("DELETE FROM pending_deletes WHERE id = ?", [.text(entry.id)])
     }
 
     /// Writes the photo records of a library scan. A record the user deleted is
@@ -242,6 +244,94 @@ final class LogDatabase: @unchecked Sendable {
         }
     }
 
+    // MARK: Device clock
+
+    private static let anchorsPerBoot = 20
+    /// Matches the `entries_clock_unsettled` index.
+    private static let unsettledClock = "clock_boot IS NOT NULL AND upload_rejected = 0 AND (clock_basis IS NULL OR clock_basis = 'inferred')"
+    /// Named, or SQLite picks the rejection index, which covers nearly every record.
+    private static let unsettledEntries = "entries INDEXED BY entries_clock_unsettled"
+
+    /// Writes a location sample just taken. It gets its clock fields, and the
+    /// corrected time when this boot already has an anchor.
+    func addCaptured(_ entry: LogEntry, boot: String?, monoMs: Int64) {
+        guard let boot else { return upsert([entry]) }
+        write { connection in
+            let stamped = RecordClock.captured(entry, boot: boot, monoMs: monoMs, anchors: try Self.anchors(connection, boot: boot))
+            try self.storeLocal(connection, stamped)
+            return true
+        }
+    }
+
+    /// Keeps the newest anchors of a boot, and drops those of other boots that
+    /// have nothing left to upload.
+    func addClockAnchor(_ anchor: ClockAnchor) {
+        write { connection in
+            try connection.run("INSERT INTO clock_anchors (boot, mono_ms, server_ms) VALUES (?, ?, ?)", [.text(anchor.boot), .integer(anchor.monoMs), .integer(anchor.serverMs)])
+            try connection.run(
+                "DELETE FROM clock_anchors WHERE boot = ?1 AND rowid NOT IN (SELECT rowid FROM clock_anchors WHERE boot = ?1 ORDER BY mono_ms DESC LIMIT ?2)",
+                [.text(anchor.boot), .integer(Int64(Self.anchorsPerBoot))],
+            )
+            try connection.run(
+                "DELETE FROM clock_anchors WHERE boot != ?1 AND NOT EXISTS (SELECT 1 FROM entries WHERE entries.clock_boot = clock_anchors.boot AND synced_epoch < ?2 AND upload_rejected = 0)",
+                [.text(anchor.boot), .integer(self.epoch)],
+            )
+            return false
+        }
+    }
+
+    func clockAnchors(boot: String) -> [ClockAnchor] {
+        read([]) { try Self.anchors($0, boot: boot) }
+    }
+
+    /// True while a record waiting for upload has a time that may still be solved again.
+    func needsClockCorrection() -> Bool {
+        read(false) { connection in
+            try connection.query("SELECT EXISTS (SELECT 1 FROM \(Self.unsettledEntries) WHERE \(Self.unsettledClock) AND synced_epoch < ?)", [.integer(self.epoch)]) { $0.integer(0) }.first == 1
+        }
+    }
+
+    /// Solves the unsettled times of the records waiting for upload again.
+    /// `updatedAt` stays: the record was not edited.
+    func correctPendingClocks() {
+        write { connection in
+            let boots = try connection.query("SELECT DISTINCT clock_boot FROM \(Self.unsettledEntries) WHERE \(Self.unsettledClock) AND synced_epoch < ?", [.integer(self.epoch)]) { $0.text(0) }.compactMap { $0 }
+            var rewrites: [RecordClock.Rewrite] = []
+            for boot in boots {
+                let anchors = try Self.anchors(connection, boot: boot)
+                // With anchors each record is solved on its own. Without them
+                // the whole boot, backed up or not, is the evidence.
+                let filter = anchors.isEmpty ? "clock_boot = ?" : "clock_boot = ? AND \(Self.unsettledClock) AND synced_epoch < \(self.epoch)"
+                let records = try connection.query(
+                    "SELECT \(Self.columns), synced_epoch < \(self.epoch) AND upload_rejected = 0 FROM entries WHERE \(filter)",
+                    [.text(boot)],
+                ) { row in Self.entry(row).map { RecordClock.Record(entry: $0, pendingUpload: row.integer(Self.columnCount) == 1) } }
+                rewrites += RecordClock.rewrites(records, anchors: anchors)
+            }
+            for rewrite in rewrites {
+                let next = rewrite.after
+                if next.startedAt != rewrite.before.startedAt {
+                    try self.markDay(connection, rewrite.before.startedAt)
+                    try self.markDay(connection, next.startedAt)
+                }
+                try connection.run(
+                    "UPDATE entries SET started_at = ?, device_started_at = ?, clock_basis = ? WHERE id = ?",
+                    [.real(next.startedAt.timeIntervalSince1970), .optional(next.deviceStartedAt?.timeIntervalSince1970), .optional(next.clockBasis?.rawValue), .text(next.id)],
+                )
+            }
+            guard let summary = RecordClock.summary(rewrites) else { return false }
+            NSLog("[remo] %@", summary)
+            return true
+        }
+    }
+
+    private static func anchors(_ connection: SQLiteConnection, boot: String) throws -> [ClockAnchor] {
+        try connection.query("SELECT mono_ms, server_ms FROM clock_anchors WHERE boot = ? ORDER BY mono_ms", [.text(boot)]) { row in
+            guard let monoMs = row.integer(0), let serverMs = row.integer(1) else { return nil }
+            return ClockAnchor(boot: boot, monoMs: monoMs, serverMs: serverMs)
+        }
+    }
+
     // MARK: Backup
 
     /// Records that have not been backed up in the current epoch. A record the
@@ -274,9 +364,16 @@ final class LogDatabase: @unchecked Sendable {
         }
     }
 
-    /// Records the backup cannot hold.
+    /// Records, places and corrections the backup cannot hold. A place or
+    /// correction counts only in the epoch it was refused in: for another
+    /// account it is waiting to be sent again.
     func rejectedCount() -> Int {
-        read(0) { try $0.query("SELECT COUNT(*) FROM entries WHERE upload_rejected = 1") { $0.integer(0) }.first.map(Int.init) ?? 0 }
+        read(0) { connection in
+            try connection.query(
+                "SELECT (SELECT COUNT(*) FROM entries WHERE upload_rejected = 1) + (SELECT COUNT(*) FROM places WHERE refused_epoch = ?1) + (SELECT COUNT(*) FROM corrections WHERE refused_epoch = ?1)",
+                [.integer(self.epoch)],
+            ) { $0.integer(0) }.first.map(Int.init) ?? 0
+        }
     }
 
     /// The ids of records the server refused; their previews are not uploaded.
@@ -414,10 +511,13 @@ final class LogDatabase: @unchecked Sendable {
         read([]) { try $0.query("SELECT \(Self.placeColumns) FROM places WHERE synced_epoch < ?", [.integer(self.epoch)], row: Self.place) }
     }
 
-    func markPlacesSynced(_ sent: [NamedPlace]) {
+    /// Marks sent places as handled, unless they were edited while the request
+    /// was in flight. One the server `refused` is not sent again either, and is
+    /// counted as not backed up until it changes here.
+    func markPlacesSynced(_ sent: [NamedPlace], refused: Set<String> = []) {
         guard !sent.isEmpty else { return }
         write { connection in
-            try connection.run("UPDATE places SET synced_epoch = ? WHERE id = ? AND updated_at = ?", sent.map { [.integer(self.epoch), .text($0.id), .real($0.updatedAt.timeIntervalSince1970)] })
+            try connection.run("UPDATE places SET synced_epoch = ?, refused_epoch = ? WHERE id = ? AND updated_at = ?", sent.map { [.integer(self.epoch), refused.contains($0.id) ? .integer(self.epoch) : .null, .text($0.id), .real($0.updatedAt.timeIntervalSince1970)] })
             return false
         }
     }
@@ -487,7 +587,7 @@ final class LogDatabase: @unchecked Sendable {
     func deleteCorrection(id: String) {
         write { connection in
             guard let correction = try Self.correction(connection, id: id), !correction.deleted else { return false }
-            try connection.run("UPDATE corrections SET deleted = 1, synced_epoch = 0 WHERE id = ?", [.text(id)])
+            try connection.run("UPDATE corrections SET deleted = 1, synced_epoch = 0, refused_epoch = NULL WHERE id = ?", [.text(id)])
             try self.markCorrectionDays(connection, from: correction.startedAt, to: correction.endedAt)
             return true
         }
@@ -513,10 +613,11 @@ final class LogDatabase: @unchecked Sendable {
         read([]) { try $0.query("SELECT \(Self.correctionColumns) FROM corrections WHERE synced_epoch < ? LIMIT ?", [.integer(self.epoch), .integer(Int64(limit))], row: Self.correction) }
     }
 
-    func markCorrectionsSynced(_ sent: [TimelineCorrection]) {
+    /// Like `markPlacesSynced`.
+    func markCorrectionsSynced(_ sent: [TimelineCorrection], refused: Set<String> = []) {
         guard !sent.isEmpty else { return }
         write { connection in
-            try connection.run("UPDATE corrections SET synced_epoch = ? WHERE id = ? AND deleted = ?", sent.map { [.integer(self.epoch), .text($0.id), .integer($0.deleted ? 1 : 0)] })
+            try connection.run("UPDATE corrections SET synced_epoch = ?, refused_epoch = ? WHERE id = ? AND deleted = ?", sent.map { [.integer(self.epoch), refused.contains($0.id) ? .integer(self.epoch) : .null, .text($0.id), .integer($0.deleted ? 1 : 0)] })
             return false
         }
     }
@@ -530,7 +631,7 @@ final class LogDatabase: @unchecked Sendable {
             for remote in corrections {
                 if let local = try Self.correction(connection, id: remote.id) {
                     guard remote.deleted, !local.deleted else { continue }
-                    try connection.run("UPDATE corrections SET deleted = 1, synced_epoch = ? WHERE id = ?", [.integer(self.epoch), .text(remote.id)])
+                    try connection.run("UPDATE corrections SET deleted = 1, synced_epoch = ?, refused_epoch = NULL WHERE id = ?", [.integer(self.epoch), .text(remote.id)])
                     try self.markCorrectionDays(connection, from: local.startedAt, to: local.endedAt)
                     changed = true
                     continue
@@ -557,7 +658,9 @@ final class LogDatabase: @unchecked Sendable {
 
     // MARK: Rows
 
-    private static let columns = "id, started_at, latitude, longitude, original_latitude, original_longitude, location_source, auto_placement_disabled, accuracy_meters, media_type, photo_count, source, updated_at"
+    private static let columns = "id, started_at, latitude, longitude, original_latitude, original_longitude, location_source, auto_placement_disabled, accuracy_meters, media_type, photo_count, source, updated_at, device_started_at, clock_boot, clock_mono_ms, clock_basis"
+    private static let columnCount: Int32 = 17
+    private static let placeholders = Array(repeating: "?", count: Int(columnCount)).joined(separator: ", ")
 
     /// A day whose records changed has to have its stays detected again.
     private func markDay(_ connection: SQLiteConnection, _ date: Date) throws {
@@ -568,7 +671,7 @@ final class LogDatabase: @unchecked Sendable {
         if let previous = try Self.entry(connection, id: entry.id), previous.startedAt != entry.startedAt { try markDay(connection, previous.startedAt) }
         try markDay(connection, entry.startedAt)
         // A locally changed record is no longer "rejected": an edit retries it.
-        try connection.run("INSERT OR REPLACE INTO entries (\(Self.columns), synced_epoch, upload_rejected, upload_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)", Self.values(entry) + [.integer(syncedEpoch)])
+        try connection.run("INSERT OR REPLACE INTO entries (\(Self.columns), synced_epoch, upload_rejected, upload_error) VALUES (\(Self.placeholders), ?, 0, NULL)", Self.values(entry) + [.integer(syncedEpoch)])
     }
 
     private static let placeColumns = "id, name, latitude, longitude, updated_at, deleted, radius_meters, anchors, merged_into"
@@ -697,6 +800,10 @@ final class LogDatabase: @unchecked Sendable {
             .integer(Int64(entry.photoCount)),
             .text(entry.source.rawValue),
             .real(entry.updatedAt.timeIntervalSince1970),
+            .optional(entry.deviceStartedAt?.timeIntervalSince1970),
+            .optional(entry.clockBoot),
+            entry.clockMonoMs.map(SQLiteValue.integer) ?? .null,
+            .optional(entry.clockBasis?.rawValue),
         ]
     }
 
@@ -716,7 +823,11 @@ final class LogDatabase: @unchecked Sendable {
             mediaType: row.text(9).flatMap(MediaType.init(rawValue:)),
             photoCount: Int(row.integer(10) ?? 0),
             source: source,
-            updatedAt: Date(timeIntervalSince1970: updatedAt)
+            updatedAt: Date(timeIntervalSince1970: updatedAt),
+            deviceStartedAt: row.double(13).map(Date.init(timeIntervalSince1970:)),
+            clockBoot: row.text(14),
+            clockMonoMs: row.integer(15),
+            clockBasis: row.text(16).flatMap(ClockBasis.init(rawValue:))
         )
     }
 
@@ -803,6 +914,34 @@ final class LogDatabase: @unchecked Sendable {
                     """)
             }
         }
+        if version < 5 {
+            // A place or correction the server refused keeps the epoch it was
+            // refused in. Writing the row again clears it.
+            try connection.transaction {
+                try connection.execute("""
+                    ALTER TABLE places ADD COLUMN refused_epoch INTEGER;
+                    ALTER TABLE corrections ADD COLUMN refused_epoch INTEGER;
+                    PRAGMA user_version = 5;
+                    """)
+            }
+        }
+        if version < 6 {
+            // What the correction of a wrong device clock needs
+            // (docs/DEVICE-CLOCK.md). Only `device_started_at` is synced.
+            try connection.transaction {
+                try connection.execute("""
+                    ALTER TABLE entries ADD COLUMN device_started_at REAL;
+                    ALTER TABLE entries ADD COLUMN clock_boot TEXT;
+                    ALTER TABLE entries ADD COLUMN clock_mono_ms INTEGER;
+                    ALTER TABLE entries ADD COLUMN clock_basis TEXT;
+                    CREATE INDEX IF NOT EXISTS entries_clock_boot ON entries(clock_boot) WHERE clock_boot IS NOT NULL;
+                    CREATE INDEX IF NOT EXISTS entries_clock_unsettled ON entries(synced_epoch) WHERE \(unsettledClock);
+                    CREATE TABLE IF NOT EXISTS clock_anchors (boot TEXT NOT NULL, mono_ms INTEGER NOT NULL, server_ms INTEGER NOT NULL);
+                    CREATE INDEX IF NOT EXISTS clock_anchors_boot ON clock_anchors(boot, mono_ms);
+                    PRAGMA user_version = 6;
+                    """)
+            }
+        }
     }
 
     // MARK: Migration
@@ -831,7 +970,7 @@ final class LogDatabase: @unchecked Sendable {
         }
         try connection.transaction {
             try connection.run(
-                "INSERT OR REPLACE INTO entries (\(columns), synced_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO entries (\(columns), synced_epoch) VALUES (\(placeholders), ?)",
                 entries.map { values($0) + [.integer(upserts.contains($0.id) ? 0 : 1)] },
             )
             try connection.run("UPDATE entries SET synced_epoch = 0 WHERE id = ?", upserts.map { [.text($0)] })

@@ -3,6 +3,8 @@ import Foundation
 enum SyncError: Error {
     /// The stored session is no longer accepted: the user has to sign in again.
     case unauthorized
+    /// The backup cannot hold more of what this request sent (507 `storage_limit`).
+    case storageLimit
     case unavailable
 }
 
@@ -12,7 +14,8 @@ enum SyncOutcome: Equatable {
     /// The records on this device are backed up to another account than the
     /// signed-in one; nothing is uploaded until the user decides.
     case otherAccount
-    case synced
+    /// `storageFull`: something stays unsent because the backup reached a limit.
+    case synced(storageFull: Bool)
 }
 
 /// Runs one backup at a time. The foreground refresh and the background task
@@ -36,6 +39,17 @@ actor BackupCoordinator {
 enum LifeEventSync {
     /// The server takes up to 500 records per request.
     private static let batchSize = 400
+    /// Server times are milliseconds. Clamp them to 1900-2100: a malformed or
+    /// hostile value could otherwise trap when exported back to milliseconds.
+    private static func date(fromMilliseconds value: Double) -> Date {
+        let seconds = value / 1000
+        return Date(timeIntervalSince1970: min(max(seconds.isFinite ? seconds : 0, -2_208_988_800), 4_102_444_800))
+    }
+
+    private static func safeInt64(_ value: Double) -> Int64? {
+        guard value.isFinite, value >= Double(Int64.min), value <= Double(Int64.max) else { return nil }
+        return Int64(value.rounded())
+    }
 
     struct SyncCursor: Equatable {
         let updatedAt: Int64
@@ -72,11 +86,12 @@ enum LifeEventSync {
         let photoCount: Int
         let source: EventSource
         let updatedAt: Double
+        let deviceStartedAt: Double?
 
         var entry: LogEntry {
             LogEntry(
                 id: id,
-                startedAt: Date(timeIntervalSince1970: startedAt / 1000),
+                startedAt: LifeEventSync.date(fromMilliseconds: startedAt),
                 latitude: latitude,
                 longitude: longitude,
                 originalLatitude: originalLatitude,
@@ -87,19 +102,32 @@ enum LifeEventSync {
                 mediaType: mediaType,
                 photoCount: photoCount,
                 source: source,
-                updatedAt: Date(timeIntervalSince1970: updatedAt / 1000),
+                updatedAt: LifeEventSync.date(fromMilliseconds: updatedAt),
+                deviceStartedAt: deviceStartedAt.map(LifeEventSync.date(fromMilliseconds:)),
             )
         }
     }
 
+    /// Reads one page of `/api/v1/events`; exposed for the sync tests.
+    static func decodeEvents(_ data: Foundation.Data) throws -> [LogEntry] {
+        try JSONDecoder().decode(EventsResponse.self, from: data).data.compactMap(\.value).map(\.entry)
+    }
+
+    /// Decodes one element and yields nil when it does not fit, so one record
+    /// the client cannot read never stops the whole page (and its cursor).
+    private struct FailableDecodable<Wrapped: Decodable>: Decodable {
+        let value: Wrapped?
+        init(from decoder: Decoder) throws { value = try? Wrapped(from: decoder) }
+    }
+
     private struct EventsResponse: Decodable {
-        let data: [RemoteEvent]
+        let data: [FailableDecodable<RemoteEvent>]
         let meta: Metadata?
 
         struct Metadata: Decodable {
             /// Records deleted one by one on another device. "Delete everything"
             /// on another device never removes this device's records.
-            let deletions: [Deletion]?
+            let deletions: [FailableDecodable<Deletion>]?
             let cursor: String?
             let nextPage: String?
             let nextCursorToken: String?
@@ -112,7 +140,7 @@ enum LifeEventSync {
     }
 
     private struct PlacesResponse: Decodable {
-        let data: [RemotePlace]
+        let data: [FailableDecodable<RemotePlace>]
 
         struct RemotePlace: Decodable {
             let id: String
@@ -135,7 +163,7 @@ enum LifeEventSync {
                     anchors: anchors,
                     mergedInto: mergedInto,
                     // The server keeps whole milliseconds; so does the local copy, or it would never compare equal.
-                    updatedAt: Date(timeIntervalSince1970: updatedAt / 1000),
+                    updatedAt: LifeEventSync.date(fromMilliseconds: updatedAt),
                     deleted: deleted,
                 )
             }
@@ -156,9 +184,9 @@ enum LifeEventSync {
             TimelineCorrection(
                 id: id,
                 kind: kind,
-                startedAt: Date(timeIntervalSince1970: startedAt / 1000),
-                endedAt: Date(timeIntervalSince1970: endedAt / 1000),
-                createdAt: Int64(createdAt.rounded()),
+                startedAt: LifeEventSync.date(fromMilliseconds: startedAt),
+                endedAt: LifeEventSync.date(fromMilliseconds: endedAt),
+                createdAt: LifeEventSync.safeInt64(createdAt) ?? TimelineCorrection.now,
                 source: source ?? .app,
                 deleted: deleted ?? false,
             )
@@ -172,6 +200,17 @@ enum LifeEventSync {
             let corrections: [RemoteCorrection]
             let cursor: Double
             let hasMore: Bool
+
+            private enum CodingKeys: String, CodingKey { case corrections, cursor, hasMore }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                // Drop a correction the client cannot read instead of failing
+                // the page and stalling the cursor.
+                corrections = try container.decode([FailableDecodable<RemoteCorrection>].self, forKey: .corrections).compactMap(\.value)
+                cursor = try container.decode(Double.self, forKey: .cursor)
+                hasMore = try container.decode(Bool.self, forKey: .hasMore)
+            }
         }
     }
 
@@ -190,6 +229,39 @@ enum LifeEventSync {
         if let owner, owner != account, database.count() > 0 { return .otherAccount }
         if owner != account { database.claim(account) }
 
+        // Each kind has its own limit in the backup: one that is full keeps its
+        // unsent items for the next sync and the others go on.
+        var storageFull = try await reachesStorageLimit { try await uploadEvents(database: database, token: token) }
+        // Sleep is read from HealthKit, so a failure there never blocks the rest of the backup.
+        do { try await SleepBackup.synchronize(token: token, account: account) }
+        catch SyncError.unauthorized { throw SyncError.unauthorized }
+        catch {}
+        guard pull else { return .synced(storageFull: storageFull) }
+        // The head cursor advances on every synced write (records, deletions,
+        // corrections, places, sleep). When it did not move, nothing else can
+        // have changed for this account, so the places and corrections reads
+        // are skipped as well; locally dirty ones are still uploaded.
+        let pulled = try await download(database: database, token: token, account: account)
+        if try await reachesStorageLimit({ try await uploadPlaces(database: database, token: token) }) { storageFull = true }
+        if pulled { try await downloadPlaces(database: database, token: token) }
+        // Corrections come right after the places they name.
+        if try await reachesStorageLimit({ try await uploadCorrections(database: database, token: token) }) { storageFull = true }
+        if pulled { try await downloadCorrections(database: database, token: token, account: account) }
+        return .synced(storageFull: storageFull)
+    }
+
+    /// Runs one kind's uploads; true when the backup refused them as full. Every
+    /// other failure ends the sync.
+    static func reachesStorageLimit(_ upload: () async throws -> Void) async throws -> Bool {
+        do {
+            try await upload()
+            return false
+        } catch SyncError.storageLimit {
+            return true
+        }
+    }
+
+    private static func uploadEvents(database: LogDatabase, token: String) async throws {
         while true {
             let deletions = database.pendingDeletions(limit: batchSize)
             if deletions.isEmpty { break }
@@ -202,8 +274,15 @@ enum LifeEventSync {
                     "startedAt": deletion.startedAt.map { $0.timeIntervalSince1970 * 1000 as Any } ?? NSNull(),
                     "source": deletion.source.map { $0.rawValue as Any } ?? NSNull(),
                 ]
-            }])
+            }], database: database)
             database.markDeletionsSynced(deletions)
+        }
+        // A time the server holds is not changed any more, so unsettled ones are
+        // solved before the upload. The request is only there for its answer,
+        // which anchors this boot to the server's clock.
+        if database.needsClockCorrection() {
+            _ = try await request(AppConfig.apiBaseURL.appendingPathComponent("api/v1/events/head"), token: token, database: database)
+            database.correctPendingClocks()
         }
         // Each batch is marked as it is acknowledged, so an interrupted first
         // backup continues instead of starting over. A 2xx can still refuse
@@ -211,7 +290,7 @@ enum LifeEventSync {
         while true {
             let batch = database.dirtyEntries(limit: batchSize)
             if batch.isEmpty { break }
-            let data = try await send("api/v1/events/batch", method: "POST", token: token, body: ["events": batch.map(eventPayload)])
+            let data = try await send("api/v1/events/batch", method: "POST", token: token, body: ["events": batch.map(eventPayload)], database: database)
             let rejected = Self.rejectedEvents(data)
             let rejectedByID = Dictionary(rejected.map { ($0.id, $0.message) }, uniquingKeysWith: { first, _ in first })
             database.markUploadRejected(batch.compactMap { entry in
@@ -219,20 +298,6 @@ enum LifeEventSync {
             })
             database.markSynced(batch.filter { rejectedByID[$0.id] == nil })
         }
-        // Sleep is read from HealthKit, so a failure there never blocks the rest of the backup.
-        do { try await SleepBackup.synchronize(token: token, account: account) }
-        catch SyncError.unauthorized { throw SyncError.unauthorized }
-        catch {}
-        guard pull else { return .synced }
-        // The head cursor advances on every synced write (records, deletions,
-        // corrections, places, sleep). When it did not move, nothing else can
-        // have changed for this account, so the places and corrections reads
-        // are skipped as well; locally dirty ones are still uploaded.
-        let pulled = try await download(database: database, token: token, account: account)
-        try await syncPlaces(database: database, token: token, pull: pulled)
-        // Corrections come right after the places they name.
-        try await syncCorrections(database: database, token: token, account: account, pull: pulled)
-        return .synced
     }
 
     /// A record the server refused with the reason it gave. An item without an
@@ -251,6 +316,7 @@ enum LifeEventSync {
 
         struct Rejection: Decodable {
             let kind: String
+            let index: Int?
             let id: String?
             let message: String?
         }
@@ -266,35 +332,57 @@ enum LifeEventSync {
         }
     }
 
+    /// The ids of the sent places or corrections a 2xx response refused. An
+    /// item whose id the server could not read is found by its position. A
+    /// server that refuses none omits the list.
+    static func refusedIDs(_ data: Foundation.Data, sent: [String]) -> Set<String> {
+        guard let response = try? JSONDecoder().decode(BatchResponse.self, from: data) else { return [] }
+        return Set((response.data?.rejected ?? []).compactMap { rejection -> String? in
+            guard rejection.kind == "place" || rejection.kind == "correction" else { return nil }
+            if let id = rejection.id, sent.contains(id) { return id }
+            return rejection.index.flatMap { sent.indices.contains($0) ? sent[$0] : nil }
+        })
+    }
+
     /// Downloads page by page and applies each page, so a restore is never held
     /// in memory. False when the head showed nothing changed since the stored
     /// cursor; the caller then skips the other reads.
     private static func download(database: LogDatabase, token: String, account: String) async throws -> Bool {
         let stored = loadCursor(account: account, token: token)
         if let stored {
-            guard let head = try await fetchHead(token: token), compareCursors(head, stored) > 0 else { return false }
+            guard let head = try await fetchHead(token: token, database: database), compareCursors(head, stored) > 0 else { return false }
         }
         var page = stored == nil ? UserDefaults.standard.string(forKey: fullPageKey(account)) : nil
         var cursor = stored
         var reached: SyncCursor?
+        // A server that repeats a page would otherwise loop forever. A long
+        // restore needs ~1,700 pages; this only stops one that never advances.
+        var previousToken: String?
+        var pages = 0
         while true {
+            pages += 1
+            if pages > 10_000 { throw SyncError.unavailable }
             var components = URLComponents(url: AppConfig.apiBaseURL.appendingPathComponent("api/v1/events"), resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "v", value: "2")]
             if let page { components.queryItems?.append(URLQueryItem(name: "page", value: page)) }
             else if let cursor { components.queryItems?.append(URLQueryItem(name: "cursor", value: cursor.token)) }
-            let data = try await request(components.url!, token: token)
+            let data = try await request(components.url!, token: token, database: database)
             let decoded = try JSONDecoder().decode(EventsResponse.self, from: data)
             // Never apply an old account's response after sign-out or an account change.
             guard KeychainToken.load() == token else { throw SyncError.unavailable }
             database.applyRemote(
-                events: decoded.data.map(\.entry),
-                deletions: (decoded.meta?.deletions ?? []).map { RemoteDeletion(id: $0.id, deletedAt: Date(timeIntervalSince1970: $0.deletedAt / 1000)) },
+                events: decoded.data.compactMap(\.value).map(\.entry),
+                deletions: (decoded.meta?.deletions ?? []).compactMap(\.value).map { RemoteDeletion(id: $0.id, deletedAt: Date(timeIntervalSince1970: $0.deletedAt / 1000)) },
             )
             reached = SyncCursor.parse(decoded.meta?.cursor) ?? reached
             if let nextPage = decoded.meta?.nextPage {
+                if nextPage == previousToken { throw SyncError.unavailable }
+                previousToken = nextPage
                 page = nextPage
                 UserDefaults.standard.set(nextPage, forKey: fullPageKey(account))
             } else if let next = SyncCursor.parse(decoded.meta?.nextCursorToken) {
+                if next.token == previousToken { throw SyncError.unavailable }
+                previousToken = next.token
                 page = nil
                 cursor = next
             } else {
@@ -308,17 +396,19 @@ enum LifeEventSync {
         return true
     }
 
-    private static func syncPlaces(database: LogDatabase, token: String, pull: Bool) async throws {
+    private static func uploadPlaces(database: LogDatabase, token: String) async throws {
         let dirty = database.dirtyPlaces()
         for start in stride(from: 0, to: dirty.count, by: 200) {
             let batch = Array(dirty[start..<Swift.min(start + 200, dirty.count)])
-            try await send("api/v1/places", method: "PUT", token: token, body: ["places": batch.map(placePayload)])
-            database.markPlacesSynced(batch)
+            let data = try await send("api/v1/places", method: "PUT", token: token, body: ["places": batch.map(placePayload)], database: database)
+            database.markPlacesSynced(batch, refused: refusedIDs(data, sent: batch.map(\.id)))
         }
-        guard pull else { return }
-        let data = try await request(AppConfig.apiBaseURL.appendingPathComponent("api/v1/places"), token: token)
+    }
+
+    private static func downloadPlaces(database: LogDatabase, token: String) async throws {
+        let data = try await request(AppConfig.apiBaseURL.appendingPathComponent("api/v1/places"), token: token, database: database)
         let places = try JSONDecoder().decode(PlacesResponse.self, from: data).data
-        database.applyRemotePlaces(places.map(\.place))
+        database.applyRemotePlaces(places.compactMap(\.value).map(\.place))
     }
 
     /// Every field of an edited place: an item left out keeps the server's
@@ -340,28 +430,36 @@ enum LifeEventSync {
         return body
     }
 
-    /// Sends the corrections that were not uploaded in this epoch and, after a
-    /// pull, reads every page after this account's cursor. A received
-    /// correction is added when it is missing here, and a deletion is applied;
-    /// nothing else changes.
-    private static func syncCorrections(database: LogDatabase, token: String, account: String, pull: Bool) async throws {
+    /// Sends the corrections that were not uploaded in this epoch.
+    private static func uploadCorrections(database: LogDatabase, token: String) async throws {
         while true {
             let batch = database.dirtyCorrections(limit: 200)
             if batch.isEmpty { break }
-            try await send("api/v1/corrections", method: "PUT", token: token, body: ["corrections": batch.map(correctionPayload)])
-            database.markCorrectionsSynced(batch)
+            let data = try await send("api/v1/corrections", method: "PUT", token: token, body: ["corrections": batch.map(correctionPayload)], database: database)
+            database.markCorrectionsSynced(batch, refused: refusedIDs(data, sent: batch.map(\.id)))
         }
-        guard pull else { return }
+    }
+
+    /// Reads every page after this account's cursor. A received correction is
+    /// added when it is missing here, and a deletion is applied; nothing else changes.
+    private static func downloadCorrections(database: LogDatabase, token: String, account: String) async throws {
         var cursor = correctionCursor(account: account)
+        var pages = 0
         while true {
+            pages += 1
+            if pages > 100 { throw SyncError.unavailable }
             var components = URLComponents(url: AppConfig.apiBaseURL.appendingPathComponent("api/v1/corrections"), resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "after", value: String(cursor))]
-            let data = try await request(components.url!, token: token)
+            let data = try await request(components.url!, token: token, database: database)
             // Never apply an old account's response after sign-out or an account change.
             guard KeychainToken.load() == token else { throw SyncError.unavailable }
             let page = try decodeCorrectionsPage(data)
             database.applyRemoteCorrections(page.corrections.map(\.correction))
-            cursor = Int64(page.cursor)
+            // A malformed cursor must not trap the conversion.
+            guard let next = LifeEventSync.safeInt64(page.cursor) else { throw SyncError.unavailable }
+            // hasMore with a cursor that did not move would loop forever.
+            if page.hasMore && next == cursor { throw SyncError.unavailable }
+            cursor = next
             UserDefaults.standard.set(String(cursor), forKey: correctionCursorKey(account))
             if !page.hasMore { break }
         }
@@ -384,13 +482,13 @@ enum LifeEventSync {
         var request = URLRequest(url: AppConfig.apiBaseURL.appendingPathComponent("api/v1/data"))
         request.httpMethod = "DELETE"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (_, response) = try await AppConfig.session.data(for: request)
+        let (_, response) = try await AppConfig.data(for: request)
         try validate(response)
         if let account = AuthStore.storedUserID() { forgetDownloadPosition(account: account) }
     }
 
-    private static func fetchHead(token: String) async throws -> SyncCursor? {
-        let data = try await request(AppConfig.apiBaseURL.appendingPathComponent("api/v1/events/head"), token: token)
+    private static func fetchHead(token: String, database: LogDatabase) async throws -> SyncCursor? {
+        let data = try await request(AppConfig.apiBaseURL.appendingPathComponent("api/v1/events/head"), token: token, database: database)
         guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let dataObject = payload["data"] as? [String: Any] else { throw SyncError.unavailable }
         guard let rawCursor = dataObject["cursor"] as? String else { return nil }
@@ -398,8 +496,8 @@ enum LifeEventSync {
         return cursor
     }
 
-    private static func eventPayload(_ entry: LogEntry) -> [String: Any] {
-        [
+    static func eventPayload(_ entry: LogEntry) -> [String: Any] {
+        var body: [String: Any] = [
             "id": entry.id,
             "startedAt": entry.startedAt.timeIntervalSince1970 * 1000,
             "latitude": entry.latitude.map { $0 as Any } ?? NSNull(),
@@ -414,35 +512,48 @@ enum LifeEventSync {
             "source": entry.source.rawValue,
             "updatedAt": entry.updatedAt.timeIntervalSince1970 * 1000,
         ]
+        if let deviceStartedAt = entry.deviceStartedAt { body["deviceStartedAt"] = deviceStartedAt.millisecondsSince1970 }
+        return body
     }
 
     // A 2xx response means every item was handled: applied, or rejected by the
     // server as invalid (reported in the body). Either way it is done, so one
     // malformed record cannot block the rest of the queue forever.
     @discardableResult
-    static func send(_ path: String, method: String, token: String, body: [String: Any]) async throws -> Data {
+    static func send(_ path: String, method: String, token: String, body: [String: Any], database: LogDatabase = .shared) async throws -> Data {
         var request = URLRequest(url: AppConfig.apiBaseURL.appendingPathComponent(path))
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await AppConfig.session.data(for: request)
-        try validate(response)
+        let (data, response) = try await AppConfig.data(for: request, database: database)
+        try validate(response, data: data)
         return data
     }
 
-    private static func request(_ url: URL, token: String) async throws -> Data {
+    private static func request(_ url: URL, token: String, database: LogDatabase) async throws -> Data {
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await AppConfig.session.data(for: request)
+        let (data, response) = try await AppConfig.data(for: request, database: database)
         try validate(response)
         return data
     }
 
-    static func validate(_ response: URLResponse) throws {
+    static func validate(_ response: URLResponse, data: Foundation.Data? = nil) throws {
         guard let http = response as? HTTPURLResponse else { throw SyncError.unavailable }
         if http.statusCode == 401 { throw SyncError.unauthorized }
+        if isStorageLimit(status: http.statusCode, data: data) { throw SyncError.storageLimit }
         guard (200..<300).contains(http.statusCode) else { throw SyncError.unavailable }
+    }
+
+    /// Only the API's own `storage_limit` counts: another 507 is a server failure.
+    static func isStorageLimit(status: Int, data: Foundation.Data?) -> Bool {
+        struct Failure: Decodable {
+            let error: Detail
+            struct Detail: Decodable { let code: String }
+        }
+        guard status == 507, let data else { return false }
+        return (try? JSONDecoder().decode(Failure.self, from: data))?.error.code == "storage_limit"
     }
 
     // MARK: Download position

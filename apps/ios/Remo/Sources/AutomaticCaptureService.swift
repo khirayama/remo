@@ -15,8 +15,24 @@ enum CapturePolicy {
         let accuracyMeters: Double?
     }
 
-    static func isFreshFix(_ fixTimestamp: TimeInterval, now: TimeInterval, lastFixTimestamp: TimeInterval) -> Bool {
-        fixTimestamp > lastFixTimestamp && now - fixTimestamp >= 0 && now - fixTimestamp <= 30
+    /// When a fix was taken, on the device clock and on the monotonic clock.
+    struct FixTime: Equatable {
+        let timestamp: TimeInterval
+        let monoMs: Int64
+    }
+
+    /// The monotonic time is derived from the fix's age, so a fix delivered
+    /// again lands a few milliseconds apart.
+    static func isSameFix(_ fix: FixTime, _ other: FixTime) -> Bool {
+        fix.timestamp == other.timestamp && abs(fix.monoMs - other.monoMs) < 1_000
+    }
+
+    /// Fixes are ordered on the monotonic clock: ordered by the device clock,
+    /// setting it back would drop every fix until it passed the last one again.
+    /// The age compares two readings of the device clock, taken moments apart.
+    static func isFreshFix(_ fix: FixTime, now: TimeInterval, last: FixTime?) -> Bool {
+        if let last, isSameFix(fix, last) || fix.monoMs <= last.monoMs { return false }
+        return now - fix.timestamp >= 0 && now - fix.timestamp <= 30
     }
 
     static func isStationary(
@@ -100,7 +116,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
     private var lastObservedLocation: ObservedLocation?
     private var activityState: ActivityState = .unknown
     private var isMonitoringActivity = false
-    private var lastAcceptedFixTimestamp: TimeInterval = 0
+    private var lastAcceptedFix: CapturePolicy.FixTime?
     private var lastAcceptedAccuracy = Double.greatestFiniteMagnitude
     private var lastLoggedUptime: TimeInterval?
     private var lastLoggedEntry: LogEntry?
@@ -197,7 +213,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         mode = .normal
         locationHistory.removeAll()
         lastObservedLocation = nil
-        lastAcceptedFixTimestamp = 0
+        lastAcceptedFix = nil
         lastAcceptedAccuracy = Double.greatestFiniteMagnitude
         lastLoggedUptime = nil
         lastLoggedEntry = nil
@@ -244,11 +260,47 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
             } else if manager.authorizationStatus == .authorizedWhenInUse {
                 if isEnabled { start(); requestAlwaysUpgrade() }
             } else if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted {
-                isEnabled = false
-                status = "設定から位置情報を許可してください"
-                UserDefaults.standard.set(false, forKey: enabledKey)
+                // Stop the timer, motion updates and significant-change
+                // monitoring, but keep the user's preference: if access is
+                // granted again while the app is open, the next authorization
+                // change starts recording without another tap.
+                stopForDeniedAuthorization()
             }
         }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // `requestLocation()` (used by the stationary timer) requires this
+        // delegate method. A single "location unknown" is normal and the next
+        // tick retries it; a denial is handled like any other permission loss.
+        Task { @MainActor in
+            if let error = error as? CLError {
+                if error.code == .locationUnknown { return }
+                if error.code == .denied {
+                    self.stopForDeniedAuthorization()
+                    return
+                }
+            }
+            self.status = "位置情報を取得できませんでした"
+        }
+    }
+
+    /// Stops every monitor when location access was revoked, keeping the user's
+    /// enabled preference so granting access again resumes recording.
+    private func stopForDeniedAuthorization() {
+        manager.stopUpdatingLocation()
+        manager.stopMonitoringSignificantLocationChanges()
+        stationaryTimer?.invalidate()
+        stationaryTimer = nil
+        stopActivityMonitoring()
+        mode = .normal
+        locationHistory.removeAll()
+        lastObservedLocation = nil
+        lastAcceptedFix = nil
+        lastAcceptedAccuracy = Double.greatestFiniteMagnitude
+        lastLoggedUptime = nil
+        lastLoggedEntry = nil
+        status = "設定から位置情報を許可してください"
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -265,16 +317,14 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         guard hasUsableCoordinates(location.coordinate.latitude, location.coordinate.longitude) else { return }
 
         let now = Date()
+        let nowMonoMs = DeviceTime.monotonicMs()
         let nowUptime = ProcessInfo.processInfo.systemUptime
         let fixTimestamp = location.timestamp.timeIntervalSince1970
-        let sameFixWithBetterAccuracy = fixTimestamp == lastAcceptedFixTimestamp && location.horizontalAccuracy < lastAcceptedAccuracy
-        guard sameFixWithBetterAccuracy || CapturePolicy.isFreshFix(fixTimestamp, now: now.timeIntervalSince1970, lastFixTimestamp: lastAcceptedFixTimestamp) else { return }
-        if sameFixWithBetterAccuracy {
-            lastAcceptedAccuracy = location.horizontalAccuracy
-        } else {
-            lastAcceptedFixTimestamp = fixTimestamp
-            lastAcceptedAccuracy = location.horizontalAccuracy
-        }
+        let fix = CapturePolicy.FixTime(timestamp: fixTimestamp, monoMs: nowMonoMs - Int64(((now.timeIntervalSince1970 - fixTimestamp) * 1000).rounded()))
+        let sameFixWithBetterAccuracy = lastAcceptedFix.map { CapturePolicy.isSameFix(fix, $0) } == true && location.horizontalAccuracy < lastAcceptedAccuracy
+        guard sameFixWithBetterAccuracy || CapturePolicy.isFreshFix(fix, now: now.timeIntervalSince1970, last: lastAcceptedFix) else { return }
+        if !sameFixWithBetterAccuracy { lastAcceptedFix = fix }
+        lastAcceptedAccuracy = location.horizontalAccuracy
 
         let movement = movementReason(previous: lastObservedLocation?.location, current: location)
         if movement != nil { onMovementDetected(movement!) }
@@ -300,7 +350,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         )
         if !withinInterval { lastLoggedUptime = nowUptime }
         lastLoggedEntry = entry
-        LogStore.shared.add(entry)
+        LogStore.shared.addCaptured(entry, monoMs: fix.monoMs)
         UserDefaults.standard.set(now.timeIntervalSince1970, forKey: lastSampleKey)
         NotificationCenter.default.post(name: .remoAutomaticLogSaved, object: nil)
     }
