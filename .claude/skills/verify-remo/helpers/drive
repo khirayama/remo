@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Wrapper so callers name one path instead of a node invocation:
+#   .claude/skills/verify-remo/helpers/drive <command> [args...]
+exec node "$(cd "$(dirname "$0")" && pwd)/drive.mjs" "$@"
