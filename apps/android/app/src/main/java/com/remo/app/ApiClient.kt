@@ -71,7 +71,7 @@ data class BatchRejection(val kind: String, val index: Int, val id: String?, val
 object ApiClient {
     private val baseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
 
-    /** Told the server time of every response, to anchor the monotonic clock (docs/DEVICE-CLOCK.md). */
+    /** Told the server time of every response, to anchor the monotonic clock (docs/device-clock.md). */
     fun interface ServerTimeListener {
         suspend fun onResponse(sentElapsedMs: Long, receivedElapsedMs: Long, serverTimeHeader: String?, dateHeaderMs: Long)
     }

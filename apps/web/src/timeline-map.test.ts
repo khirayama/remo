@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import timelineFixture from "../../../fixtures/timeline/remo-timeline-2026-09-01.sample.json";
+import timelineFixture from "../../../shared/fixtures/timeline/remo-timeline-2026-09-01.sample.json";
 import { LifeEvent } from "./life-log";
 import { buildMovementSegments, buildRawRouteSegments, buildStayClusters, buildStayPlaces, buildStayVisitHistory, buildTimelineActivities, clusterPhotoEvents, isMostlyUntracked, mergeAdjacentMovements, correctedLocationEvents, displayPhotoEvents, distanceMeters, isEstimatedPhotoLocation, PHOTO_CLUSTER_RADIUS_METERS, routeOpacity, STAY_CLUSTER_RADIUS_METERS, stayCircleRadiusMeters, suggestPhotoLocation, UNTRACKED_GAP_MS } from "./timeline-map";
 

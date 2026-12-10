@@ -14,11 +14,11 @@ class SharedTimelineFixtureTest {
     private fun fixture(name: String): File {
         var directory: File? = File("").absoluteFile
         while (directory != null) {
-            val candidate = File(directory, "fixtures/timeline/$name")
+            val candidate = File(directory, "shared/fixtures/timeline/$name")
             if (candidate.isFile) return candidate
             directory = directory.parentFile
         }
-        error("fixtures/timeline/$name not found")
+        error("shared/fixtures/timeline/$name not found")
     }
 
     @Test fun matchesTheActivitiesEveryPlatformExpects() = listOf("2026-09-01", "2026-10-01", "2026-10-02", "2026-10-11", "2026-10-13").forEach(::assertMatches)

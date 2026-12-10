@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import cases from "../../../fixtures/timeline/corrections.cases.json";
-import fixture20260901 from "../../../fixtures/timeline/remo-timeline-2026-09-01.sample.json";
-import fixture20261001 from "../../../fixtures/timeline/remo-timeline-2026-10-01.sample.json";
-import fixture20261002 from "../../../fixtures/timeline/remo-timeline-2026-10-02.sample.json";
-import fixture20261011 from "../../../fixtures/timeline/remo-timeline-2026-10-11.sample.json";
-import fixture20261013 from "../../../fixtures/timeline/remo-timeline-2026-10-13.sample.json";
+import cases from "../../../shared/fixtures/timeline/corrections.cases.json";
+import fixture20260901 from "../../../shared/fixtures/timeline/remo-timeline-2026-09-01.sample.json";
+import fixture20261001 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-01.sample.json";
+import fixture20261002 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-02.sample.json";
+import fixture20261011 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-11.sample.json";
+import fixture20261013 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-13.sample.json";
 import { LifeEvent } from "./life-log";
 import { buildAllTimeStayPlaces, detectDayStays } from "./stay-index";
 import { analyzeTimeline, buildTimelineActivities, findOutlierCandidates, NamedPlace, TimelineCorrection } from "./timeline-map";
@@ -69,6 +69,6 @@ function allPlacesResult() {
 describe("shared corrections fixture", () => {
   it("produces the corrected timelines and all-time places every platform expects", async () => {
     const actual = { cases: (cases.cases as Case[]).map(caseResult), allPlaces: allPlacesResult() };
-    await expect(`${JSON.stringify(actual, null, 2)}\n`).toMatchFileSnapshot("../../../fixtures/timeline/corrections.expected.json");
+    await expect(`${JSON.stringify(actual, null, 2)}\n`).toMatchFileSnapshot("../../../shared/fixtures/timeline/corrections.expected.json");
   });
 });

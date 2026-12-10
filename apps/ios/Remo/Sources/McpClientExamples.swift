@@ -2,7 +2,7 @@ import Foundation
 
 // Setup snippets for AI tools that connect to the Remo MCP endpoint with a
 // bearer token. Keep them in step with the web app (mcp-clients.ts), Android
-// (McpClientExamples.kt) and docs/MCP.md.
+// (McpClientExamples.kt) and docs/mcp.md.
 
 struct McpClientExample: Equatable {
     let name: String

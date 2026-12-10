@@ -3,7 +3,7 @@ package com.remo.app
 import kotlin.math.abs
 
 // When and to which records the device clock correction of DeviceClock.kt is
-// applied (docs/DEVICE-CLOCK.md). Kept free of Android so it can be tested.
+// applied (docs/device-clock.md). Kept free of Android so it can be tested.
 
 /** The newest anchors kept for one boot session. */
 const val MAX_CLOCK_ANCHORS_PER_BOOT = 20

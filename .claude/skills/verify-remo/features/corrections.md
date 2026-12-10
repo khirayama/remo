@@ -8,7 +8,7 @@
 - その日の補正一覧と `取り消す`（削除フラグ。記録自体は消さない）
 - 補正は MCP からも追加でき、ログイン中は端末間で同期する
 
-補正のデータモデルと当てはめ順は [docs/CORRECTIONS.md](../../../../docs/CORRECTIONS.md) が正本。
+補正のデータモデルと当てはめ順は [docs/corrections.md](../../../../docs/corrections.md) が正本。
 
 ## How to get to it (user POV)
 

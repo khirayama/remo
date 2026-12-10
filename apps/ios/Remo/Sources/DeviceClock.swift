@@ -1,6 +1,6 @@
 // Recovers the time of location samples recorded while the device clock was
-// wrong (docs/DEVICE-CLOCK.md). A port of apps/web/src/device-clock.ts; it
-// must produce fixtures/clock/cases.expected.json.
+// wrong (docs/device-clock.md). A port of apps/web/src/device-clock.ts; it
+// must produce shared/fixtures/clock/cases.expected.json.
 
 /// Below this difference the device clock is trusted and a record is left alone.
 let clockJumpThresholdMs: Int64 = 60_000

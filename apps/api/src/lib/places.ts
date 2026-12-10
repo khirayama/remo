@@ -4,7 +4,7 @@ import { advanceSequenceStatement, type BatchRejection, groupsOf, MAX_CLIENT_CLO
 
 // Names the user gives to places they stay at ("Home", "Office"). A place is a
 // name at one or more anchors (a coordinate and a radius); clients show the
-// name for stays within an anchor's radius (docs/CORRECTIONS.md). There are few
+// name for stays within an anchor's radius (docs/corrections.md). There are few
 // of them, so they are synced as a whole: a client reads the full list and
 // sends the places it changed. Conflicts resolve as last-writer-wins on the
 // client clock, like timeline records.

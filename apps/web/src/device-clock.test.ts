@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import fixture from "../../../fixtures/clock/cases.json";
+import fixture from "../../../shared/fixtures/clock/cases.json";
 import { CLOCK_JUMP_THRESHOLD_MS, ClockAnchor, ClockSample, correctDeviceClock, nearestAnchor } from "./device-clock";
 
 // The expected file is shared with the Android and iOS tests; regenerate it
 // with `npx vitest run -u src/device-clock.test.ts` after an intended change
-// and make the native implementations match (docs/DEVICE-CLOCK.md).
+// and make the native implementations match (docs/device-clock.md).
 type Case = { name: string; samples: ClockSample[]; anchors: ClockAnchor[] };
 const cases = fixture.cases as Case[];
 
@@ -22,7 +22,7 @@ const truthOf = (name: string, id: string) => {
 describe("device clock correction", () => {
   it("produces the times every platform expects", async () => {
     const actual = { cases: cases.map((item) => ({ name: item.name, results: correctDeviceClock(item.samples, item.anchors) })) };
-    await expect(`${JSON.stringify(actual, null, 2)}\n`).toMatchFileSnapshot("../../../fixtures/clock/cases.expected.json");
+    await expect(`${JSON.stringify(actual, null, 2)}\n`).toMatchFileSnapshot("../../../shared/fixtures/clock/cases.expected.json");
   });
 
   it("moves the hour recorded with a clock set back to the true time", () => {

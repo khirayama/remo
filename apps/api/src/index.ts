@@ -28,7 +28,7 @@ function allowedOrigins(value?: string): Set<string> {
 const SERVER_TIME_HEADER = "X-Remo-Server-Time";
 
 // Devices correct records taken while their clock was wrong against this
-// (docs/DEVICE-CLOCK.md), so every response carries it, failures included.
+// (docs/device-clock.md), so every response carries it, failures included.
 // Registered first so that it also covers what later middleware answers
 // itself, such as a CORS preflight.
 app.use("*", async (c, next) => {

@@ -80,7 +80,7 @@ $DRV click-text 'あとで' || true
 $DRV wait-for '.map-controls'
 $DRV click '[aria-label="設定"]'
 $DRV wait-for '.settings-screen'
-$DRV upload 'input[aria-label="JSONをインポート"]' fixtures/timeline/remo-timeline-2026-10-13.sample.json
+$DRV upload 'input[aria-label="JSONをインポート"]' shared/fixtures/timeline/remo-timeline-2026-10-13.sample.json
 $DRV wait-text '件の記録を読み込みました'
 $DRV wait-for '.timeline-list li'
 $DRV eval 'document.querySelector(".day-title strong").textContent'        # "10月13日（火）"
@@ -89,7 +89,7 @@ $DRV count remo-timeline events                                             # 43
 $DRV screenshot "$E/10-13-timeline.png"
 ```
 
-Importing selects the latest date in the file, so the day switches without touching the picker. The expected timeline for that fixture is in `fixtures/timeline/remo-timeline-2026-10-13.expected.json`: two stays around one movement, `滞在 2`, `3.1 km`. It matches the DOM above.
+Importing selects the latest date in the file, so the day switches without touching the picker. The expected timeline for that fixture is in `shared/fixtures/timeline/remo-timeline-2026-10-13.expected.json`: two stays around one movement, `滞在 2`, `3.1 km`. It matches the DOM above.
 
 ### Selectors worth keeping
 

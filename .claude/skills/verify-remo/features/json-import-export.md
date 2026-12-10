@@ -19,7 +19,7 @@ Import（隠し input なので `upload` で直接渡す）:
 D=.claude/skills/verify-remo/helpers/drive
 $D click '[aria-label="設定"]'
 $D wait-for '.settings-screen'
-$D upload 'input[aria-label="JSONをインポート"]' fixtures/timeline/remo-timeline-2026-10-13.sample.json
+$D upload 'input[aria-label="JSONをインポート"]' shared/fixtures/timeline/remo-timeline-2026-10-13.sample.json
 $D wait-text '件の記録を読み込みました'
 $D count remo-timeline events          # フィクスチャの位置サンプル数（10-13 は 434）
 ```

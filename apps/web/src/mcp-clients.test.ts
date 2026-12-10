@@ -8,6 +8,6 @@ import { buildMcpClientExamples } from "./mcp-clients";
 describe("MCP client examples", () => {
   it("match the snippets every platform shows", async () => {
     const examples = buildMcpClientExamples("https://remo.example.test/api/mcp", `rm_${"Ab1-_".repeat(8)}abc`);
-    await expect(`${JSON.stringify({ examples }, null, 2)}\n`).toMatchFileSnapshot("../../../fixtures/mcp/client-examples.expected.json");
+    await expect(`${JSON.stringify({ examples }, null, 2)}\n`).toMatchFileSnapshot("../../../shared/fixtures/mcp/client-examples.expected.json");
   });
 });

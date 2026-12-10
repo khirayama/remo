@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import fixture20260901 from "../../../fixtures/timeline/remo-timeline-2026-09-01.sample.json";
-import fixture20261001 from "../../../fixtures/timeline/remo-timeline-2026-10-01.sample.json";
-import fixture20261002 from "../../../fixtures/timeline/remo-timeline-2026-10-02.sample.json";
-import fixture20261011 from "../../../fixtures/timeline/remo-timeline-2026-10-11.sample.json";
-import fixture20261013 from "../../../fixtures/timeline/remo-timeline-2026-10-13.sample.json";
+import fixture20260901 from "../../../shared/fixtures/timeline/remo-timeline-2026-09-01.sample.json";
+import fixture20261001 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-01.sample.json";
+import fixture20261002 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-02.sample.json";
+import fixture20261011 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-11.sample.json";
+import fixture20261013 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-13.sample.json";
 import { LifeEvent } from "./life-log";
 import { buildTimelineActivities } from "./timeline-map";
 
@@ -40,6 +40,6 @@ const fixtures = {
 describe("shared timeline fixture", () => {
   it.each(Object.entries(fixtures))("produces the activities every platform expects for %s", async (day, fixture) => {
     const actual = { activities: activitySummary(fixture.events as LifeEvent[]) };
-    await expect(`${JSON.stringify(actual, null, 2)}\n`).toMatchFileSnapshot(`../../../fixtures/timeline/remo-timeline-${day}.expected.json`);
+    await expect(`${JSON.stringify(actual, null, 2)}\n`).toMatchFileSnapshot(`../../../shared/fixtures/timeline/remo-timeline-${day}.expected.json`);
   });
 });

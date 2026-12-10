@@ -35,7 +35,7 @@ npm run dev
 
 同期時はrecordの`updatedAt`（端末時計）で競合を解決し、古い更新で新しい内容を上書きしません。削除の`deletedAt`も同じ端末時計で比較するため、削除と他端末の編集は新しい方が勝ちます。時計が進んだ端末が以後の競合で勝ち続けないよう、`updatedAt`・`deletedAt`はサーバー時刻+5分を上限にします。`startedAt`は1900年以降かつサーバー時刻+1日以内だけ受け付けます。
 
-すべての応答に`X-Remo-Server-Time`（サーバー時刻のUTCミリ秒）を付けます。端末の時計がずれていた位置サンプルは、補正した`startedAt`に加えて端末の時計が示した時刻`deviceStartedAt`（任意、UTCミリ秒。1900年〜2200年で、未来の上限は適用しない。`startedAt`と同じなら保存しない）を持てます（[docs/DEVICE-CLOCK.md](../../docs/DEVICE-CLOCK.md)）。写真記録では保存しません。
+すべての応答に`X-Remo-Server-Time`（サーバー時刻のUTCミリ秒）を付けます。端末の時計がずれていた位置サンプルは、補正した`startedAt`に加えて端末の時計が示した時刻`deviceStartedAt`（任意、UTCミリ秒。1900年〜2200年で、未来の上限は適用しない。`startedAt`と同じなら保存しない）を持てます（[docs/device-clock.md](../../docs/device-clock.md)）。写真記録では保存しません。
 
 Cookie認証（Web）の書き込みは、`CORS_ALLOWED_ORIGINS` に含まれる `Origin` と `Content-Type: application/json`（JSON本文のエンドポイント）を必須にします。Bearerトークン（ネイティブアプリ）は対象外です。本番のWebはWeb側Workerの `/api/*` プロキシ経由で同一オリジンから呼び出すため、セッションCookieは `SameSite=Lax` です。デプロイ時は、Web（プロキシ）を先に、APIを後に反映してください。`CORS_ALLOWED_ORIGINS` と `BETTER_AUTH_TRUSTED_ORIGINS` には、このプロジェクトが実際に配信しているオリジンだけを書いてください（Better Authはパスワード再設定のリンクを信頼済みオリジンへリダイレクトします）。
 
@@ -82,9 +82,9 @@ R2には`remo-photo-previews-dev`と`remo-photo-previews`のプライベート�
 
 ## 運用
 
-- **デプロイ**: `npm run deploy:production`（または `just api-deploy`）は、未適用のD1マイグレーションを本番DBへ適用し、Workerをデプロイしてから `scripts/post-deploy.sql` を流します。マイグレーションだけを先に適用する場合は `npm run db:migrate:remote`。
-- **テーブルを作り直すマイグレーションの前**（`0019_location_chunks.sql` など）は、`just api-backup` で本番DBをSQLに書き出しておいてください。D1のTime Travel（30日）でも復元できます。`0019` は位置の行をチャンクへコピーし、`life_event` を残す行だけで作り直して旧テーブルを破棄します（行ごとの削除はしないので、書き込み行数は位置の行数に比例しません）。
-- **`0023_timeline_hardening.sql` は位置チャンク全体を走査して検索インデックスを作り直します。** 本番では履歴量に応じて時間と書き込みがかかるため、先に `just api-backup` を実行し、アクセスが少ない時間帯に `npm run db:migrate:remote` を単独で流してください。`0024_api_token_expiry.sql` は既存トークンへ180日の期限を付与します。マイグレーションからWorkerのデプロイまでの間に旧Workerが書いた位置チャンクと発行したトークンは、`deploy:production` の最後に流れる `scripts/post-deploy.sql`（`npm run db:post-deploy:remote`）が索引付け・期限付与します。マイグレーションだけを先に適用した場合も、Workerのデプロイ後にこれを実行してください（何度実行しても安全です）。
+- **デプロイ**: `npm run deploy:production`（または `just api deploy`）は、未適用のD1マイグレーションを本番DBへ適用し、Workerをデプロイしてから `scripts/post-deploy.sql` を流します。マイグレーションだけを先に適用する場合は `npm run db:migrate:remote`。
+- **テーブルを作り直すマイグレーションの前**（`0019_location_chunks.sql` など）は、`just api backup` で本番DBをSQLに書き出しておいてください。D1のTime Travel（30日）でも復元できます。`0019` は位置の行をチャンクへコピーし、`life_event` を残す行だけで作り直して旧テーブルを破棄します（行ごとの削除はしないので、書き込み行数は位置の行数に比例しません）。
+- **`0023_timeline_hardening.sql` は位置チャンク全体を走査して検索インデックスを作り直します。** 本番では履歴量に応じて時間と書き込みがかかるため、先に `just api backup` を実行し、アクセスが少ない時間帯に `npm run db:migrate:remote` を単独で流してください。`0024_api_token_expiry.sql` は既存トークンへ180日の期限を付与します。マイグレーションからWorkerのデプロイまでの間に旧Workerが書いた位置チャンクと発行したトークンは、`deploy:production` の最後に流れる `scripts/post-deploy.sql`（`npm run db:post-deploy:remote`）が索引付け・期限付与します。マイグレーションだけを先に適用した場合も、Workerのデプロイ後にこれを実行してください（何度実行しても安全です）。
 - **新旧クライアントの混在**: APIの形は旧クライアントとも互換ですが、旧クライアントは「すべて削除」の後に全件同期（カーソルが無い状態でのログイン）をすると、端末に残っている古い記録を再アップロードします。3クライアントを更新してからAPIをデプロイするのが安全です。
 - **ログ**: 未処理の例外とCronの失敗は1行のJSON（`level`, `event`, `message`）で出力します。Workers Logs（`observability.enabled`）で `level:"error"` を条件に通知を設定してください。
 - **ステージング**: `wrangler.jsonc` には `development`（ローカル）と `production` だけがあります。本番データを使わずに確認したい場合は、D1・R2・レート制限のnamespaceを別に作り、`env.staging` を追加してください。

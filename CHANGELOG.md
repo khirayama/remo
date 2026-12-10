@@ -6,7 +6,7 @@
 
 ### 追加
 
-- **端末の時計のずれの補正（Android・iOS）:** 端末の時計を手で戻す・進めても、位置の記録には概ね正しい時刻が入る。起動からの経過時間と、API の応答に付くサーバー時刻（`X-Remo-Server-Time`）から時刻を求め、端末の時計が示した元の時刻は `deviceStartedAt` に残す（[docs/DEVICE-CLOCK.md](docs/DEVICE-CLOCK.md)）。
+- **端末の時計のずれの補正（Android・iOS）:** 端末の時計を手で戻す・進めても、位置の記録には概ね正しい時刻が入る。起動からの経過時間と、API の応答に付くサーバー時刻（`X-Remo-Server-Time`）から時刻を求め、端末の時計が示した元の時刻は `deviceStartedAt` に残す（[docs/device-clock.md](docs/device-clock.md)）。
 
 ### 修正
 
@@ -14,7 +14,7 @@
 
 ### デプロイ時の注意
 
-- 手順は [docs/RELEASE.md](docs/RELEASE.md) の「端末の時計の補正（0.2.0）」を参照。D1 マイグレーションは無い。
+- 手順は [docs/release.md](docs/release.md) の「端末の時計の補正（0.2.0）」を参照。D1 マイグレーションは無い。
 - Android の DB は v8、iOS の DB は v6 に上がる（列と表の追加のみ。アプリを前の版へ戻しても DB は下げられない）。
 
 ## [0.1.0] - 2026-12-04

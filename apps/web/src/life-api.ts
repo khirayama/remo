@@ -314,7 +314,7 @@ const MAX_CORRECTION_PAGES = 100;
 
 /**
  * Sends the corrections created or deleted here, then takes the ones written
- * since this account's cursor (docs/CORRECTIONS.md). Returns whether any local
+ * since this account's cursor (docs/corrections.md). Returns whether any local
  * correction changed. The list is read back only after a download ran.
  */
 async function syncCorrections(storageId: string, userId: string, epoch: number, download: boolean, outcome: SyncOutcome): Promise<boolean> {
