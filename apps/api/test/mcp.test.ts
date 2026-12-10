@@ -2,10 +2,10 @@
 import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import expected20261001 from "../../../fixtures/timeline/remo-timeline-2026-10-01.expected.json";
-import fixture20261001 from "../../../fixtures/timeline/remo-timeline-2026-10-01.sample.json";
+import expected20261001 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-01.expected.json";
+import fixture20261001 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-01.sample.json";
 import { app } from "../src/index";
-import fixture20261011 from "../../../fixtures/timeline/remo-timeline-2026-10-11.sample.json";
+import fixture20261011 from "../../../shared/fixtures/timeline/remo-timeline-2026-10-11.sample.json";
 import { apiTokenRoutes, MAX_API_TOKENS } from "../src/lib/api-tokens";
 import type { AppContext } from "../src/lib/auth";
 import { correctionRoutes, MAX_LIVE_CORRECTIONS } from "../src/lib/corrections";

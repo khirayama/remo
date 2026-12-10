@@ -5,7 +5,7 @@ AI ツールから、クラウドにバックアップした記録を読み取�
 ## エンドポイント
 
 - 本番は `https://remo-web.just-do-it-my-life.workers.dev/api/mcp`。Web の Worker が `/api/*` を Service Binding で API へ中継するため、Web と同じオリジンで受ける（API の `https://remo-api.just-do-it-my-life.workers.dev/api/mcp` でも同じ）。
-- 開発は `just api` の `http://localhost:8787/api/mcp`。Web の設定画面は `apiOrigin`（`VITE_API_BASE_URL`、空なら Web のオリジン）+ `/api/mcp` を表示する。
+- 開発は `just api dev` の `http://localhost:8787/api/mcp`。Web の設定画面は `apiOrigin`（`VITE_API_BASE_URL`、空なら Web のオリジン）+ `/api/mcp` を表示する。
 - 実装は `apps/api/src/lib/mcp.ts`。stateless で、session（`Mcp-Session-Id`）を持たずリクエストごとに MCP server を作る。2025 年版の stateless 接続と 2026-07-28 版の両方を受け付ける。
 - `/api/v1/*` の外に置くため、Cookie 認証用の Origin 検査（`guardCookieWrites`）は通らない。Cookie では認証しない。
 - `*.workers.dev` には Browser Integrity Check がかかるため、ライブラリ既定の User-Agent（Python urllib など）からの呼び出しは `403` になることがある。独自ドメインへ移すときは `/api/mcp` の Browser Integrity Check を無効にする。
@@ -27,7 +27,7 @@ AI ツールから、クラウドにバックアップした記録を読み取�
 - 平文は発行時の応答で 1 回だけ返す。画面は平文・接続先 URL・AI ツールの設定例（Claude Code / Codex / Cursor / VS Code / Gemini CLI。Web `mcp-clients.ts` / Android `McpClientExamples.kt` / iOS `McpClientExamples.swift`）をコピーできる形で表示し、閉じると再表示できない。
 - 表示する接続先は、Web が `apiOrigin` + `/api/mcp`、Android / iOS がビルドの API の URL + `/api/mcp`（Android の Debug ビルドはエミュレーター用の `10.0.2.2` を `localhost` に置き換える）。
 - 平文のコピーは、Android 13 以降はクリップボードのプレビューに出さない（`EXTRA_IS_SENSITIVE`）、iOS は端末内だけ・10 分で消える（`localOnly` / `expirationDate`）。
-- 設定例は 3 プラットフォームで同じ文字列にする。`fixtures/mcp/client-examples.expected.json` を Web の `mcp-clients.test.ts`（`-u` で再生成）が作り、Android `McpClientExamplesTest` と iOS `McpClientExamplesTests` が照合する。
+- 設定例は 3 プラットフォームで同じ文字列にする。`shared/fixtures/mcp/client-examples.expected.json` を Web の `mcp-clients.test.ts`（`-u` で再生成）が作り、Android `McpClientExamplesTest` と iOS `McpClientExamplesTests` が照合する。
 
 ## クライアントの設定
 
@@ -94,7 +94,7 @@ curl -sS <endpoint> \
 
 ## ツール
 
-読み取りのツールはすべてのトークンで使え（`readOnlyHint`）、書き込みのツールは `write` のトークンにだけ `tools/list` で見える。補正と場所の規則は [CORRECTIONS.md](./CORRECTIONS.md)。
+読み取りのツールはすべてのトークンで使え（`readOnlyHint`）、書き込みのツールは `write` のトークンにだけ `tools/list` で見える。補正と場所の規則は [corrections.md](./corrections.md)。
 
 | tool | 内容 |
 |---|---|
@@ -129,8 +129,8 @@ curl -sS <endpoint> \
 
 ## 開発中の確認
 
-- `cd apps/api && npx vitest run test/mcp.test.ts` で、`fixtures/timeline` のサンプルを使ったツールの結果（Web のゴールデンと同じ滞在・移動になること）、トークンの発行・上限・失効、他ユーザーの記録が読めないことを確かめる。
-- `just api` と `just web` を起動し、Web でログインして設定からトークンを発行すると、ローカル URL の設定例が表示される。
+- `cd apps/api && npx vitest run test/mcp.test.ts` で、`shared/fixtures/timeline` のサンプルを使ったツールの結果（Web のゴールデンと同じ滞在・移動になること）、トークンの発行・上限・失効、他ユーザーの記録が読めないことを確かめる。
+- `just dev`（API と Web）を起動し、Web でログインして設定からトークンを発行すると、ローカル URL の設定例が表示される。
 
 ## 配信
 

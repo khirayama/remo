@@ -6,31 +6,29 @@ Web・API・Android・iOS をそろえて出すときの手順。版ごとの注
 
 1. **検証**（すべて通ってから先へ進む）
    ```bash
-   just check           # API・Web の型検査・テスト・ビルド
-   just android-check   # Android のテスト・ビルド
-   just ios-check       # iOS のテスト・ビルド
+   just check           # API・Web の型検査・テスト・ビルド、iOS・Android のテスト・ビルド
    ```
 2. **版を上げる**
    - `CHANGELOG.md` の `[Unreleased]` を `[x.y.z] - YYYY-MM-DD` にし、末尾の比較リンクを足す。
    - iOS: `apps/ios/project.yml` の `MARKETING_VERSION`（x.y.z）と `CURRENT_PROJECT_VERSION`（ストアへ出すたびに +1）を上げる（`apps/ios` のビルド用レシピが `xcodegen generate` で `Remo.xcodeproj` を作り直す）。
    - Android: ビルド時に `-PversionCode=<n> -PversionName=<x.y.z>` を渡す（`versionCode` はストアへ出すたびに +1）。
-3. **バックアップ**（D1 の表を書き換えるマイグレーションがある版だけ）: `just api-backup remo-db-backup-<日付>.sql`
+3. **バックアップ**（D1 の表を書き換えるマイグレーションがある版だけ）: `just api backup remo-db-backup-<日付>.sql`
 4. **Web → API の順にデプロイ**（Web の Worker が `/api/*` を中継し、API は同一サイトの Cookie を前提とするため）
    ```bash
-   just web-deploy      # 本番の地図タイルを使うなら tiles= と attribution= を渡す
-   just api-deploy      # 未適用の D1 マイグレーションを当ててからデプロイする
+   just web deploy      # 本番の地図タイルを使うなら tiles= と attribution= を渡す
+   just api deploy      # 未適用の D1 マイグレーションを当ててからデプロイする
    ```
 5. **アプリのビルドと配布**
    ```bash
    cd apps/android && ./gradlew assembleRelease -PapiBaseUrl=<本番API> -PversionCode=<n> -PversionName=<x.y.z>
-   cd apps/ios && just build-release   # 配布用の署名とアーカイブは Xcode の Organizer で行う
+   just ios build-release   # 配布用の署名とアーカイブは Xcode の Organizer で行う
    ```
 6. **確認**: 本番の Web にログインして記録が表示されること、各アプリで「今すぐ同期」が成功することを確かめる。
 7. **タグ**: `git tag vx.y.z && git push origin vx.y.z`
 
 ## 端末の時計の補正（0.2.0）
 
-設計は [DEVICE-CLOCK.md](./DEVICE-CLOCK.md)。
+設計は [device-clock.md](./device-clock.md)。
 
 ### 変わるもの
 
@@ -54,7 +52,7 @@ Web・API・Android・iOS をそろえて出すときの手順。版ごとの注
 
 ### 出す前の手動確認（時計を変える）
 
-自動テスト（`fixtures/clock` を 3 実装で照合）に加えて、実機かエミュレーターで次を確かめる。
+自動テスト（`shared/fixtures/clock` を 3 実装で照合）に加えて、実機かエミュレーターで次を確かめる。
 
 - **Android（エミュレーター）**
   ```bash

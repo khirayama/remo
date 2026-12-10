@@ -6,7 +6,7 @@ ALTER TABLE place ADD COLUMN radius_meters INTEGER;
 ALTER TABLE place ADD COLUMN anchors TEXT;
 ALTER TABLE place ADD COLUMN merged_into TEXT;
 
--- Corrections laid over the timeline (docs/CORRECTIONS.md). A correction never
+-- Corrections laid over the timeline (docs/corrections.md). A correction never
 -- changes after it is created except that it can be deleted, so a write only
 -- inserts a new id or marks an existing one deleted. updated_at comes from the
 -- user's sync sequence (user_sync_state.seq), like every other synced row, so

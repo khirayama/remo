@@ -12,7 +12,7 @@ export type PhotoLocationSource = "exif" | "inferred" | "manual" | "removed";
 export type LifeEvent = {
   id: string;
   startedAt: string;
-  /** What the recording device's clock said, when startedAt was corrected from it (docs/DEVICE-CLOCK.md). */
+  /** What the recording device's clock said, when startedAt was corrected from it (docs/device-clock.md). */
   deviceStartedAt?: string;
   latitude?: number;
   longitude?: number;
@@ -36,7 +36,7 @@ export type LifeEvent = {
  * A name the user gave to a place they stay at. `updatedAt` is in
  * milliseconds. The coordinate is the place's first anchor (`radiusMeters`,
  * 100m when absent); `anchors` are further points merged into it, and a place
- * merged into another is deleted with `mergedInto` (docs/CORRECTIONS.md).
+ * merged into another is deleted with `mergedInto` (docs/corrections.md).
  */
 export type Place = {
   id: string;
@@ -50,7 +50,7 @@ export type Place = {
   deleted: boolean;
 };
 
-/** A correction laid over the records (docs/CORRECTIONS.md). */
+/** A correction laid over the records (docs/corrections.md). */
 export type Correction = TimelineCorrection & { source: "app" | "mcp"; deleted: boolean };
 
 const CORRECTION_KINDS = new Set<TimelineCorrectionKind>(["exclude", "join_stay", "not_stay"]);

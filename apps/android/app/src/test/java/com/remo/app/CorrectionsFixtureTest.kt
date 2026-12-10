@@ -34,11 +34,11 @@ class CorrectionsFixtureTest {
     private fun fixture(name: String): File {
         var directory: File? = File("").absoluteFile
         while (directory != null) {
-            val candidate = File(directory, "fixtures/timeline/$name")
+            val candidate = File(directory, "shared/fixtures/timeline/$name")
             if (candidate.isFile) return candidate
             directory = directory.parentFile
         }
-        error("fixtures/timeline/$name not found")
+        error("shared/fixtures/timeline/$name not found")
     }
 
     private val cases = JSONObject(fixture("corrections.cases.json").readText())

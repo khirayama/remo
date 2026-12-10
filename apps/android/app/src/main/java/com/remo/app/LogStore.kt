@@ -60,7 +60,7 @@ data class LogEntry(
     val photoCount: Int = 0,
     val source: EventSource = EventSource.LOCATION,
     val updatedAt: Long = System.currentTimeMillis(),
-    /** What the device clock said, only when it differs from [startedAt] (docs/DEVICE-CLOCK.md). */
+    /** What the device clock said, only when it differs from [startedAt] (docs/device-clock.md). */
     val deviceStartedAt: Long? = null,
     // The clock fields below stay on this device; they are never synced or exported.
     val clockBoot: String? = null,

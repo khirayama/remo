@@ -2,8 +2,8 @@
  * Show what the timeline makes of a Remo JSON export, using the web app's own
  * timeline code.
  *
- *     just timeline-report remo-timeline-2026-10-01-2026-10-10.json
- *     just timeline-report remo-timeline-2026-10-01-2026-10-10.json 2026-10-10 11:20 11:40 out.svg
+ *     just web timeline-report remo-timeline-2026-10-01-2026-10-10.json
+ *     just web timeline-report remo-timeline-2026-10-01-2026-10-10.json 2026-10-10 11:20 11:40 out.svg
  *
  * The first form lists each day's stays and movements. A movement whose path
  * is much longer than the straight line between its ends, or has a long
@@ -15,8 +15,8 @@
  * as the app shows them; pass --raw to see the records without them.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { Correction, dateKey, LifeEvent, normalizeCorrection, normalizePlace, Place } from "../apps/web/src/life-log";
-import { buildTimelineSnapshot, distanceMeters, isMostlyUntracked, MAX_DISPLAY_ACCURACY_METERS, STAY_CLUSTER_RADIUS_METERS, TimelineRenderSnapshot, UNTRACKED_GAP_MS } from "../apps/web/src/timeline-map";
+import { Correction, dateKey, LifeEvent, normalizeCorrection, normalizePlace, Place } from "../src/life-log";
+import { buildTimelineSnapshot, distanceMeters, isMostlyUntracked, MAX_DISPLAY_ACCURACY_METERS, STAY_CLUSTER_RADIUS_METERS, TimelineRenderSnapshot, UNTRACKED_GAP_MS } from "../src/timeline-map";
 
 const rawOnly = process.argv.includes("--raw");
 const [file, plotDay, plotFrom, plotTo, plotOutput] = process.argv.slice(2).filter((argument) => argument !== "--raw");

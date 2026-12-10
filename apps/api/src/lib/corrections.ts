@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { AppContext } from "./auth";
 import { advanceSequenceStatement, type BatchRejection, DB_NOW_MS, groupsOf, MAX_CLIENT_CLOCK_SKEW_MS, rejectedId, seqAt, TOMBSTONE_RETENTION_MS } from "./life-events";
 
-// Corrections laid over the timeline (docs/CORRECTIONS.md): exclude location
+// Corrections laid over the timeline (docs/corrections.md): exclude location
 // samples, join a range into one stay, or turn the stays in a range into
 // movement. A correction is never edited, only created or deleted, so a write
 // inserts a new id or marks an existing one deleted. Clients download what

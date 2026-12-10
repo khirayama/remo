@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarize a Remo JSON export: how the recording behaved and why.
 
-    python3 tools/analyze-export.py remo-timeline-2026-10-01-2026-10-09.json
+    python3 scripts/analyze-export.py remo-timeline-2026-10-01-2026-10-09.json
 
 Prints, per local day, how many fixes were recorded, their accuracy and
 spacing, and every hole in the record. When the export carries the Android

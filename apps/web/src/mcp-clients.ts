@@ -1,5 +1,5 @@
 // Setup snippets for AI tools that connect to the Remo MCP endpoint with a
-// bearer token. Keep them in step with docs/MCP.md.
+// bearer token. Keep them in step with docs/mcp.md.
 
 export type McpClientExample = { name: string; location: string; snippet: string };
 

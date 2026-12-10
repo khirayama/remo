@@ -2,7 +2,7 @@ package com.remo.app
 
 // Setup snippets for AI tools that connect to the Remo MCP endpoint with a
 // bearer token. Keep them in step with the web app (mcp-clients.ts), iOS
-// (McpClientExamples.swift) and docs/MCP.md.
+// (McpClientExamples.swift) and docs/mcp.md.
 
 data class McpClientExample(val name: String, val location: String, val snippet: String)
 

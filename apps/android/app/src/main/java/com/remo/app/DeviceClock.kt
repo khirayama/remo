@@ -3,9 +3,9 @@ package com.remo.app
 import kotlin.math.abs
 
 // Recovers the time of location samples recorded while the device clock was
-// wrong (docs/DEVICE-CLOCK.md). A port of the reference implementation,
+// wrong (docs/device-clock.md). A port of the reference implementation,
 // apps/web/src/device-clock.ts: it has to produce
-// fixtures/clock/cases.expected.json.
+// shared/fixtures/clock/cases.expected.json.
 
 /** Below this difference the device clock is trusted and a record is left alone. */
 const val CLOCK_JUMP_THRESHOLD_MS = 60_000L

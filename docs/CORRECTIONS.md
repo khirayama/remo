@@ -1,6 +1,6 @@
 # 補正・統合・場所名
 
-記録（位置サンプル・写真）は変更せず、その上に「補正」と「場所」を重ねて Timeline を直す。3 プラットフォームと API（MCP）が同じ規則で当てはめ、結果は `fixtures/timeline/corrections.cases.json` と `corrections.expected.json` で照合する。
+記録（位置サンプル・写真）は変更せず、その上に「補正」と「場所」を重ねて Timeline を直す。3 プラットフォームと API（MCP）が同じ規則で当てはめ、結果は `shared/fixtures/timeline/corrections.cases.json` と `corrections.expected.json` で照合する。
 
 | 困りごと | 操作 | データ |
 |---|---|---|
@@ -109,4 +109,4 @@ JSON（`schemaVersion: 1` のまま）に次を加える。
 
 ## MCP
 
-[MCP.md](./MCP.md) を参照。補正と場所の読み書きのツールを持ち、書き込みは `write` のトークンだけが使える。AI が書いた補正は `source: "mcp"` になり、アプリで取り消せる。
+[mcp.md](./mcp.md) を参照。補正と場所の読み書きのツールを持ち、書き込みは `write` のトークンだけが使える。AI が書いた補正は `source: "mcp"` になり、アプリで取り消せる。

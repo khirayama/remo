@@ -70,7 +70,7 @@ extension Date {
     var millisecondsSince1970: Int64 { Int64((timeIntervalSince1970 * 1000).rounded()) }
 }
 
-/// Which records get another time, and which time (docs/DEVICE-CLOCK.md).
+/// Which records get another time, and which time (docs/device-clock.md).
 enum RecordClock {
     struct Record: Equatable {
         let entry: LogEntry

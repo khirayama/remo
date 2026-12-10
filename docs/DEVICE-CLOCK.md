@@ -2,7 +2,7 @@
 
 位置サンプルの時刻（`startedAt`）は端末の時計で決まる。端末の時計を手で戻す・進めると、その間の記録は時計と同じだけずれる。iOS では戻した分だけ記録が止まってもいた（新しい測位かどうかを端末の時計で判定していたため）。
 
-ここでは、記録の**連続性**（起動からの経過時間＝単調時計）と、ときどき得られる**信頼できる時刻**（API の応答に付くサーバー時刻）から、記録ごとに概ね正しい時刻を求めて `startedAt` に入れる。端末の時計が示した元の時刻は `deviceStartedAt` に残す（記録を捨てない）。Android と iOS が同じ規則で求め、結果は `fixtures/clock/cases.json` と `cases.expected.json` で照合する（基準実装は `apps/web/src/device-clock.ts`）。
+ここでは、記録の**連続性**（起動からの経過時間＝単調時計）と、ときどき得られる**信頼できる時刻**（API の応答に付くサーバー時刻）から、記録ごとに概ね正しい時刻を求めて `startedAt` に入れる。端末の時計が示した元の時刻は `deviceStartedAt` に残す（記録を捨てない）。Android と iOS が同じ規則で求め、結果は `shared/fixtures/clock/cases.json` と `cases.expected.json` で照合する（基準実装は `apps/web/src/device-clock.ts`）。
 
 ## 用語
 

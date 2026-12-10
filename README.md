@@ -10,6 +10,9 @@ Remoは、設定した間隔の位置情報と写真・動画を、日付ごと�
 | `apps/web` | React + Vite + Leaflet。日付切替付きの地図Timeline |
 | `apps/android` | Jetpack Compose。Foreground Serviceによる位置記録と写真ライブラリ |
 | `apps/ios` | SwiftUI。Core Locationによる位置記録とPhotoKit |
+| `shared` | 全プラットフォーム共通のテスト用 fixture（`fixtures/`）とブランド資産（`assets/brand/`） |
+| `scripts` | プラットフォーム横断の開発ツール（エクスポートの集計） |
+| `docs` | 設計・仕様・運用手順（索引は [docs/README.md](docs/README.md)） |
 
 ## 現在の機能
 
@@ -24,11 +27,11 @@ Remoは、設定した間隔の位置情報と写真・動画を、日付ごと�
 - 地図を「すべて」に切り替えると、全期間の滞在場所を訪問回数順に地図と一覧で表示（過去日の滞在判定は端末内にキャッシュ）
 - 滞在地点ごとに全期間の訪問履歴（訪問回数・日数・合計時間・日ごとの滞在時刻）を表示し、日付からその日のタイムラインへ移動
 - 場所に名前（「自宅」「職場」など）を付けると、座標や住所の代わりに表示。範囲（半径）の変更や、近くの場所をまとめる統合にも対応。ログイン中は端末間で同期
-- 記録を変えずに Timeline を補正: 飛んだ測位の除外、分かれた滞在をつなげる、移動の途中の滞在を取り消す。補正は日ごとに一覧して取り消せ、端末間で同期（[docs/CORRECTIONS.md](docs/CORRECTIONS.md)）
+- 記録を変えずに Timeline を補正: 飛んだ測位の除外、分かれた滞在をつなげる、移動の途中の滞在を取り消す。補正は日ごとに一覧して取り消せ、端末間で同期（[docs/corrections.md](docs/corrections.md)）
 - ログインしていなくても端末を正本として保存し、閲覧・自動記録・JSONエクスポート／インポートを利用可能。ログイン後は記録・写真・動画のサムネイル・睡眠をクラウドへ自動バックアップし、Webや他デバイスから閲覧可能。バックアップ済みの写真・動画は、端末のライブラリから消してもTimelineにサムネイルで残る。他の端末での写真位置の補正や個別の削除も反映
 - システムの外観に合わせたダーク表示
 - 期間を指定したJSONエクスポート（位置・写真メタデータ）と全データ削除
-- 設定から発行したトークンを使い、Claude Code などのAIツールからMCPでバックアップの滞在・移動・場所名を読み取り。「編集可」のトークンなら、AIが補正の候補を探して適用したり、場所名を登録・統合したりできる（[docs/MCP.md](docs/MCP.md)）
+- 設定から発行したトークンを使い、Claude Code などのAIツールからMCPでバックアップの滞在・移動・場所名を読み取り。「編集可」のトークンなら、AIが補正の候補を探して適用したり、場所名を登録・統合したりできる（[docs/mcp.md](docs/mcp.md)）
 - パスワード確認付きのアカウント削除（クラウドのバックアップも削除し、端末の記録は残す）
 
 位置情報の自動取得は、初回起動時に何を記録するかを説明したうえで権限を確認し、許可後は自動で開始します（設定から停止できます）。ログインは不要です。移動中10秒、十分な静止判定後5分へ自動で切り替えます（Webはタブ表示中のみ）。取得した位置と元写真は端末へ保存します。設定からログインすると、時刻・位置・枚数、再圧縮したサムネイル（動画は1フレーム）、睡眠（読み取りを許可している場合）を自動バックアップします。元写真や動画本体はアップロードしません。
@@ -39,16 +42,26 @@ Node.js 24.22.1（`.nvmrc`）と npm 11 または 12、`just` を使用します
 
 ```bash
 just setup
-just api       # http://localhost:8787
-just web       # http://localhost:5173
+just dev       # API（http://localhost:8787）と Web（http://localhost:5173）を起動
+```
+
+## 主なコマンド
+
+```bash
+just                  # recipe の一覧（module ごと）
+just dev              # API と Web の開発サーバーを起動（個別は just api dev / just web dev）
+just ios              # simulator 向けに build して起動（just android も同様）
+just web check        # module ごとのローカル検証（api / ios / android も同じ形）
+just check            # API・Web・iOS・Android をすべて検証
+just deploy           # Web → API の順に本番へデプロイ
 ```
 
 `just setup` はロックファイルどおりに依存関係をインストールし、API の `.dev.vars` と Web の `.env` をサンプルから作成します。既存の設定ファイルは上書きしません。Web の開発サーバーは `localhost:5173` で起動し、ポート使用中は停止するため、別ポートへ変わって認証の許可オリジンと食い違うのを防ぎます。
 
-`just check` で API・Web の型検査、テスト、ビルド（API はデプロイなし、Web は開発・本番の両方）、`just audit` で開発用も含む npm 依存関係の脆弱性監査を実行できます。Android は `just android-check`、iOS は `just ios-check` を使用します。GitHub Actions では PR・main への push・週次で API・Web・Android を検証し、Dependabot が npm・Gradle・Actions の更新を提案します。
+`just api check` / `just web check` で型検査、テスト、ビルド（API はデプロイなし、Web は開発・本番の両方）、`just audit` で開発用も含む npm 依存関係の脆弱性監査を実行できます。Android は `just android check`、iOS は `just ios check`、`just check` はこれらをすべて実行します。GitHub Actions では PR・main への push・週次で API・Web・Android を検証し、Dependabot が npm・Gradle・Actions の更新を提案します。
 
-ローカル確認用のタイムラインデータは [`fixtures/timeline/`](fixtures/timeline/) にあります。Web の「設定 → JSONをインポート」から `*.sample.json` をインポートして使用できます。エクスポートは開始日・終了日を指定でき、写真は画像本体ではなく撮影日時・位置・枚数のメタデータとして含まれます。
+ローカル確認用のタイムラインデータは [`shared/fixtures/timeline/`](shared/fixtures/timeline/) にあります。Web の「設定 → JSONをインポート」から `*.sample.json` をインポートして使用できます。エクスポートは開始日・終了日を指定でき、写真は画像本体ではなく撮影日時・位置・枚数のメタデータとして含まれます。
 
-エクスポートしたJSONは `python3 tools/analyze-export.py <export.json>` で、日ごとの測位数・精度・間隔・記録の欠落を確認できます。Androidのエクスポートには記録の診断ログが含まれ、モード別の時間と電池消費、滞在を終えた合図、測位1件ごとの種類と飛びなども集計します。`just timeline-report <export.json>` は、同じJSONからTimelineが作る滞在と移動を日ごとに一覧し、日付・時間帯・出力先を付けると、記録した測位と地図に描く線をSVGに重ねて出力します。
+エクスポートしたJSONは `just export-report <export.json>`（`python3 scripts/analyze-export.py`）で、日ごとの測位数・精度・間隔・記録の欠落を確認できます。Androidのエクスポートには記録の診断ログが含まれ、モード別の時間と電池消費、滞在を終えた合図、測位1件ごとの種類と飛びなども集計します。`just web timeline-report <export.json>` は、同じJSONからTimelineが作る滞在と移動を日ごとに一覧し、日付・時間帯・出力先を付けると、記録した測位と地図に描く線をSVGに重ねて出力します。
 
 AndroidはAndroid Studioで`apps/android`を開き、iOSは`apps/ios/Remo.xcodeproj`を開いて起動します。

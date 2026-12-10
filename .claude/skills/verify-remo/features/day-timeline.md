@@ -21,7 +21,7 @@ $D click-text 'あとで' || true          # 初回だけ出る記録の案内
 $D wait-for '.map-controls'
 $D click '[aria-label="設定"]'
 $D wait-for '.settings-screen'
-$D upload 'input[aria-label="JSONをインポート"]' fixtures/timeline/remo-timeline-2026-10-13.sample.json
+$D upload 'input[aria-label="JSONをインポート"]' shared/fixtures/timeline/remo-timeline-2026-10-13.sample.json
 $D wait-text '件の記録を読み込みました'
 ```
 
@@ -37,7 +37,7 @@ $D count remo-timeline events                                            # 434
 $D screenshot .verification/evidence/<run>/day-timeline.png
 ```
 
-`fixtures/timeline/remo-timeline-2026-10-13.expected.json` は 3 活動（滞在 2・移動 1）を期待する。行をクリックすると `.row-card-actions` が出て、地図がその活動へ寄る。
+`shared/fixtures/timeline/remo-timeline-2026-10-13.expected.json` は 3 活動（滞在 2・移動 1）を期待する。行をクリックすると `.row-card-actions` が出て、地図がその活動へ寄る。
 
 ## Gotchas
 
