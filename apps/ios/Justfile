@@ -1,28 +1,11 @@
 set shell := ["zsh", "-cu"]
 
-just := just_executable() + " --justfile " + quote(justfile())
-
-build:
-    xcodegen generate
-    xcodebuild -project Remo.xcodeproj -scheme Remo -configuration Debug -derivedDataPath build -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY="-" build
-
-test target='iPhone 17':
-    #!/usr/bin/env zsh
-    set -euo pipefail
-
-    device_udid=$({{ just }} _device "{{ target }}" | jq -r '.udid')
-
-    xcodegen generate
-    xcodebuild test -project Remo.xcodeproj -scheme Remo -destination "platform=iOS Simulator,id=$device_udid" CODE_SIGN_IDENTITY="-"
-
-build-release api_base_url='https://remo-api.just-do-it-my-life.workers.dev':
-    xcodegen generate
-    xcodebuild -project Remo.xcodeproj -scheme Remo -configuration Release -derivedDataPath build-release -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY="-" REMO_API_BASE_URL="{{ api_base_url }}" build
+just := just_executable() + " --justfile " + quote(module_file())
 
 # `target` is a device name or UDID, or `booted` for the only booted simulator.
 
 # Install and launch the Debug build on a simulator
-run target='booted':
+run target='booted': build
     #!/usr/bin/env zsh
     set -euo pipefail
 
@@ -37,6 +20,25 @@ run target='booted':
 
     xcrun simctl install "$device_udid" build/Build/Products/Debug-iphonesimulator/Remo.app
     xcrun simctl launch "$device_udid" com.remo.app
+
+build:
+    xcodegen generate
+    xcodebuild -project Remo.xcodeproj -scheme Remo -configuration Debug -derivedDataPath build -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY="-" build
+
+check: test
+
+test target='iPhone 17':
+    #!/usr/bin/env zsh
+    set -euo pipefail
+
+    device_udid=$({{ just }} _device "{{ target }}" | jq -r '.udid')
+
+    xcodegen generate
+    xcodebuild test -project Remo.xcodeproj -scheme Remo -destination "platform=iOS Simulator,id=$device_udid" CODE_SIGN_IDENTITY="-"
+
+build-release api_base_url='https://remo-api.just-do-it-my-life.workers.dev':
+    xcodegen generate
+    xcodebuild -project Remo.xcodeproj -scheme Remo -configuration Release -derivedDataPath build-release -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY="-" REMO_API_BASE_URL="{{ api_base_url }}" build
 
 simulator-list:
     xcrun simctl list devices available

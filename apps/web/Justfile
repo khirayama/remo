@@ -1,0 +1,52 @@
+set shell := ["zsh", "-cu"]
+
+dev:
+    npm run dev
+
+# Keeps each developer's existing .env.
+setup:
+    test -e .env || cp .env.example .env
+    npm ci
+
+typecheck:
+    npm run typecheck
+
+test:
+    npm test
+
+build:
+    npm run build
+
+# The web Worker proxies /api/* to the remo-api Worker, so the default build
+# talks to its own origin.
+
+# Production build that calls the API on its own origin
+build-release:
+    VITE_API_BASE_URL= npm run build:production
+
+check: typecheck test build build-release
+
+preview:
+    npm run preview
+
+# Deploy the web app before an API version that expects same-site (SameSite=Lax)
+# session cookies. `tiles` is the map tile URL template of your tile provider
+# and `attribution` its credit line. Without them the map uses OpenStreetMap's
+# own tile servers, which are for light use only.
+
+# Builds for production and deploys the web Worker
+deploy project='remo-web' api='' tiles='' attribution='':
+    VITE_API_BASE_URL="{{ api }}" VITE_MAP_TILE_URL="{{ tiles }}" VITE_MAP_TILE_ATTRIBUTION="{{ attribution }}" npm run build:production
+    npx wrangler deploy --name "{{ project }}"
+
+audit:
+    npm audit
+
+# With a day, a time window and an output file, also draws that window as an SVG:
+# `just web timeline-report export.json 2026-10-10 11:20 11:40 out.svg`
+
+# Lists the stays and movements the timeline builds from a JSON export
+[no-cd]
+timeline-report file *window:
+    "{{ module_directory() }}/node_modules/.bin/esbuild" "{{ module_directory() }}/scripts/timeline-report.ts" --bundle --platform=node --format=esm --log-level=warning --outfile="{{ module_directory() }}/node_modules/.cache/timeline-report.mjs"
+    node "{{ module_directory() }}/node_modules/.cache/timeline-report.mjs" "{{ file }}" {{ window }}

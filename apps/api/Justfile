@@ -1,0 +1,32 @@
+set shell := ["zsh", "-cu"]
+
+dev:
+    npm run dev
+
+# Keeps each developer's existing settings and secrets.
+setup:
+    test -e .dev.vars || cp .dev.vars.example .dev.vars
+    npm ci
+
+typecheck:
+    npm run typecheck
+
+test:
+    npm test
+
+# Builds the production Worker without deploying it.
+build:
+    npm run build
+
+check: typecheck test build
+
+# Applies pending D1 migrations to the production database, then deploys.
+deploy:
+    npm run deploy:production
+
+# Saves the production database as SQL before a migration that rewrites tables.
+backup file='remo-db-backup.sql':
+    npx wrangler d1 export remo-db --remote --env production --output "{{ file }}"
+
+audit:
+    npm audit

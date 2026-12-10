@@ -1,0 +1,5 @@
+build/
+build-release/
+DerivedData/
+LocalSecrets.plist
+ios_*.png
