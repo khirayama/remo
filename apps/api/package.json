@@ -19,7 +19,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@better-auth/drizzle-adapter": "^1.7.15",
+    "@better-auth/drizzle-adapter": "^1.7.30",
     "@modelcontextprotocol/server": "^2.4.0",
     "better-auth": "^1.7.15",
     "drizzle-orm": "^0.45.2",
