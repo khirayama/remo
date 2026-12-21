@@ -32,10 +32,11 @@ preview:
 # Deploy the web app before an API version that expects same-site (SameSite=Lax)
 # session cookies. `tiles` is the map tile URL template of your tile provider
 # and `attribution` its credit line. Without them the map uses OpenStreetMap's
-# own tile servers, which are for light use only.
+# own tile servers, which are for light use only. REMO_MAP_TILE_URL and
+# REMO_MAP_TILE_ATTRIBUTION set them for `just deploy` and `just release`.
 
 # Builds for production and deploys the web Worker
-deploy project='remo-web' api='' tiles='' attribution='':
+deploy project='remo-web' api='' tiles=env('REMO_MAP_TILE_URL', '') attribution=env('REMO_MAP_TILE_ATTRIBUTION', ''):
     VITE_API_BASE_URL="{{ api }}" VITE_MAP_TILE_URL="{{ tiles }}" VITE_MAP_TILE_ATTRIBUTION="{{ attribution }}" npm run build:production
     npx wrangler deploy --name "{{ project }}"
 
