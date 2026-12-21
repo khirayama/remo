@@ -40,6 +40,67 @@ build-release api_base_url='https://remo-api.just-do-it-my-life.workers.dev':
     xcodegen generate
     xcodebuild -project Remo.xcodeproj -scheme Remo -configuration Release -derivedDataPath build-release -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY="-" REMO_API_BASE_URL="{{ api_base_url }}" build
 
+# `build` becomes CFBundleVersion, which every upload of a version must raise.
+# Signing is automatic for the team in REMO_IOS_TEAM_ID. xcodebuild signs in to
+# App Store Connect with the API key in REMO_ASC_KEY_* when it is set, and with
+# the account added in Xcode's settings otherwise.
+
+# Archive a signed Release build for App Store Connect
+archive version build api_base_url='https://remo-api.just-do-it-my-life.workers.dev': release-preflight
+    #!/usr/bin/env zsh
+    set -euo pipefail
+    auth=()
+    if [[ -n ${REMO_ASC_KEY_ID:-} ]]; then
+      auth=(-authenticationKeyPath "$REMO_ASC_KEY_PATH" -authenticationKeyID "$REMO_ASC_KEY_ID" -authenticationKeyIssuerID "$REMO_ASC_ISSUER_ID")
+    fi
+
+    xcodegen generate
+    rm -rf build-release/Remo.xcarchive
+    xcodebuild archive -project Remo.xcodeproj -scheme Remo -configuration Release \
+      -destination 'generic/platform=iOS' -archivePath build-release/Remo.xcarchive \
+      -allowProvisioningUpdates "${auth[@]}" \
+      DEVELOPMENT_TEAM="$REMO_IOS_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+      MARKETING_VERSION="{{ version }}" CURRENT_PROJECT_VERSION="{{ build }}" \
+      REMO_API_BASE_URL="{{ api_base_url }}"
+
+# Upload the last archive to App Store Connect, where it lands in TestFlight
+upload: release-preflight
+    #!/usr/bin/env zsh
+    set -euo pipefail
+    auth=()
+    if [[ -n ${REMO_ASC_KEY_ID:-} ]]; then
+      auth=(-authenticationKeyPath "$REMO_ASC_KEY_PATH" -authenticationKeyID "$REMO_ASC_KEY_ID" -authenticationKeyIssuerID "$REMO_ASC_ISSUER_ID")
+    fi
+
+    if [[ ! -d build-release/Remo.xcarchive ]]; then
+      echo "No archive. Run \`just ios archive <version> <build>\` first." >&2
+      exit 1
+    fi
+    cp ExportOptions.plist build-release/ExportOptions.plist
+    plutil -replace teamID -string "$REMO_IOS_TEAM_ID" build-release/ExportOptions.plist
+    rm -rf build-release/export
+    xcodebuild -exportArchive -archivePath build-release/Remo.xcarchive \
+      -exportOptionsPlist build-release/ExportOptions.plist -exportPath build-release/export \
+      -allowProvisioningUpdates "${auth[@]}"
+
+# Archive and upload to TestFlight
+release version build: release-preflight (archive version build) upload
+
+# Checks the signing team and App Store Connect API key settings
+release-preflight:
+    #!/usr/bin/env zsh
+    set -eu
+    if [[ -z ${REMO_IOS_TEAM_ID:-} ]]; then
+      echo "Set REMO_IOS_TEAM_ID to the Apple Developer team ID. See apps/ios/README.md." >&2
+      exit 1
+    fi
+    if [[ -n ${REMO_ASC_KEY_ID:-}${REMO_ASC_ISSUER_ID:-}${REMO_ASC_KEY_PATH:-} ]]; then
+      if [[ -z ${REMO_ASC_KEY_ID:-} || -z ${REMO_ASC_ISSUER_ID:-} || ! -f ${REMO_ASC_KEY_PATH:-} ]]; then
+        echo "Set all of REMO_ASC_KEY_ID, REMO_ASC_ISSUER_ID and REMO_ASC_KEY_PATH (an existing .p8 file), or none." >&2
+        exit 1
+      fi
+    fi
+
 simulator-list:
     xcrun simctl list devices available
 

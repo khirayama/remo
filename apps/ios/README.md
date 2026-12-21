@@ -36,3 +36,30 @@ just ios screenshot home         # apps/ios/ios_home.png に保存
 Xcode 27でSimulator.appはDeviceHubに置き換わりました。DeviceHubはコマンドラインから起動した端末のウィンドウを自動では開かないため、レシピは`devices://device/open?id=<UDID>`でウィンドウを開きます（Xcode 26以前はSimulator.appを開きます）。DeviceHubを終了すると、設定によっては起動中のシミュレータも終了します。
 
 シミュレータからは`http://localhost:8787`のAPIへ接続します。別のAPIを使う場合は`project.yml`の`REMO_API_BASE_URL`を変更してください。
+
+## TestFlight への配布
+
+`just release`（[docs/release.md](../../docs/release.md)）が、ほかの 3 つと合わせて配布します。iOS だけを出すときは:
+
+```bash
+just ios release 0.2.0 263541530   # 版（CFBundleShortVersionString）、ビルド番号（CFBundleVersion。同じ版でアップロードのたびに上げる）
+just ios upload                    # 直前の archive を出し直す
+```
+
+`archive` が Release 構成を自動署名でアーカイブし（`build-release/Remo.xcarchive`）、`upload` が `ExportOptions.plist`（`app-store-connect`・`destination: upload`）で App Store Connect へ送ります。処理が終わると TestFlight にビルドが現れ、自動配信を有効にした内部テストグループに届きます。外部テスターへは App Store Connect でグループに追加し、ベータ版 App 審査を通します。HTTPS しか使わないため `ITSAppUsesNonExemptEncryption` を `false` にしてあり、ビルドごとの輸出コンプライアンスの質問は出ません。`project.yml` の `MARKETING_VERSION`・`CURRENT_PROJECT_VERSION` はローカルのビルド用で、配布ビルドではレシピの値で上書きします。
+
+### 最初に一度だけ
+
+1. Apple Developer Program のチームで、App Store Connect にアプリ（バンドル ID `com.remo.app`）を作る。App ID の HealthKit などの機能は、自動署名（`-allowProvisioningUpdates`）が有効にする。
+2. TestFlight に内部テストグループを作り、自動配信を有効にする。
+3. 署名とアップロードの認証を用意する。App Store Connect の「ユーザとアクセス」→「統合」で Admin の API キー（.p8。自動署名が配布用の証明書とプロファイルを作るため）を発行して環境変数に設定するか、Xcode の設定の Accounts にチームの Apple アカウントを追加しておく（キーが無ければこちらを使う）。
+
+| 変数 | 内容 |
+|---|---|
+| `REMO_IOS_TEAM_ID` | Apple Developer のチーム ID（必須） |
+| `REMO_ASC_KEY_ID` | App Store Connect API キーの ID |
+| `REMO_ASC_ISSUER_ID` | API キーの Issuer ID |
+| `REMO_ASC_KEY_PATH` | `AuthKey_<ID>.p8` のパス（リポジトリの外に置く） |
+
+API キーの 3 つは、すべて設定するか、すべて省略します。
+
