@@ -6,6 +6,8 @@ options:
     iOS: "17.0"
   createIntermediateGroups: true
 
+# `just ios archive` overrides both versions for store builds; these are for
+# local builds.
 settings:
   base:
     SWIFT_VERSION: 5.0
@@ -25,6 +27,9 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleLocalizations:
           - ja
+        # The app only uses HTTPS, which is exempt, so TestFlight does not stop
+        # each build to ask about export compliance.
+        ITSAppUsesNonExemptEncryption: false
         REMO_API_BASE_URL: "$(REMO_API_BASE_URL)"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
