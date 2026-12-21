@@ -37,7 +37,33 @@ Jetpack Compose製のタイムラインアプリです。認証トークンはAn
 
 ## リリース署名
 
-`assembleRelease` は署名設定（`releaseStoreFile` など）が無いと失敗します。ローカル検証だけは `just android build-release-local`（`-PallowDebugSigning=true`、デバッグ鍵で署名・配布不可）を使います。配布ビルドは `just android build-release` で、実署名設定が必須です。
+`assembleRelease`・`bundleRelease` は署名設定（`releaseStoreFile` など）か `mapsApiKey` が無いと失敗します（地図が表示されないビルドを配らないため）。ローカル検証だけは `just android build-release-local`（`-PallowDebugSigning=true`、デバッグ鍵で署名・配布不可）を使います。配布ビルドは `just android build-release` で、実署名設定が必須です。
+
+## Google Play のクローズドテストへの配布
+
+`just release`（[docs/release.md](../../docs/release.md)）が、ほかの 3 つと合わせて配布します。Android だけを出すときは:
+
+```bash
+just android release 0.2.0 263541530   # 版、versionCode（アップロードのたびに上げる）
+just android upload                    # 直前の bundle-release を出し直す
+```
+
+`bundle-release` が App Bundle（`app/build/outputs/bundle/release/app-release.aab`）を作り、`upload` が `scripts/play-upload.mjs` で Google Play Developer API へ送ります。R8 の mapping も一緒に送るため、Play Console のクラッシュは難読化を戻して表示されます。
+
+### 最初に一度だけ
+
+1. Play Console でアプリ（`com.remo.app`）を作り、Play アプリ署名を使う。リリース署名の鍵（`releaseStoreFile`）がアップロード鍵になる。
+2. 最初の App Bundle だけは API で送れないため、`just android bundle-release <版> <versionCode>` で作った AAB を Play Console のクローズドテスト（Alpha）に手でアップロードし、テスターのリストを設定する。
+3. Google Cloud でサービスアカウントを作って JSON キーを発行し、Play Console の「ユーザーと権限」でそのアカウントを招待して、このアプリのリリース権限を与える。
+4. 環境変数を設定する。
+
+| 変数 | 内容 |
+|---|---|
+| `REMO_PLAY_SERVICE_ACCOUNT_JSON` | サービスアカウントの JSON キーのパス（必須。リポジトリの外に置く） |
+| `REMO_PLAY_TRACK` | 送り先のトラック。省略時は `alpha`（クローズドテストの既定のトラック）。自分で作ったクローズドテストのトラックならその名前 |
+| `REMO_PLAY_RELEASE_STATUS` | 省略時は `completed`（テスターへすぐ配る）。アプリが一度も Play の審査を通っていない間は API が `completed` を受け付けないため `draft` にし、Play Console から公開する |
+
+署名（`REMO_RELEASE_*` か `local.properties`）と `mapsApiKey` も必要です。
 
 ## 検証
 
