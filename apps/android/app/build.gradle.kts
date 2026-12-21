@@ -73,14 +73,20 @@ android {
     }
 
     // Fail fast (only when a release build is requested) instead of silently
-    // producing a debug-signed release.
-    if (!releaseSigningConfigured && !allowDebugSigning) {
+    // producing a debug-signed release, or one whose map never loads.
+    if (!allowDebugSigning && (!releaseSigningConfigured || mapsApiKey.isBlank())) {
         gradle.taskGraph.whenReady {
             if (allTasks.any { it.project == project && it.name.contains("Release", ignoreCase = true) && (it.name.startsWith("assemble") || it.name.startsWith("bundle") || it.name.startsWith("package") || it.name.startsWith("sign")) }) {
+                if (!releaseSigningConfigured) {
+                    throw GradleException(
+                        "Release signing is not configured (missing: ${missingReleaseSigningFields.joinToString()}). Set releaseStoreFile, releaseStorePassword, releaseKeyAlias and " +
+                            "releaseKeyPassword (gradle property, REMO_* environment variable or local.properties), or pass " +
+                            "-PallowDebugSigning=true for local-only verification builds.",
+                    )
+                }
                 throw GradleException(
-                    "Release signing is not configured (missing: ${missingReleaseSigningFields.joinToString()}). Set releaseStoreFile, releaseStorePassword, releaseKeyAlias and " +
-                        "releaseKeyPassword (gradle property, REMO_* environment variable or local.properties), or pass " +
-                        "-PallowDebugSigning=true for local-only verification builds.",
+                    "mapsApiKey is not set, so the release build would show a blank map. Set mapsApiKey (gradle property, " +
+                        "MAPS_API_KEY environment variable or local.properties), or pass -PallowDebugSigning=true for local-only verification builds.",
                 )
             }
         }
