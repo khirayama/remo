@@ -4,27 +4,25 @@ Web・API・Android・iOS をそろえて出すときの手順。版ごとの注
 
 ## 共通の流れ
 
-1. **検証**（すべて通ってから先へ進む）
+`just release` が検証から配布までを行う。iOS は TestFlight、Android は Google Play のクローズドテストに出る（App Store・Play の製品版への公開は、各コンソールで TestFlight・クローズドテストのビルドを昇格させる）。
+
+1. **版を上げる**: `CHANGELOG.md` の `[Unreleased]` を `[x.y.z] - YYYY-MM-DD` にし、末尾の比較リンクを足してコミットする。アプリの版番号は `just release` がこの見出しから取る（`apps/ios/project.yml` や Gradle を書き換える必要はない）。
+2. **バックアップ**（D1 の表を書き換えるマイグレーションがある版だけ）: `just api backup remo-db-backup-<日付>.sql`
+3. **配布**
    ```bash
-   just check           # API・Web の型検査・テスト・ビルド、iOS・Android のテスト・ビルド
+   just release              # CHANGELOG.md の最新の版。just release 0.2.0 のように版を渡すこともできる
    ```
-2. **版を上げる**
-   - `CHANGELOG.md` の `[Unreleased]` を `[x.y.z] - YYYY-MM-DD` にし、末尾の比較リンクを足す。
-   - iOS: `apps/ios/project.yml` の `MARKETING_VERSION`（x.y.z）と `CURRENT_PROJECT_VERSION`（ストアへ出すたびに +1）を上げる（`apps/ios` のビルド用レシピが `xcodegen generate` で `Remo.xcodeproj` を作り直す）。
-   - Android: ビルド時に `-PversionCode=<n> -PversionName=<x.y.z>` を渡す（`versionCode` はストアへ出すたびに +1）。
-3. **バックアップ**（D1 の表を書き換えるマイグレーションがある版だけ）: `just api backup remo-db-backup-<日付>.sql`
-4. **Web → API の順にデプロイ**（Web の Worker が `/api/*` を中継し、API は同一サイトの Cookie を前提とするため）
-   ```bash
-   just web deploy      # 本番の地図タイルを使うなら tiles= と attribution= を渡す
-   just api deploy      # 未適用の D1 マイグレーションを当ててからデプロイする
-   ```
-5. **アプリのビルドと配布**
-   ```bash
-   cd apps/android && ./gradlew assembleRelease -PapiBaseUrl=<本番API> -PversionCode=<n> -PversionName=<x.y.z>
-   just ios build-release   # 配布用の署名とアーカイブは Xcode の Organizer で行う
-   ```
-6. **確認**: 本番の Web にログインして記録が表示されること、各アプリで「今すぐ同期」が成功することを確かめる。
-7. **タグ**: `git tag vx.y.z && git push origin vx.y.z`
+   次の順に進み、どこかで失敗すればそこで止まる。
+   1. HEAD がコミット済みで、`v<版>` のタグがまだ無く、iOS・Android の配布用の認証（[apps/ios/README.md](../apps/ios/README.md#testflight-への配布)・[apps/android/README.md](../apps/android/README.md#google-play-のクローズドテストへの配布)）がそろっていることを確かめる。
+   2. `just check`（API・Web の型検査・テスト・ビルド、iOS・Android のテスト・ビルド）。
+   3. iOS のアーカイブと Android の App Bundle を作る。ビルド番号（iOS の `CFBundleVersion`・Android の `versionCode`）は UTC の日時から `YYDDDHHMM`（年・年内の通し日・時刻）で作る。署名やビルドの失敗は、本番に触れる前にここで分かる。
+   4. **Web → API の順にデプロイ**（`just deploy`。Web の Worker が `/api/*` を中継し、API は同一サイトの Cookie を前提とするため。API は未適用の D1 マイグレーションを当ててからデプロイする）。
+   5. iOS を App Store Connect へ、Android を Play のクローズドテストへアップロードする。アプリは新しいアプリが送るものを受け取れる API の後に出す。
+4. **途中で失敗したとき**: 失敗した段から先だけを個別に実行する。Web・API は `just web deploy`・`just api deploy`、アプリは直前のビルドを `just ios upload`・`just android upload` で出し直す。作り直すときは `just ios archive <版> <ビルド番号>`・`just android bundle-release <版> <ビルド番号>` で、ビルド番号は前回より大きくする（`just release` をやり直してもよい。ビルド番号は新しくなる）。
+5. **確認**: 本番の Web にログインして記録が表示されること、TestFlight・Play のテスト版から入れた各アプリで「今すぐ同期」が成功することを確かめる。
+6. **タグ**: `git tag vx.y.z && git push origin vx.y.z`
+
+本番の地図タイルは環境変数 `REMO_MAP_TILE_URL`・`REMO_MAP_TILE_ATTRIBUTION` で渡す（`just web deploy` の `tiles=`・`attribution=` の既定値になる）。
 
 ## 端末の時計の補正（0.2.0）
 
@@ -41,7 +39,7 @@ Web・API・Android・iOS をそろえて出すときの手順。版ごとの注
 
 ### 順番
 
-1. 共通の流れの 1〜2。
+1. 共通の流れの 1〜2。`just release` も次の 2 と 4 をこの順に行う（3 の確認は自動では行わないので、アップロードの後に確かめる）。
 2. **Web と API を先に出す。** アプリが送る `deviceStartedAt` を API が保存できるように、アプリより先にデプロイする（API が古いままでも同期は失敗しないが、元の時刻が保存されない）。Web は API と同時か先に出す。古い Web は `deviceStartedAt` を落とすため、古い Web で「このアカウントにも保存する」を選ぶと、その分の元の時刻がクラウドから消える。
 3. デプロイ後、ヘッダーが付いていることを確かめる:
    ```bash

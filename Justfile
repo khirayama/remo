@@ -46,6 +46,51 @@ deploy:
     just web deploy
     just api deploy
 
+# Releases the version of the newest CHANGELOG.md entry from a clean HEAD. The
+# apps are built before anything is deployed, so a signing or build error stops
+# the release while production is untouched. They are uploaded after the API,
+# which must already accept what the new apps send. The build number is the UTC
+# time as YYDDDHHMM (year, day of year, time): it rises with each release and
+# stays below Google Play's versionCode limit.
+
+# Checks, deploys web and API, and uploads iOS to TestFlight and Android to Play closed testing
+[confirm("Deploy web and API to production and upload the iOS and Android builds?")]
+release version='' build='':
+    #!/usr/bin/env zsh
+    set -euo pipefail
+
+    version="{{ version }}"
+    if [[ -z $version ]]; then
+      version=$(sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+)\].*/\1/p' CHANGELOG.md | head -n 1)
+    fi
+    if [[ ! $version =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]]; then
+      echo "No version: add a [x.y.z] entry to CHANGELOG.md or pass one." >&2
+      exit 1
+    fi
+    if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+      echo "v$version is already tagged. Add a new CHANGELOG.md entry first." >&2
+      exit 1
+    fi
+    if [[ -n $(git status --porcelain) ]]; then
+      echo "Commit or stash your changes first: a release builds HEAD." >&2
+      exit 1
+    fi
+    build="{{ build }}"
+    if [[ -z $build ]]; then
+      build=$(date -u +%y%j%H%M)
+    fi
+
+    echo "Releasing $version (build $build) from $(git rev-parse --short HEAD)"
+    just ios release-preflight
+    just android release-preflight
+    just check
+    just ios archive "$version" "$build"
+    just android bundle-release "$version" "$build"
+    just deploy
+    just ios upload
+    just android upload
+    echo "Released $version (build $build). Tag it: git tag v$version && git push origin v$version"
+
 # Summarizes how a JSON export was recorded (fixes, holes, capture diagnostics).
 [no-cd]
 export-report file:

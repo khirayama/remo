@@ -54,6 +54,7 @@ just ios              # simulator 向けに build して起動（just android �
 just web check        # module ごとのローカル検証（api / ios / android も同じ形）
 just check            # API・Web・iOS・Android をすべて検証
 just deploy           # Web → API の順に本番へデプロイ
+just release          # 検証してから Web・API をデプロイし、iOS を TestFlight・Android を Play のクローズドテストへ配布（docs/release.md）
 ```
 
 `just setup` はロックファイルどおりに依存関係をインストールし、API の `.dev.vars` と Web の `.env` をサンプルから作成します。既存の設定ファイルは上書きしません。Web の開発サーバーは `localhost:5173` で起動し、ポート使用中は停止するため、別ポートへ変わって認証の許可オリジンと食い違うのを防ぎます。
