@@ -67,7 +67,7 @@ just android upload                    # 直前の bundle-release を出し直�
 
 ## 検証
 
-JDK 21 と Android SDK 36 を使用します。Gradle Wrapper は、現在の Android Gradle Plugin 8.13.2 と互換性がある[セキュリティ修正版 8.14.6](https://docs.gradle.org/8.14.6/release-notes.html)に固定し、配布 ZIP の SHA-256 も検証します。Gradle 9.6 以降は AGP 8.x が使用する内部 API が削除されているため、AGP の移行と合わせて更新してください。
+JDK 21 以降（Android Studio 付属の JDK でも可）と Android SDK 37.2 を使用します（`targetSdk` は 36）。Gradle Wrapper は 9.9.4 に固定し、配布 ZIP の SHA-256 も検証します。Android Gradle Plugin 9.5 は Gradle 9.6 以上を必要とするため、どちらかを上げるときは組み合わせを確認してください。Wrapper を作り直すと `gradlew` にある Android Studio の JDK を探す処理が消えるので、戻してください。
 
 通常のビルド・単体テスト:
 
