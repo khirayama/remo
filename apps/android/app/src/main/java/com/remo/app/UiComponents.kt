@@ -109,6 +109,15 @@ private fun utcMillis(value: String): Long = SimpleDateFormat("yyyy-MM-dd", Loca
 
 private fun utcDayKey(value: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(value))
 
+private const val FIRST_SUNDAY = "1899-12-31"
+private const val DAY_MS = 24 * 60 * 60 * 1000L
+
+/** The Sunday-first week a day is in, numbered from the one the year 1900 began in. */
+internal fun weekIndex(day: String): Int = maxOf(0, Math.floorDiv(utcMillis(day) - utcMillis(FIRST_SUNDAY), 7 * DAY_MS).toInt())
+
+/** The seven days of a week numbered by [weekIndex]. */
+internal fun weekDays(index: Int): List<String> = List(7) { utcDayKey(utcMillis(FIRST_SUNDAY) + (index * 7L + it) * DAY_MS) }
+
 /** "9月1日（火）" */
 internal fun formatDayTitle(value: String): String = SimpleDateFormat("M月d日（E）", Locale.JAPAN).format(parseDate(value).time)
 

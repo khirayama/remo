@@ -246,14 +246,18 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         ).use { it.moveToFirst(); RangeSummary(it.getInt(0), it.getInt(1)) }
     }
 
-    /** Every local day that has a record, oldest first. One index step per day. */
-    suspend fun recordedDays(): List<String> = access { db ->
+    /**
+     * Every local day that has a record, oldest first. One index step per day.
+     * With a range, only the records from [startInclusive] up to [endExclusive] count.
+     */
+    suspend fun recordedDays(startInclusive: Long = Long.MIN_VALUE, endExclusive: Long = Long.MAX_VALUE): List<String> = access { db ->
         buildList {
-            var from = Long.MIN_VALUE
+            var from = startInclusive
             while (true) {
                 val time = db.rawQuery("SELECT MIN(started_at) FROM entries WHERE started_at >= ?", arrayOf(from.toString())).use {
                     if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
                 } ?: break
+                if (time >= endExclusive) break
                 val day = dayKey(time)
                 add(day)
                 from = parseDate(day).apply { add(java.util.Calendar.DAY_OF_MONTH, 1) }.timeInMillis

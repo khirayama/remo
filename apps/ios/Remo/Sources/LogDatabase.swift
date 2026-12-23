@@ -150,12 +150,14 @@ final class LogDatabase: @unchecked Sendable {
     }
 
     /// The start of every local day that has a record, oldest first. One index step per day.
-    func recordedDays() -> [Date] {
+    /// With a range, only the records from `from` up to, not including, `to` count.
+    func recordedDays(from start: Date? = nil, to end: Date? = nil) -> [Date] {
         let calendar = calendar()
         return read([]) { connection in
             var days: [Date] = []
-            var from = -Double.greatestFiniteMagnitude
+            var from = start?.timeIntervalSince1970 ?? -Double.greatestFiniteMagnitude
             while let time = try connection.query("SELECT MIN(started_at) FROM entries WHERE started_at >= ?", [.real(from)], row: { $0.double(0) }).first {
+                if let end, time >= end.timeIntervalSince1970 { break }
                 let day = calendar.startOfDay(for: Date(timeIntervalSince1970: time))
                 days.append(day)
                 from = (calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)).timeIntervalSince1970

@@ -6,9 +6,9 @@ import { authClient } from "./auth-client";
 import { deleteAccount, deleteAllCloudData, SyncFailure, synchronizeEvents, UnauthorizedError } from "./life-api";
 import { claimRecords, clearEvents, Correction, countUnsavedEvents, dateKey, downloadExport, ExportRange, ExportSummary, forgetAccount, lastBackupKey, LifeEvent, loadDayEvents, loadUploadedPhotos, localDeviceStorageId, migrateLegacyTimeline, newCorrection, Ownership, ownershipFor, Place, readImport, readImportExtras, rememberUploadedPhoto, replaceRecords, storeImported, storeImportExtras, summarizeRange } from "./life-log";
 import { clearDirtyDays, countEvents, deleteLocalEvents, listRecordedDays, loadCorrections, loadDirtyDays, loadEvent, loadEventsInRange, loadRejectedEventIds, loadStoredPlaces, putLocalCorrections, putLocalEvents, putLocalPlace, requestPersistentStorage, storageUsage, StorageUsage } from "./timeline-db";
-import { dayRange } from "./day";
+import { dayRange, shiftDay, weekDays } from "./day";
 import { fetchSleepSessions, SleepSession } from "./sleep-api";
-import { buildSheetItems, daySummary, sleepStartedBefore } from "./timeline-sheet";
+import { buildSheetItems, coverEntry, daySummary, sleepStartedBefore } from "./timeline-sheet";
 import { readPhotoMetadata } from "./photo-metadata";
 import { deleteAllPhotoPreviews, deletePhotoPreview, listLocalPhotoPreviewIds, loadPhotoPreview, makePhotoThumbnail, migratePhotoPreviews, savePhotoPreview } from "./photo-storage";
 import { loadRemotePhotoPreview, loadRemotePhotoPreviews, uploadPhotoPreview } from "./photo-api";
@@ -570,11 +570,6 @@ function DayHeader({ selectedDate, onDateChange }: { selectedDate: string; onDat
   const isToday = selectedDate >= today;
   const yesterday = (() => { const date = dayDate(today); date.setDate(date.getDate() - 1); return dateKey(date); })();
   const relative = selectedDate === today ? "今日" : selectedDate === yesterday ? "昨日" : undefined;
-  function shift(days: number) {
-    const date = dayDate(selectedDate);
-    date.setDate(date.getDate() + days);
-    onDateChange(dateKey(date));
-  }
   return <div className="day-header">
     <div className="day-title date-control">
       <span><strong>{formatDayTitle(dayDate(selectedDate))}</strong><small>{[`${selectedDate.slice(0, 4)}年`, relative].filter(Boolean).join(" · ")}</small></span>
@@ -582,8 +577,58 @@ function DayHeader({ selectedDate, onDateChange }: { selectedDate: string; onDat
       <DateInput label="日付を選択" value={selectedDate} onChange={onDateChange}/>
     </div>
     {!isToday && <button type="button" className="text-button" onClick={() => onDateChange(today)}>今日</button>}
-    <IconButton icon="chevronLeft" label="前の日" onClick={() => shift(-1)}/>
-    <IconButton icon="chevronRight" label="次の日" onClick={() => shift(1)} disabled={isToday}/>
+    <IconButton icon="chevronLeft" label="前の日" onClick={() => onDateChange(shiftDay(selectedDate, -1))}/>
+    <IconButton icon="chevronRight" label="次の日" onClick={() => onDateChange(shiftDay(selectedDate, 1))} disabled={isToday}/>
+  </div>;
+}
+
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+/** A drag this far sideways turns the week instead of picking a day. */
+const WEEK_SWIPE_PX = 40;
+
+/** The week around the selected day, with a dot under each day that has a record. */
+function WeekStrip({ storageId, revision, selectedDate, onDateChange }: { storageId: string; /** Changes whenever stored records do. */ revision: number; selectedDate: string; onDateChange: (value: string) => void }) {
+  const today = dateKey(new Date());
+  // Any day of the week on screen; it leaves the selected day while browsing.
+  const [shownDay, setShownDay] = useState(selectedDate);
+  useEffect(() => setShownDay(selectedDate), [selectedDate]);
+  const days = weekDays(shownDay);
+  const [first, last] = [days[0], days[6]];
+  const [recorded, setRecorded] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    let cancelled = false;
+    listRecordedDays(storageId, { from: dayRange(first).from, to: dayRange(last).to })
+      .then((found) => { if (!cancelled) setRecorded(new Set(found)); })
+      // Unreadable storage is already reported by the day itself.
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [first, last, revision, storageId]);
+  const canGoNext = last < today;
+  const turn = (weeks: number) => { if (weeks < 0 || canGoNext) setShownDay(shiftDay(shownDay, weeks * 7)); };
+  const dragRef = useRef<{ x: number; y: number } | undefined>(undefined);
+  const swipedRef = useRef(false);
+  return <div className="week-strip" role="group" aria-label="週">
+    <button type="button" className="week-turn" aria-label="前の週" onClick={() => turn(-1)}><Icon name="chevronLeft" size={20}/></button>
+    <div className="week-days"
+      onPointerDown={(event) => { dragRef.current = { x: event.clientX, y: event.clientY }; swipedRef.current = false; }}
+      onPointerCancel={() => { dragRef.current = undefined; }}
+      onPointerUp={(event) => {
+        const start = dragRef.current;
+        dragRef.current = undefined;
+        if (!start) return;
+        const dx = event.clientX - start.x;
+        if (Math.abs(dx) < WEEK_SWIPE_PX || Math.abs(dx) < Math.abs(event.clientY - start.y)) return;
+        swipedRef.current = true;
+        turn(dx > 0 ? -1 : 1);
+      }}
+      // A swipe that ends on the day it started on is not a tap on that day.
+      onClickCapture={(event) => { if (swipedRef.current) { swipedRef.current = false; event.stopPropagation(); } }}
+    >{days.map((day, index) => <button type="button" key={day} className="week-day" disabled={day > today || day < EARLIEST_DATE} aria-pressed={day === selectedDate} aria-label={`${formatDayTitle(dayDate(day))}${recorded.has(day) ? "、記録あり" : ""}`} onClick={() => onDateChange(day)}>
+      <small>{WEEKDAYS[index]}</small>
+      <span>{Number(day.slice(8))}</span>
+      <i className={recorded.has(day) ? "recorded" : undefined}/>
+    </button>)}</div>
+    <button type="button" className="week-turn" aria-label="次の週" disabled={!canGoNext} onClick={() => turn(1)}><Icon name="chevronRight" size={20}/></button>
   </div>;
 }
 
@@ -613,6 +658,22 @@ function PhotoStrip({ entries, previews, onOpen }: { entries: LifeEvent[]; previ
   return <div className="photo-strip">{visible.map((entry, index) => <PhotoThumb key={entry.id} event={entry} preview={previews.get(entry.id)} overlay={index === visible.length - 1 && hidden > 0 ? `+${hidden}` : undefined} onClick={onOpen}/>)}</div>;
 }
 
+/** A stay's photos as one wide picture and their count. Without any image to show, the small tiles say what there is. */
+function StayCover({ entries, previews, onOpen }: { entries: LifeEvent[]; previews: Map<string, string>; onOpen: () => void }) {
+  // Previews the browser could not decode; the next entry takes their place.
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const cover = coverEntry(entries, (entry) => { const url = previews.get(entry.id); return url !== undefined && !failed.has(url); });
+  if (!cover) return <PhotoStrip entries={entries} previews={previews} onOpen={onOpen}/>;
+  const url = previews.get(cover.id)!;
+  const count = entries.reduce((sum, entry) => sum + entry.photoCount, 0);
+  const summary = mediaSummaryOf(entries);
+  return <button type="button" className="stay-cover" onClick={onOpen} aria-label={summary}>
+    <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed((current) => new Set(current).add(url))}/>
+    {cover.mediaType === "video" && <Icon name="playCircle" size={32} className="stay-cover-video"/>}
+    {count > 1 && <span className="stay-cover-count">{entries.some((entry) => entry.mediaType === "video") ? summary : `${count}枚`}</span>}
+  </button>;
+}
+
 /** Row geometry shared by every timeline entry so the rail stays continuous. */
 function TimelineRow({ startedAt, endedAt, isFirst, isLast, badge, children }: { startedAt: string; endedAt?: string; isFirst: boolean; isLast: boolean; badge: ReactNode; children: ReactNode }) {
   return <li className={`timeline-row${isFirst ? " first" : ""}${isLast ? " last" : ""}`}>
@@ -626,7 +687,7 @@ function RowTitle({ title, trailing }: { title: string; trailing?: string }) {
   return <span className="row-title"><strong>{title}</strong>{trailing && <span>{trailing}</span>}</span>;
 }
 
-function ActivityRow({ activity, stayNumber, placeName, isFirst, isLast, selected, previews, onFocus, onSelectPhotos, onOpenHistory, onJoinPrevious, onNotStay }: { activity: TimelineActivity; /** The stay's number on the map. */ stayNumber?: number; placeName?: string; isFirst: boolean; isLast: boolean; selected: boolean; previews: Map<string, string>; onFocus: () => void; onSelectPhotos: (photos: LifeEvent[]) => void; onOpenHistory: () => void; /** Present when an earlier stay of the day can be joined to this one. */ onJoinPrevious?: () => void; onNotStay: () => void }) {
+function ActivityRow({ activity, stayNumber, placeName, isFirst, isLast, selected, previews, onFocus, onSelectPhotos, onNamePlace, onOpenHistory, onJoinPrevious, onNotStay }: { activity: TimelineActivity; /** The stay's number on the map. */ stayNumber?: number; placeName?: string; isFirst: boolean; isLast: boolean; selected: boolean; previews: Map<string, string>; onFocus: () => void; onSelectPhotos: (photos: LifeEvent[]) => void; /** Names the place of an unnamed stay. */ onNamePlace: () => void; onOpenHistory: () => void; /** Present when an earlier stay of the day can be joined to this one. */ onJoinPrevious?: () => void; onNotStay: () => void }) {
   const stay = activity.kind === "stay";
   return <TimelineRow startedAt={activity.startedAt} endedAt={activity.endedAt} isFirst={isFirst} isLast={isLast} badge={stay ? stayNumber ? <NumberBadge value={stayNumber}/> : <IconBadge name="place" tone="green"/> : <IconBadge name="route" tone="teal"/>}>
     {/* The row select is its own button; the photo strip and the actions are
@@ -641,8 +702,11 @@ function ActivityRow({ activity, stayNumber, placeName, isFirst, isLast, selecte
           ? `直線距離 ${formatDistance(activity.distanceMeters)}`
           : activity.untrackedMs > 0 ? `${formatDistance(activity.distanceMeters)}・うち記録なし ${activityDurationLabel(activity.untrackedMs)}` : formatDistance(activity.distanceMeters)}</span>}
       </button>
-      {activity.photos.length > 0 && <PhotoStrip entries={activity.photos} previews={previews} onOpen={() => onSelectPhotos(activity.photos)}/>}
+      {activity.photos.length > 0 && (stay
+        ? <StayCover entries={activity.photos} previews={previews} onOpen={() => onSelectPhotos(activity.photos)}/>
+        : <PhotoStrip entries={activity.photos} previews={previews} onOpen={() => onSelectPhotos(activity.photos)}/>)}
       {stay && selected && <div className="row-card-actions">
+        {!placeName && <button type="button" className="text-button row-card-action" onClick={onNamePlace}><Icon name="edit" size={18}/>名前を付ける</button>}
         <button type="button" className="text-button row-card-action" onClick={onOpenHistory}><Icon name="restore" size={18}/>この場所の訪問履歴</button>
         {onJoinPrevious && <button type="button" className="text-button row-card-action" onClick={onJoinPrevious}><Icon name="route" size={18}/>前の滞在とつなげる</button>}
         <button type="button" className="text-button row-card-action" onClick={onNotStay}><Icon name="eventBusy" size={18}/>滞在ではない</button>
@@ -895,7 +959,7 @@ function periodStart(period: PlacePeriod, now = Date.now()) {
   return days === undefined ? undefined : new Date(now - days * 86_400_000).toISOString();
 }
 
-function TimelineHome({ dayEvents, sleep, loadedDate, loading, stayIndex, placeNames, corrections, previews, selectedDate, currentLocation, autoCapture, captureIssue, onStartCapture, onDateChange, onSelectPhotos, onOpenSettings, onRetryIndex, onRenamePlace, onSavePlace, onMergePlace, onAddCorrections, onUndoCorrection }: { dayEvents: LifeEvent[]; /** Sleep that ended on the loaded day, read from the cloud. */ sleep: SleepSession[]; /** The day [dayEvents] belong to; it trails `selectedDate` while a day loads. */ loadedDate: string; /** True while the selected day is being read; [dayEvents] is then empty. */ loading: boolean; stayIndex: StayIndexState; placeNames: Place[]; corrections: Correction[]; previews: Map<string, string>; selectedDate: string; currentLocation?: CurrentLocation; autoCapture: boolean; /** Why capture is not working, when it is on but failing. */ captureIssue?: string; onStartCapture: () => void; onDateChange: (value: string) => void; onSelectPhotos: (photos: LifeEvent[]) => void; onOpenSettings: () => void; onRetryIndex: () => void; onRenamePlace: (place: MapCoordinate, current: Place | undefined, name: string) => void; onSavePlace: (place: Place) => void; onMergePlace: (target: Place, candidate: MergeCandidate) => void; onAddCorrections: (corrections: Correction[]) => void; onUndoCorrection: (correction: Correction) => void }) {
+function TimelineHome({ storageId, revision, dayEvents, sleep, loadedDate, loading, stayIndex, placeNames, corrections, previews, selectedDate, currentLocation, autoCapture, captureIssue, onStartCapture, onDateChange, onSelectPhotos, onOpenSettings, onRetryIndex, onRenamePlace, onSavePlace, onMergePlace, onAddCorrections, onUndoCorrection }: { storageId: string; /** Changes whenever stored records do. */ revision: number; dayEvents: LifeEvent[]; /** Sleep that ended on the loaded day, read from the cloud. */ sleep: SleepSession[]; /** The day [dayEvents] belong to; it trails `selectedDate` while a day loads. */ loadedDate: string; /** True while the selected day is being read; [dayEvents] is then empty. */ loading: boolean; stayIndex: StayIndexState; placeNames: Place[]; corrections: Correction[]; previews: Map<string, string>; selectedDate: string; currentLocation?: CurrentLocation; autoCapture: boolean; /** Why capture is not working, when it is on but failing. */ captureIssue?: string; onStartCapture: () => void; onDateChange: (value: string) => void; onSelectPhotos: (photos: LifeEvent[]) => void; onOpenSettings: () => void; onRetryIndex: () => void; onRenamePlace: (place: MapCoordinate, current: Place | undefined, name: string) => void; onSavePlace: (place: Place) => void; onMergePlace: (target: Place, candidate: MergeCandidate) => void; onAddCorrections: (corrections: Correction[]) => void; onUndoCorrection: (correction: Correction) => void }) {
   // The corrections laid over the loaded day, oldest first.
   const dayCorrections = useMemo(() => {
     if (!loadedDate) return [];
@@ -916,6 +980,8 @@ function TimelineHome({ dayEvents, sleep, loadedDate, loading, stayIndex, placeN
   const sheetCollapsed = !desktop && !expanded;
   const [focus, setFocus] = useState<MapFocus>();
   const [historyPlace, setHistoryPlace] = useState<MapCoordinate>();
+  /** The unnamed stay being named from its row. */
+  const [namingPlace, setNamingPlace] = useState<MapCoordinate>();
   const [selectedPlaceId, setSelectedPlaceId] = useState<string>();
   // Naming a place changes its grouped id, so remember where it was selected.
   const selectedPlaceCoordRef = useRef<MapCoordinate | undefined>(undefined);
@@ -1081,12 +1147,13 @@ function TimelineHome({ dayEvents, sleep, loadedDate, loading, stayIndex, placeN
                   </>}
             </div>
             <div inert={sheetCollapsed}>
+              <WeekStrip storageId={storageId} revision={revision} selectedDate={selectedDate} onDateChange={onDateChange}/>
               {!loading && (items.length ? <>
                 <div className="section-label-row"><span>タイムライン</span><small>{items.length}件</small></div>
                 <ol className="timeline-list">{items.map((item, index) => item.kind === "sleep"
                   ? <SleepRow key={item.id} session={item.session} day={loadedDate} isFirst={index === 0} isLast={index === items.length - 1}/>
                   : item.kind === "activity"
-                  ? <ActivityRow key={item.id} activity={item.activity} stayNumber={stayNumbers.get(item.id)} placeName={stayPlaceName(item.activity)} isFirst={index === 0} isLast={index === items.length - 1} selected={focus?.activityId === item.id} previews={previews} onFocus={() => { toggleFocus(item.activity); if (!desktop) setExpanded(true); }} onSelectPhotos={onSelectPhotos} onOpenHistory={() => item.activity.kind === "stay" && setHistoryPlace({ latitude: item.activity.latitude, longitude: item.activity.longitude })} onJoinPrevious={joinPrevious(item.activity)} onNotStay={() => addCorrection("not_stay", item.activity)}/>
+                  ? <ActivityRow key={item.id} activity={item.activity} stayNumber={stayNumbers.get(item.id)} placeName={stayPlaceName(item.activity)} isFirst={index === 0} isLast={index === items.length - 1} selected={focus?.activityId === item.id} previews={previews} onFocus={() => { toggleFocus(item.activity); if (!desktop) setExpanded(true); }} onSelectPhotos={onSelectPhotos} onNamePlace={() => item.activity.kind === "stay" && setNamingPlace({ latitude: item.activity.latitude, longitude: item.activity.longitude })} onOpenHistory={() => item.activity.kind === "stay" && setHistoryPlace({ latitude: item.activity.latitude, longitude: item.activity.longitude })} onJoinPrevious={joinPrevious(item.activity)} onNotStay={() => addCorrection("not_stay", item.activity)}/>
                   : <PhotoGroupRow key={item.id} entries={item.entries} isFirst={index === 0} isLast={index === items.length - 1} previews={previews} onOpen={() => onSelectPhotos(item.entries)}/>)}</ol>
               </> : <EmptyTimeline autoCapture={autoCapture} onStartCapture={onStartCapture}/>)}
               {!loading && <DayCorrectionsSection outliers={outliers} corrections={dayCorrections} onExclude={() => { setFocus(undefined); onAddCorrections(outliers.map((outlier) => newCorrection("exclude", outlier.startedAt, outlier.endedAt))); }} onUndo={onUndoCorrection}/>}
@@ -1095,6 +1162,7 @@ function TimelineHome({ dayEvents, sleep, loadedDate, loading, stayIndex, placeN
           </>}
       </div>
     </section>
+    {namingPlace && <PlaceNameDialog onDismiss={() => setNamingPlace(undefined)} onSave={(name) => { setNamingPlace(undefined); onRenamePlace(namingPlace, undefined, name); }}/>}
     {mode === "day" && historyPlace && <PlaceHistorySheet history={dayHistory} place={historyPlace} placeNames={placeNames} mergeCandidates={mergeCandidates} indexError={stayIndex.error} onRetryIndex={onRetryIndex} onClose={() => setHistoryPlace(undefined)} onOpenDay={openDay} onRename={onRenamePlace} onSavePlace={onSavePlace} onMerge={onMergePlace}/>}
     {mode === "all" && showPlaceHistory && selectedPlace && <PlaceHistorySheet history={historyOf(selectedPlace.visits)} place={selectedPlace} placeNames={placeNames} mergeCandidates={mergeCandidates} indexError={stayIndex.error} onRetryIndex={onRetryIndex} onClose={() => setShowPlaceHistory(false)} onOpenDay={openDay} onRename={onRenamePlace} onSavePlace={onSavePlace} onMerge={onMergePlace}/>}
   </section>;
@@ -2401,7 +2469,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
         onDeleteAccount={() => setShowAccountDeletion(true)}
         onOpenApiTokens={() => setShowApiTokens(true)}
       />
-      : <TimelineHome dayEvents={dayLoading ? [] : dayEvents} sleep={dayLoading ? [] : (daySleep?.date === dayRecords.date ? daySleep.sessions : [])} loadedDate={dayRecords.date} loading={dayLoading} stayIndex={stayIndex} placeNames={placeNames} previews={photoPreviews} selectedDate={selectedDate} currentLocation={currentLocation} autoCapture={captureEnabled} captureIssue={captureIssue} onStartCapture={toggleCapture} onDateChange={setSelectedDate} onSelectPhotos={(photos) => { setSelected(undefined); setSelectedPhotos(photos); }} onOpenSettings={() => setShowSettings(true)} onRetryIndex={retryStayIndex} onRenamePlace={(place, current, name) => void renamePlace(place, current, name)} corrections={corrections} onSavePlace={(place) => void savePlaces([place])} onMergePlace={(target, candidate) => void mergePlace(target, candidate)} onAddCorrections={(added) => void addCorrections(added)} onUndoCorrection={(correction) => void undoCorrection(correction)}/>}
+      : <TimelineHome storageId={storageId} revision={revision} dayEvents={dayLoading ? [] : dayEvents} sleep={dayLoading ? [] : (daySleep?.date === dayRecords.date ? daySleep.sessions : [])} loadedDate={dayRecords.date} loading={dayLoading} stayIndex={stayIndex} placeNames={placeNames} previews={photoPreviews} selectedDate={selectedDate} currentLocation={currentLocation} autoCapture={captureEnabled} captureIssue={captureIssue} onStartCapture={toggleCapture} onDateChange={setSelectedDate} onSelectPhotos={(photos) => { setSelected(undefined); setSelectedPhotos(photos); }} onOpenSettings={() => setShowSettings(true)} onRetryIndex={retryStayIndex} onRenamePlace={(place, current, name) => void renamePlace(place, current, name)} corrections={corrections} onSavePlace={(place) => void savePlaces([place])} onMergePlace={(target, candidate) => void mergePlace(target, candidate)} onAddCorrections={(added) => void addCorrections(added)} onUndoCorrection={(correction) => void undoCorrection(correction)}/>}
     <div className="snackbar-host" aria-live="polite">
       {storageStatus && <div className="snackbar" role="alert">{storageStatus}</div>}
       {photoStatus && <div className="snackbar" role="status">{photoStatus}</div>}

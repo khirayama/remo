@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { synchronizeEvents } from "./life-api";
 import { buildExport, claimRecords, clearEvents, countUnsavedEvents, dateKey, forgetAccount, LifeEvent, loadDayEvents, loadUploadedPhotos, migrateLegacyTimeline, ownershipFor, readImport, readImportExtras, rememberUploadedPhoto, replaceRecords, sortNewest, sortOldest, storeImported, storeImportExtras, summarizeRange } from "./life-log";
+import { dayRange } from "./day";
 import { applyRemoteChanges, applyRemoteCorrections, clearDirtyDays, closeDatabaseForTests, countEvents, deleteLocalEvents, listRecordedDays, loadCorrections, loadDirtyCorrections, loadDirtyDays, loadDirtyEvents, loadDirtyPlaces, loadEvent, loadEventsInRange, loadPendingDeletes, loadRejectedEvents, loadStoredPlaces, loadSyncState, markEventsSynced, putLocalCorrections, putLocalEvents, putLocalPlace, updateSyncState } from "./timeline-db";
 
 const STORAGE = "device:test";
@@ -68,6 +69,20 @@ describe("timeline storage", () => {
     expect(await countEvents(STORAGE)).toBe(3);
     expect((await loadDayEvents(STORAGE, dateKey("2026-09-02T01:00:00.000Z"))).map((item) => item.id)).toEqual(["later"]);
     expect(await listRecordedDays(STORAGE)).toEqual([...new Set(["2026-08-31T01:00:00.000Z", "2026-09-02T01:00:00.000Z"].map((value) => dateKey(value)))]);
+  });
+
+  it("lists the recorded days of a range, without the day after it", async () => {
+    const at = (day: string, time: string) => new Date(`${day}T${time}`).toISOString();
+    await putLocalEvents(STORAGE, [
+      event({ id: "before", startedAt: at("2026-08-29", "23:59:59") }),
+      event({ id: "first", startedAt: at("2026-08-30", "00:00:00") }),
+      event({ id: "again", startedAt: at("2026-08-30", "12:00:00") }),
+      event({ id: "last", startedAt: at("2026-09-05", "23:59:59") }),
+      event({ id: "after", startedAt: at("2026-09-06", "00:00:00") }),
+    ]);
+    await putLocalEvents("device:other", [event({ id: "other", startedAt: at("2026-09-01", "12:00:00") })]);
+    const range = { from: dayRange("2026-08-30").from, to: dayRange("2026-09-05").to };
+    expect(await listRecordedDays(STORAGE, range)).toEqual(["2026-08-30", "2026-09-05"]);
   });
 
   it("remembers which days changed until they were processed", async () => {

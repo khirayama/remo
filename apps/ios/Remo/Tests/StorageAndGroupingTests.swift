@@ -183,6 +183,30 @@ final class StorageAndGroupingTests: XCTestCase {
         XCTAssertEqual(reopened.places().map(\.name), ["Renamed"])
     }
 
+    func testWeeksStartOnSundayAndCoverSevenDays() {
+        func day(_ year: Int, _ month: Int, _ day: Int) -> Date { RemoFormat.calendar.date(from: DateComponents(year: year, month: month, day: day))! }
+        let week = TimelineWeek.days(of: TimelineWeek.index(of: day(2026, 12, 5)))
+        XCTAssertEqual(week.days.first, day(2026, 11, 29))
+        XCTAssertEqual(week.days.last, day(2026, 12, 5))
+        XCTAssertEqual(week.end, day(2026, 12, 6))
+        XCTAssertEqual(TimelineWeek.index(of: day(2026, 12, 6)), TimelineWeek.index(of: day(2026, 12, 5)) + 1)
+    }
+
+    func testCoverIsTheEarliestPhotoBeforeAnyVideo() {
+        var video = entry("video", 0, source: .photo)
+        video.mediaType = .video
+        let late = entry("late", 120, source: .photo), early = entry("early", 60, source: .photo)
+        XCTAssertEqual(coverEntry([late, video, early])?.id, "early")
+        XCTAssertEqual(coverEntry([video])?.id, "video")
+        XCTAssertNil(coverEntry([]))
+    }
+
+    func testSuggestsOnlyNamesTheAddressDoesNotRepeat() {
+        XCTAssertEqual(StayPlaceLabel(placeName: "見本珈琲店", address: "千代田区丸の内1丁目9-1").suggestedName, "見本珈琲店")
+        XCTAssertNil(StayPlaceLabel(placeName: "丸の内1丁目", address: "千代田区丸の内1丁目9-1").suggestedName)
+        XCTAssertNil(StayPlaceLabel(placeName: nil, address: "千代田区丸の内1丁目9-1").suggestedName)
+    }
+
     func testTracksChangedDaysAndRecordedDays() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
@@ -192,6 +216,9 @@ final class StorageAndGroupingTests: XCTestCase {
         XCTAssertEqual(Set(database.dirtyDays().map(\.day)), ["2025-09-01", "2025-09-02"])
         XCTAssertEqual(database.recordedDays().map { stayDayKey($0, calendar: calendar) }, ["2025-09-01", "2025-09-02"])
         XCTAssertEqual(database.entries(onDayOf: entry("a").startedAt).map(\.id), ["a"])
+        let firstDay = calendar.startOfDay(for: entry("a").startedAt)
+        XCTAssertEqual(database.recordedDays(from: firstDay, to: calendar.date(byAdding: .day, value: 1, to: firstDay)), [firstDay])
+        XCTAssertEqual(database.recordedDays(from: firstDay.addingTimeInterval(-7 * 86_400), to: firstDay), [])
 
         // A record written while a day was being processed keeps it marked.
         let first = database.dirtyDays()

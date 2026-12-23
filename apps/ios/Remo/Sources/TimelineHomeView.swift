@@ -36,6 +36,8 @@ struct TimelineHomeView: View {
     let logsDate: Date?
     /// Changes whenever `logs` is replaced.
     let logsRevision: Int
+    /// Changes whenever stored records do, on any day.
+    let recordsRevision: Int
     /// Changes when the system clock or time zone does: every day and time on screen is formatted again.
     let timeRevision: Int
     /// The library organized once per change; rows and markers look up their photo here.
@@ -76,6 +78,9 @@ struct TimelineHomeView: View {
     @State private var pendingEdit: LogEntry?
     @State private var placesExpanded = false
     @State private var historyTarget: PlaceHistoryTarget?
+    /// The unnamed stay being named from its row.
+    @State private var namingCoordinate: CLLocationCoordinate2D?
+    @State private var draftPlaceName = ""
     @StateObject private var placeResolver = StayPlaceLabelResolver()
     @State private var mode = HomeMode.day
     @State private var period = PlacePeriod.all
@@ -281,6 +286,13 @@ struct TimelineHomeView: View {
             }
             .id(timeRevision)
         }
+        .placeNameAlert(
+            isPresented: Binding(get: { namingCoordinate != nil }, set: { if !$0 { namingCoordinate = nil } }),
+            named: nil,
+            draft: $draftPlaceName,
+        ) { [namingCoordinate] name in
+            if let namingCoordinate { onRenamePlace(namingCoordinate, name) }
+        }
     }
 
     /// The photo the replay passed within the last moment of playback.
@@ -391,7 +403,10 @@ struct TimelineHomeView: View {
                 .gesture(drag, including: expanded ? .subviews : .all)
             } else {
             TimelineSheetList(
-                date: date,
+                date: $date,
+                recordsRevision: recordsRevision,
+                // Collapsed, the top of the list still shows behind the home indicator.
+                showsWeek: height > peekHeight + 1,
                 snapshot: snapshot,
                 loaded: loaded,
                 assetIndex: assetIndex,
@@ -409,6 +424,10 @@ struct TimelineHomeView: View {
                     focus = focus?.activityID == activity.id ? nil : TimelineMapFocus(activity: activity)
                 },
                 onSelectPhotos: { photoSelection = PhotoSelection(entries: $0) },
+                onNamePlace: { coordinate, suggestion in
+                    draftPlaceName = suggestion ?? ""
+                    namingCoordinate = coordinate
+                },
                 onOpenHistory: { historyTarget = $0 },
             )
             .id(timeRevision)
@@ -618,6 +637,97 @@ private struct DayHeader: View {
     }
 }
 
+/// Sunday-first weeks, numbered from the one the year 1900 began in.
+enum TimelineWeek {
+    private static var firstSunday: Date { RemoFormat.calendar.date(from: DateComponents(year: 1899, month: 12, day: 31)) ?? .distantPast }
+
+    static func index(of date: Date) -> Int {
+        let calendar = RemoFormat.calendar
+        let days = calendar.dateComponents([.day], from: firstSunday, to: calendar.startOfDay(for: date)).day ?? 0
+        return max(0, days / 7)
+    }
+
+    /// The start of each day of a week, and of the day after it.
+    static func days(of index: Int) -> (days: [Date], end: Date) {
+        let calendar = RemoFormat.calendar
+        let starts = (0...7).map { offset in
+            calendar.startOfDay(for: calendar.date(byAdding: .day, value: index * 7 + offset, to: firstSunday) ?? firstSunday)
+        }
+        return (Array(starts.dropLast()), starts[7])
+    }
+}
+
+/// The week around the selected day, with a dot under each day that has a
+/// record. Swiping sideways browses other weeks without leaving the day.
+private struct WeekStrip: View {
+    @Binding var date: Date
+    let recordsRevision: Int
+    @State private var week: Int?
+
+    init(date: Binding<Date>, recordsRevision: Int) {
+        _date = date
+        self.recordsRevision = recordsRevision
+        _week = State(initialValue: TimelineWeek.index(of: date.wrappedValue))
+    }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(0...TimelineWeek.index(of: Date()), id: \.self) { index in
+                    WeekRow(week: index, date: $date, recordsRevision: recordsRevision)
+                        .containerRelativeFrame(.horizontal)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $week)
+        .scrollIndicators(.hidden)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.bottom, 4)
+        .onChange(of: date) { _, date in withAnimation { week = TimelineWeek.index(of: date) } }
+    }
+}
+
+private struct WeekRow: View {
+    let week: Int
+    @Binding var date: Date
+    let recordsRevision: Int
+    @State private var recorded: Set<Date> = []
+
+    var body: some View {
+        let (days, end) = TimelineWeek.days(of: week)
+        let now = Date()
+        HStack(spacing: 0) {
+            ForEach(days, id: \.self) { day in
+                let selected = day == date, future = day > now, marked = recorded.contains(day)
+                Button { date = day } label: {
+                    VStack(spacing: 0) {
+                        Text(RemoFormat.weekday.string(from: day)).font(RemoFont.labelSmall)
+                            .foregroundStyle(selected ? RemoStyle.onGreenContainer : future ? RemoStyle.inkTertiary : RemoStyle.inkSecondary)
+                        Text(RemoFormat.dayNumber.string(from: day)).font(RemoFont.titleSmall.monospacedDigit())
+                            .foregroundStyle(selected ? RemoStyle.onGreenContainer : future ? RemoStyle.inkTertiary : RemoStyle.ink)
+                        Circle().fill(marked ? RemoStyle.green : .clear).frame(width: 5, height: 5).padding(.top, 3)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(selected ? RemoStyle.greenContainer : .clear, in: RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(future)
+                .accessibilityLabel(formatDayTitle(day) + (marked ? "、記録あり" : ""))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 12)
+        .task(id: recordsRevision) {
+            let found = await Task.detached(priority: .userInitiated) { LogDatabase.shared.recordedDays(from: days[0], to: end) }.value
+            if !Task.isCancelled { recorded = Set(found) }
+        }
+    }
+}
+
 private struct DaySummary {
     let distance: Double
     let stayCount: Int
@@ -752,7 +862,9 @@ private func buildSheetItems(_ snapshot: TimelineRenderSnapshot, sleep: [SleepSe
 }
 
 private struct TimelineSheetList: View {
-    let date: Date
+    @Binding var date: Date
+    let recordsRevision: Int
+    let showsWeek: Bool
     let snapshot: TimelineRenderSnapshot
     let loaded: Bool
     let assetIndex: PhotoAssetIndex<PHAsset>
@@ -768,6 +880,8 @@ private struct TimelineSheetList: View {
     let onRemoveCorrection: (TimelineCorrection) -> Void
     let onFocus: (TimelineActivity) -> Void
     let onSelectPhotos: ([LogEntry]) -> Void
+    /// Names the place of an unnamed stay, offering a name to start from.
+    let onNamePlace: (CLLocationCoordinate2D, String?) -> Void
     let onOpenHistory: (PlaceHistoryTarget) -> Void
 
     var body: some View {
@@ -779,6 +893,9 @@ private struct TimelineSheetList: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 0).id("top")
+                    WeekStrip(date: $date, recordsRevision: recordsRevision)
+                        .opacity(showsWeek ? 1 : 0)
+                        .accessibilityHidden(!showsWeek)
                     if !loaded {
                         ProgressView().tint(RemoStyle.green).frame(maxWidth: .infinity).padding(.vertical, 32)
                     } else if items.isEmpty {
@@ -807,6 +924,9 @@ private struct TimelineSheetList: View {
                                     canJoinPrevious: previousStays[activity.id] != nil,
                                     onClick: { onFocus(activity) },
                                     onSelectPhotos: onSelectPhotos,
+                                    onNamePlace: unnamedCoordinate(of: activity).map { coordinate in
+                                        { onNamePlace(coordinate, labels[activity.id]?.suggestedName) }
+                                    },
                                     onJoinPrevious: {
                                         guard let previous = previousStays[activity.id] else { return }
                                         onAddCorrection(.joinStay, previous.startedAt, activity.endedAt)
@@ -842,6 +962,12 @@ private struct TimelineSheetList: View {
             .onChange(of: expanded) { _, value in if !value { withAnimation { reader.scrollTo("top", anchor: .top) } } }
             .onChange(of: date) { _, _ in reader.scrollTo("top", anchor: .top) }
         }
+    }
+
+    /// Where a stay is, when the user has not named the place yet.
+    private func unnamedCoordinate(of activity: TimelineActivity) -> CLLocationCoordinate2D? {
+        guard activity.kind == .stay, let coordinate = activity.coordinate, NamedPlaces.shared.place(at: coordinate) == nil else { return nil }
+        return coordinate
     }
 
     /// The stay earlier on the same day that joins to each stay.
@@ -966,6 +1092,8 @@ private struct ActivityRow: View {
     let canJoinPrevious: Bool
     let onClick: () -> Void
     let onSelectPhotos: ([LogEntry]) -> Void
+    /// Present for a stay at a place without a name.
+    let onNamePlace: (() -> Void)?
     let onJoinPrevious: () -> Void
     let onNotStay: () -> Void
     let onOpenHistory: () -> Void
@@ -991,9 +1119,21 @@ private struct ActivityRow: View {
                 }
                 ForEach(sleep, id: \.startedAt) { SleepLine(session: $0) }
                 if !activity.photos.isEmpty {
-                    PhotoStrip(entries: activity.photos, assetIndex: assetIndex) { onSelectPhotos(activity.photos) }
+                    if isStay {
+                        StayCover(entries: activity.photos, assetIndex: assetIndex) { onSelectPhotos(activity.photos) }
+                    } else {
+                        PhotoStrip(entries: activity.photos, assetIndex: assetIndex) { onSelectPhotos(activity.photos) }
+                    }
                 }
                 if isStay, selected {
+                    if let onNamePlace {
+                        Button(action: onNamePlace) {
+                            Label("名前を付ける", systemImage: "pencil")
+                        }
+                        .buttonStyle(TextActionStyle())
+                        .padding(.top, 6)
+                        .padding(.leading, -12)
+                    }
                     Button(action: onOpenHistory) {
                         Label("この場所の訪問履歴", systemImage: "clock.arrow.circlepath")
                     }
@@ -1151,6 +1291,74 @@ private struct PhotoGroupRow: View {
     }
 }
 
+/// The entry whose image stands for a stay: the earliest photo, or the earliest video when there is no photo.
+func coverEntry(_ entries: [LogEntry]) -> LogEntry? {
+    let ordered = entries.sorted { $0.startedAt < $1.startedAt }
+    return ordered.first { $0.mediaType != .video } ?? ordered.first
+}
+
+/// A stay's photos as one wide picture and their count. Without any image to
+/// show, the small tiles say what there is.
+private struct StayCover: View {
+    let entries: [LogEntry]
+    let assetIndex: PhotoAssetIndex<PHAsset>
+    let onOpen: () -> Void
+    @State private var image: UIImage?
+    @State private var missing = false
+
+    var body: some View {
+        // A photo still in the library is ready without a download.
+        let cover = coverEntry(entries.filter { assetIndex.nearest(to: $0) != nil }) ?? coverEntry(entries)
+        let asset = cover.flatMap { assetIndex.nearest(to: $0) }
+        let count = entries.reduce(0) { $0 + $1.photoCount }
+        let hasVideo = entries.contains { $0.mediaType == .video }
+        Group {
+            if missing {
+                PhotoStrip(entries: entries, assetIndex: assetIndex, onOpen: onOpen)
+            } else {
+                Button(action: onOpen) {
+                    Color.clear
+                        .aspectRatio(4 / 3, contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 240)
+                        .overlay {
+                            if let image { Image(uiImage: image).resizable().scaledToFill() }
+                        }
+                        .background(RemoStyle.amberContainer)
+                        .overlay(alignment: .bottomLeading) {
+                            if cover?.mediaType == .video {
+                                Image(systemName: "play.circle").font(.system(size: 26, weight: .semibold)).foregroundStyle(.white).shadow(radius: 2).padding(8)
+                            }
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            if count > 1 {
+                                Text(hasVideo ? mediaSummary(entries) : "\(count)枚")
+                                    .font(RemoFont.labelMedium.monospacedDigit()).foregroundStyle(.white)
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(.black.opacity(0.55), in: Capsule())
+                                    .padding(8)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 10)
+                .accessibilityLabel(mediaSummary(entries))
+            }
+        }
+        .task(id: "\(cover?.id ?? "")@\(asset?.localIdentifier ?? "")") {
+            guard let cover else { return }
+            var loaded: UIImage?
+            if let asset { loaded = await PhotoLibraryStore.thumbnail(for: asset, size: CGSize(width: 800, height: 600)) }
+            // An original kept only in iCloud has no local image, but its backed-up preview can be shown.
+            if loaded == nil { loaded = await PhotoBackup.remoteThumbnail(eventID: cover.id) }
+            guard !Task.isCancelled else { return }
+            image = loaded
+            missing = loaded == nil
+        }
+    }
+}
+
 private struct PhotoStrip: View {
     let entries: [LogEntry]
     let assetIndex: PhotoAssetIndex<PHAsset>
@@ -1240,6 +1448,23 @@ private struct StayPlaceRow: View {
 }
 
 /// All-time visits to one place, grouped by day. Tapping a day opens it.
+private extension View {
+    /// Names a place, renames it, or removes its name (an empty name).
+    func placeNameAlert(isPresented: Binding<Bool>, named: NamedPlace?, draft: Binding<String>, onSave: @escaping (String) -> Void) -> some View {
+        alert(named != nil ? "場所の名前を変更" : "場所に名前を付ける", isPresented: isPresented) {
+            TextField("名前", text: draft)
+            Button("保存") {
+                let name = String(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+                if !name.isEmpty { onSave(name) }
+            }
+            if named != nil { Button("名前を削除", role: .destructive) { onSave("") } }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("自宅や職場などの名前を付けると、住所の代わりに表示されます。ログイン中は他の端末にも同期されます。")
+        }
+    }
+}
+
 private struct PlaceHistorySheet: View {
     let stays: [StaySummary]?
     let target: PlaceHistoryTarget
@@ -1293,17 +1518,7 @@ private struct PlaceHistorySheet: View {
             if let visits = target.visits { return history = stayVisitHistory(visits: visits) }
             if let stays { history = stayVisitHistory(from: stays, target: target.coordinate, places: namedPlaces.places) }
         }
-        .alert(named != nil ? "場所の名前を変更" : "場所に名前を付ける", isPresented: $naming) {
-            TextField("名前", text: $draftName)
-            Button("保存") {
-                let name = String(draftName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
-                if !name.isEmpty { onRename(name) }
-            }
-            if named != nil { Button("名前を削除", role: .destructive) { onRename("") } }
-            Button("キャンセル", role: .cancel) {}
-        } message: {
-            Text("自宅や職場などの名前を付けると、住所の代わりに表示されます。ログイン中は他の端末にも同期されます。")
-        }
+        .placeNameAlert(isPresented: $naming, named: named, draft: $draftName, onSave: onRename)
     }
 
     private func content(_ history: StayVisitHistory, named: NamedPlace?) -> some View {

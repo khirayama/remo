@@ -1,6 +1,7 @@
 package com.remo.app
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.asPaddingValues
@@ -24,11 +26,15 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
@@ -66,11 +72,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -83,7 +91,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -172,6 +184,13 @@ internal fun TimelineSheetContent(
     onDateChange: (String) -> Unit,
     onFocus: (TimelineActivity) -> Unit,
     onSelectPhotos: (List<LogEntry>) -> Unit,
+    /** Whether the sheet is open, or being opened. */
+    expanded: Boolean,
+    /** Changes whenever stored records do, on any day. */
+    recordsRevision: Long,
+    recordedDays: suspend (startInclusive: Long, endExclusive: Long) -> List<String>,
+    /** Names the place of an unnamed stay. */
+    onNamePlace: (PlaceHistoryTarget) -> Unit,
     onOpenHistory: (PlaceHistoryTarget) -> Unit,
     onJoinStay: (startedAt: Long, endedAt: Long) -> Unit,
     onNotStay: (startedAt: Long, endedAt: Long) -> Unit,
@@ -207,6 +226,13 @@ internal fun TimelineSheetContent(
         item(key = "summary") {
             Box(Modifier.onSizeChanged { summaryHeight = it.height }) { DaySummaryRow(summary, loaded) }
         }
+        item(key = "week") {
+            // Collapsed, the top of the list still shows behind the navigation bar.
+            val alpha by animateFloatAsState(if (expanded) 1f else 0f, label = "week")
+            Box(Modifier.alpha(alpha).then(if (expanded) Modifier else Modifier.clearAndSetSemantics {})) {
+                WeekStrip(selectedDate, recordsRevision, recordedDays, onDateChange)
+            }
+        }
         if (loaded && timeline.outliers.isNotEmpty()) {
             item(key = "outliers") {
                 OutlierCandidatesRow(timeline.outliers) { onExcludeOutliers(timeline.outliers) }
@@ -241,6 +267,7 @@ internal fun TimelineSheetContent(
                             onLabel = { onLabel(item.id, it) },
                             onClick = { onFocus(item.activity) },
                             onSelectPhotos = onSelectPhotos,
+                            onNamePlace = { item.activity.coordinate?.let { onNamePlace(PlaceHistoryTarget(it, placeLabels[item.id])) } },
                             onOpenHistory = { item.activity.coordinate?.let { onOpenHistory(PlaceHistoryTarget(it, placeLabels[item.id])) } },
                             onJoinStay = onJoinStay,
                             onNotStay = onNotStay,
@@ -309,6 +336,50 @@ private fun DayHeader(selectedDate: String, onDateChange: (String) -> Unit, onOp
         }
     }
 }
+
+/**
+ * The week around the selected day, with a dot under each day that has a
+ * record. Swiping sideways browses other weeks without leaving the day.
+ */
+@Composable
+private fun WeekStrip(
+    selectedDate: String,
+    recordsRevision: Long,
+    recordedDays: suspend (startInclusive: Long, endExclusive: Long) -> List<String>,
+    onDateChange: (String) -> Unit,
+) {
+    val today = dayKey(System.currentTimeMillis())
+    val pager = rememberPagerState(initialPage = weekIndex(selectedDate)) { weekIndex(today) + 1 }
+    LaunchedEffect(selectedDate) { pager.animateScrollToPage(weekIndex(selectedDate)) }
+    HorizontalPager(pager, Modifier.fillMaxWidth().padding(bottom = 4.dp), key = { it }) { page ->
+        val days = remember(page) { weekDays(page) }
+        val recorded by produceState(emptySet<String>(), page, recordsRevision, java.util.TimeZone.getDefault().id) {
+            value = recordedDays(parseDate(days.first()).timeInMillis, parseDate(shiftDay(days.last(), 1)).timeInMillis).toSet()
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            days.forEachIndexed { index, day ->
+                val selected = day == selectedDate
+                val future = day > today
+                val marked = day in recorded
+                val ink = if (selected) AppColors.onGreenContainer else if (future) AppColors.inkTertiary else AppColors.ink
+                Column(
+                    Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
+                        .background(if (selected) AppColors.greenContainer else Color.Transparent)
+                        .selectable(selected = selected, enabled = !future, role = Role.Button) { onDateChange(day) }
+                        .semantics(mergeDescendants = true) { contentDescription = formatDayTitle(day) + if (marked) "、記録あり" else "" }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(WEEKDAYS[index], style = MaterialTheme.typography.labelSmall, color = if (selected || future) ink else AppColors.inkSecondary, modifier = Modifier.clearAndSetSemantics {})
+                    Text(day.takeLast(2).trimStart('0'), style = MaterialTheme.typography.titleSmall.tabular, color = ink, modifier = Modifier.clearAndSetSemantics {})
+                    Box(Modifier.padding(top = 3.dp).size(5.dp).background(if (marked) AppColors.green else Color.Transparent, CircleShape))
+                }
+            }
+        }
+    }
+}
+
+private val WEEKDAYS = listOf("日", "月", "火", "水", "木", "金", "土")
 
 @Composable
 private fun DaySummaryRow(summary: DaySummary, loaded: Boolean) {
@@ -425,6 +496,7 @@ private fun StayRow(
     onLabel: (StayPlaceLabel) -> Unit,
     onClick: () -> Unit,
     onSelectPhotos: (List<LogEntry>) -> Unit,
+    onNamePlace: () -> Unit,
     onOpenHistory: () -> Unit,
     onJoinStay: (startedAt: Long, endedAt: Long) -> Unit,
     onNotStay: (startedAt: Long, endedAt: Long) -> Unit,
@@ -442,9 +514,17 @@ private fun StayRow(
             RowTitle(label?.primary ?: "滞在", activityDurationLabel(activity.durationMs))
             label?.address?.takeIf { it != label.primary }?.let { RowSubtitle(it) }
             sleep.forEach { SleepLine(it) }
-            if (activity.photos.isNotEmpty()) PhotoStrip(activity.photos, photos) { onSelectPhotos(activity.photos) }
+            if (activity.photos.isNotEmpty()) StayCover(activity.photos, photos) { onSelectPhotos(activity.photos) }
             if (selected) {
-                Row(Modifier.padding(top = 6.dp).offset(x = (-12).dp)) {
+                val unnamed = activity.coordinate?.let { NamedPlaces.at(it) == null } == true
+                if (unnamed) Row(Modifier.padding(top = 6.dp).offset(x = (-12).dp)) {
+                    TextButton(onClick = onNamePlace, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                        Icon(Icons.Outlined.Edit, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("名前を付ける")
+                    }
+                }
+                Row(Modifier.padding(top = if (unnamed) 0.dp else 6.dp).offset(x = (-12).dp)) {
                     TextButton(onClick = onOpenHistory, contentPadding = PaddingValues(horizontal = 12.dp)) {
                         Icon(Icons.Outlined.History, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -642,6 +722,48 @@ private fun SleepRow(session: SleepSession, isFirst: Boolean, isLast: Boolean) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
             RowTitle("睡眠", activityDurationLabel(session.durationMs))
         }
+    }
+}
+
+/** The entry whose image stands for a stay: the earliest photo, or the earliest video when there is no photo. */
+internal fun coverEntry(entries: List<LogEntry>): LogEntry? =
+    entries.filter { it.mediaType != MediaType.VIDEO }.minByOrNull { it.startedAt } ?: entries.minByOrNull { it.startedAt }
+
+/** Longest side asked for a stay's cover; the backed-up previews are no larger. */
+private const val COVER_REQUEST_PX = 640
+
+/**
+ * A stay's photos as one wide picture and their count. Without any image to
+ * show, the small tiles say what there is.
+ */
+@Composable
+private fun StayCover(entries: List<LogEntry>, photos: List<LibraryPhoto>, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    // A photo still in the library is ready without a download.
+    val cover = remember(entries, photos) { coverEntry(entries.filter { nearestLibraryPhoto(it, photos) != null }) ?: coverEntry(entries) } ?: return
+    val libraryPhoto = nearestLibraryPhoto(cover, photos)
+    var image by remember(cover.id, libraryPhoto?.id) { mutableStateOf<Bitmap?>(null) }
+    var missing by remember(cover.id, libraryPhoto?.id) { mutableStateOf(false) }
+    LaunchedEffect(cover.id, libraryPhoto) {
+        image = runCatching { loadPhotoThumbnail(context, cover, libraryPhoto, COVER_REQUEST_PX) }.getOrNull()
+        missing = image == null
+    }
+    if (missing) return PhotoStrip(entries, photos, onOpen)
+    val summary = mediaSummary(entries)
+    val count = entries.sumOf { it.photoCount }
+    Box(
+        Modifier.padding(top = 10.dp).widthIn(max = 320.dp).fillMaxWidth().aspectRatio(4f / 3f)
+            .clip(MaterialTheme.shapes.medium).background(AppColors.amberContainer).clickable(onClick = onOpen)
+            .clearAndSetSemantics { contentDescription = summary; role = Role.Button; onClick { onOpen(); true } },
+    ) {
+        image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (cover.mediaType == MediaType.VIDEO) Icon(Icons.Outlined.PlayCircle, null, tint = Color.White, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).size(32.dp))
+        if (count > 1) Text(
+            if (entries.any { it.mediaType == MediaType.VIDEO }) summary else "${count}枚",
+            style = MaterialTheme.typography.labelMedium.tabular,
+            color = Color.White,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -986,8 +1108,8 @@ private fun MergePlacesDialog(
 
 /** Names a place, renames it, or removes its name (an empty name). */
 @Composable
-private fun PlaceNameDialog(current: NamedPlace?, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var name by remember { mutableStateOf(current?.name.orEmpty()) }
+internal fun PlaceNameDialog(current: NamedPlace?, suggestion: String? = null, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(current?.name ?: suggestion.orEmpty()) }
     val trimmed = name.trim()
     AlertDialog(
         onDismissRequest = onDismiss,

@@ -85,11 +85,11 @@ $DRV wait-text '件の記録を読み込みました'
 $DRV wait-for '.timeline-list li'
 $DRV eval 'document.querySelector(".day-title strong").textContent'        # "10月13日（火）"
 $DRV eval 'document.querySelectorAll(".timeline-list li").length'           # 3
-$DRV count remo-timeline events                                             # 434
+$DRV count remo-timeline events                                             # 452
 $DRV screenshot "$E/10-13-timeline.png"
 ```
 
-Importing selects the latest date in the file, so the day switches without touching the picker. The expected timeline for that fixture is in `shared/fixtures/timeline/remo-timeline-2026-10-13.expected.json`: two stays around one movement, `滞在 2`, `3.1 km`. It matches the DOM above.
+Importing selects the latest date in the file, so the day switches without touching the picker. The expected timeline for that fixture is in `shared/fixtures/timeline/remo-timeline-2026-10-13.expected.json`: two stays around one movement, `滞在 2`, `3.3 km`. It matches the DOM above.
 
 ### Selectors worth keeping
 
@@ -99,6 +99,8 @@ Importing selects the latest date in the file, so the day switches without touch
 | JSON import input | `input[aria-label="JSONをインポート"]` (hidden `sr-only`, works with `upload`) |
 | Day/all toggle | `[aria-label="地図の表示"] [role="tab"]` with text `日ごと` / `すべて` |
 | Day picker | `.day-title input` (`[aria-label="日付を選択"]`), plus `前の日` / `次の日` / `今日` buttons |
+| Week strip | `.week-day` (`aria-label` ends with `、記録あり` when the day has records), `[aria-label="前の週"]` / `[aria-label="次の週"]` |
+| Stay cover photo | `.stay-cover` (opens the photo list); without a readable image the row falls back to `.photo-thumb` |
 | Day sheet / all-places sheet | `section[aria-label="この日の記録"]` / `section[aria-label="滞在した場所"]` |
 | Timeline rows | `.timeline-list li`, card `.row-card` (select button `.row-card-select`), focused actions `.row-card-actions button` |
 | Corrections section | `.day-corrections`, undo button text `取り消す` |
@@ -111,7 +113,7 @@ Importing selects the latest date in the file, so the day switches without touch
 
 - The settings screen itself has `role="dialog"`. When a dialog is stacked on it, take `[...document.querySelectorAll('[role="dialog"]')].at(-1)`.
 - `click-text` prefers the innermost match because a `.row-card` contains its action buttons' text; clicking the card would toggle focus instead of applying the action.
-- Row actions (`この場所の訪問履歴`, `前の滞在とつなげる`, `滞在ではない`) render only while the row is focused. Click `.row-card-select` first. `前の滞在とつなげる` appears only when an earlier stay exists that day.
+- Row actions (`名前を付ける` on an unnamed stay, `この場所の訪問履歴`, `前の滞在とつなげる`, `滞在ではない`) render only while the row is focused. Click `.row-card-select` first. `前の滞在とつなげる` appears only when an earlier stay exists that day.
 - Downloads are not captured. Prove export from the dialog's summary counts; add `Browser.setDownloadBehavior` to `drive.mjs` if you need the file itself.
 - Headless Chrome grants no geolocation, so recording stays off and the pill reads `記録を停止中`. Emulate coordinates with `Emulation.setGeolocationOverride` if a change needs live capture.
 - The stay index for `すべて` is computed in the background; wait for `.stay-place-row` rather than reading it immediately.

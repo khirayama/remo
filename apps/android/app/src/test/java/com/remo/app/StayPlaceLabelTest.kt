@@ -21,6 +21,13 @@ class StayPlaceLabelTest {
     }
 
     @Test
+    fun suggestsOnlyNamesTheAddressDoesNotRepeat() {
+        assertEquals("見本珈琲店", StayPlaceLabel("見本珈琲店", "千代田区丸の内1丁目9-1").suggestedName)
+        assertEquals(null, StayPlaceLabel("丸の内1丁目", "千代田区丸の内1丁目9-1").suggestedName)
+        assertEquals(null, StayPlaceLabel(null, "千代田区丸の内1丁目9-1").suggestedName)
+    }
+
+    @Test
     fun houseNumbersAreNotPlaceNames() {
         assertTrue(isHouseNumber("13"))
         assertTrue(isHouseNumber("１５−１３"))

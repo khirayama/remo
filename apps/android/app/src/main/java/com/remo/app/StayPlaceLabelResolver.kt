@@ -42,6 +42,12 @@ data class StayPlaceLabel(
     val address: String?,
 ) {
     val primary: String get() = placeName ?: address ?: "滞在ポイント"
+
+    /**
+     * A name to offer when the user names the place: a building or shop. The
+     * geocoder also answers with the street or town, which the address repeats.
+     */
+    val suggestedName: String? get() = placeName?.takeIf { address != null && !address.contains(it) }
 }
 
 /** The names the user gave to places, kept current by the home screen. */

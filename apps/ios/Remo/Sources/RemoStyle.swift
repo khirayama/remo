@@ -397,6 +397,8 @@ enum RemoFormat {
     static let dayTitle = formatter("M月d日（E）")
     static let date = formatter("yyyy年M月d日（E）")
     static let time = formatter("HH:mm")
+    static let weekday = formatter("E")
+    static let dayNumber = formatter("d")
     static let dayTime = formatter("M月d日（E） HH:mm")
     static let dateTime = formatter("yyyy年M月d日 HH:mm")
     static let backup = formatter("M月d日 HH:mm")

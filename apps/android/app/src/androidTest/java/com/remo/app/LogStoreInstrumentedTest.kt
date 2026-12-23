@@ -70,10 +70,14 @@ class LogStoreInstrumentedTest {
         val preferences = context.getSharedPreferences(prefs, 0)
         preferences.edit().putString("entries", "[{broken]").commit()
         val store = LogStore(context, db, prefs)
-        assertTrue(runCatching { store.reload() }.isFailure)
+        // Opening reports the failure instead of throwing; reading still fails.
+        store.reload()
+        assertFalse(store.storageAvailable)
+        assertTrue(runCatching { store.all() }.exceptionOrNull() is android.database.sqlite.SQLiteException)
         assertEquals("[{broken]", preferences.getString("entries", null))
         preferences.edit().putString("entries", "[{\"id\":\"recovered\",\"startedAt\":10}]").commit()
         store.reload()
+        assertTrue(store.storageAvailable)
         assertEquals("recovered", store.all().single().id)
         store.close()
     }
@@ -125,6 +129,8 @@ class LogStoreInstrumentedTest {
 
         assertEquals(listOf("a", "p"), store.entriesOfDay("2026-09-01").map(LogEntry::id))
         assertEquals(listOf("2026-09-01", "2026-09-02"), store.recordedDays())
+        assertEquals(listOf("2026-09-01"), store.recordedDays(parseDate("2026-09-01").timeInMillis, parseDate("2026-09-02").timeInMillis))
+        assertEquals(emptyList<String>(), store.recordedDays(parseDate("2026-08-23").timeInMillis, parseDate("2026-08-30").timeInMillis))
         assertEquals(RangeSummary(locationCount = 1, photoCount = 3), store.summarize(base, base + day))
         assertTrue(store.hasEntriesBetween(base, base + day))
         assertFalse(store.hasEntriesBetween(base + 2 * day, base + 3 * day))

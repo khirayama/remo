@@ -161,6 +161,13 @@ struct StayPlaceLabel: Equatable {
     let address: String?
 
     var primary: String { placeName ?? address ?? "滞在ポイント" }
+
+    /// A name to offer when the user names the place: a building or shop. The
+    /// geocoder also answers with the street or town, which the address repeats.
+    var suggestedName: String? {
+        guard let placeName, let address, !address.contains(placeName) else { return nil }
+        return placeName
+    }
 }
 
 /// Resolves place names through the device geocoder in Japanese, one request
@@ -370,6 +377,7 @@ private struct TrackerHomeView: View {
                 logs: dayRecords?.logs ?? [],
                 logsDate: dayRecords?.date,
                 logsRevision: logsRevision,
+                recordsRevision: store.revision,
                 timeRevision: timeRevision,
                 assetIndex: photoLibrary.assetIndex,
                 // Another day's sleep is not shown while the selected day is being read.

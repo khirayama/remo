@@ -14,3 +14,16 @@ export function dayRange(day: string): { from: number; to: number } {
   end.setDate(end.getDate() + 1);
   return { from: start.getTime(), to: end.getTime() };
 }
+
+/** [day] moved by whole calendar days. */
+export function shiftDay(day: string, days: number): string {
+  const date = new Date(`${day}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return dateKey(date);
+}
+
+/** The seven days of the Sunday-first week [day] is in. */
+export function weekDays(day: string): string[] {
+  const sunday = shiftDay(day, -new Date(`${day}T00:00:00`).getDay());
+  return Array.from({ length: 7 }, (_, index) => shiftDay(sunday, index));
+}

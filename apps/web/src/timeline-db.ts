@@ -268,12 +268,15 @@ export async function countEvents(storageId: string): Promise<number> {
     requestResult(transaction.objectStore(EVENTS).index(BY_TIME).count(IDBKeyRange.bound([storageId, -Infinity], [storageId, Infinity]))));
 }
 
-/** Every local day that has a record, oldest first. Reads one key per day. */
-export async function listRecordedDays(storageId: string): Promise<string[]> {
+/**
+ * Every local day that has a record, oldest first. Reads one key per day.
+ * [range] limits it to the records from `from` up to, not including, `to`.
+ */
+export async function listRecordedDays(storageId: string, range?: { from: number; to: number }): Promise<string[]> {
   return transact([EVENTS], "readonly", (transaction) => new Promise<string[]>((resolve, reject) => {
     const days: string[] = [];
     const walk = transaction.objectStore(EVENTS).index(BY_TIME)
-      .openKeyCursor(IDBKeyRange.bound([storageId, -Infinity], [storageId, Infinity]));
+      .openKeyCursor(IDBKeyRange.bound([storageId, range?.from ?? -Infinity], [storageId, range?.to ?? Infinity], false, range !== undefined));
     walk.onerror = () => reject(walk.error ?? new Error("Could not list recorded days"));
     walk.onsuccess = () => {
       const cursor = walk.result;
@@ -286,6 +289,7 @@ export async function listRecordedDays(storageId: string): Promise<string[]> {
       days.push(day);
       const next = new Date(`${day}T00:00:00`);
       next.setDate(next.getDate() + 1);
+      // Continuing past the end of the range is not an error: the cursor just ends.
       cursor.continue([storageId, next.getTime()]);
     };
   }));

@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-- 日付の切り替え: 日付タイトル（カレンダー）、`前の日` / `次の日` / `今日`
+- 日付の切り替え: 日付タイトル（カレンダー）、`前の日` / `次の日` / `今日`、週の帯（`.week-day`、記録のある日に印）
 - 地図: その日の位置サンプルを結ぶ線、滞在の円、現在地。行を選ぶとその範囲へフォーカス
 - タイムライン: 時刻順の滞在・移動・写真/動画グループ・睡眠（ログイン中にクラウドから読む）
 - 日サマリー: 移動距離、滞在数、写真/動画数、睡眠時間
@@ -30,10 +30,10 @@ $D wait-text '件の記録を読み込みました'
 ```bash
 $D eval 'document.querySelector(".day-title strong").textContent'        # "10月13日（火）"
 $D eval 'document.querySelectorAll(".timeline-list li").length'          # 3
-$D eval 'document.querySelector(".day-summary").innerText'               # "3.1 km\n滞在 2"
+$D eval 'document.querySelector(".day-summary").innerText'               # "3.3 km\n滞在 2"
 $D eval '[...document.querySelectorAll(".timeline-list li .row-title strong")].map(e => e.textContent)'
 # ["滞在","移動","滞在"]
-$D count remo-timeline events                                            # 434
+$D count remo-timeline events                                            # 452
 $D screenshot .verification/evidence/<run>/day-timeline.png
 ```
 

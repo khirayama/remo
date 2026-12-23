@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LifeEvent } from "./life-log";
 import { buildTimelineSnapshot } from "./timeline-map";
-import { buildSheetItems, daySummary, sleepStartedBefore } from "./timeline-sheet";
+import { buildSheetItems, coverEntry, daySummary, sleepStartedBefore } from "./timeline-sheet";
 
 function photo(id: string, at: Date): LifeEvent {
   return { id, startedAt: at.toISOString(), latitude: 35.68, longitude: 139.76, photoCount: 1, source: "photo", updatedAt: at.toISOString() };
@@ -45,5 +45,20 @@ describe("sleepStartedBefore", () => {
   it("is true for a sleep that began the previous day", () => {
     expect(sleepStartedBefore(sleep("s", local(23, 10, -1), local(7, 5)), "2026-09-10")).toBe(true);
     expect(sleepStartedBefore(sleep("n", local(13), local(14)), "2026-09-10")).toBe(false);
+  });
+});
+
+describe("coverEntry", () => {
+  const video = (id: string, at: Date): LifeEvent => ({ ...photo(id, at), mediaType: "video" });
+
+  it("takes the earliest photo, even when a video is earlier", () => {
+    const entries = [photo("late", local(12)), video("video", local(9)), photo("early", local(10))];
+    expect(coverEntry(entries, () => true)?.id).toBe("early");
+  });
+
+  it("falls back to a video, and skips entries without an image", () => {
+    const entries = [photo("missing", local(9)), video("video", local(10))];
+    expect(coverEntry(entries, (entry) => entry.id !== "missing")?.id).toBe("video");
+    expect(coverEntry(entries, () => false)).toBeUndefined();
   });
 });

@@ -51,3 +51,13 @@ export function daySummary(timeline: TimelineRenderSnapshot, sleep: SleepSession
 export function sleepStartedBefore(session: SleepSession, day: string): boolean {
   return dateKey(session.startedAt) < day;
 }
+
+/**
+ * The entry whose image stands for a stay: the earliest photo, or the earliest
+ * video when there is no photo. Entries without an image are passed over;
+ * undefined when none has one.
+ */
+export function coverEntry(entries: LifeEvent[], hasImage: (entry: LifeEvent) => boolean): LifeEvent | undefined {
+  const withImage = entries.filter(hasImage).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  return withImage.find((entry) => entry.mediaType !== "video") ?? withImage[0];
+}

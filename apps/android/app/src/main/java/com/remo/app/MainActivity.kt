@@ -85,6 +85,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.android.gms.maps.model.LatLng
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -148,6 +149,8 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var selectedPhotos by remember { mutableStateOf<List<LogEntry>?>(null) }
     var mapFocusTarget by remember { mutableStateOf<TimelineMapFocus?>(null) }
     var historyTarget by remember { mutableStateOf<PlaceHistoryTarget?>(null) }
+    /** The unnamed stay being named from its row. */
+    var namingTarget by remember { mutableStateOf<PlaceHistoryTarget?>(null) }
     var homeMode by rememberSaveable { mutableStateOf(HomeMode.DAY) }
     var placePeriod by rememberSaveable { mutableStateOf(PlacePeriod.ALL) }
     var selectedPlaceId by remember { mutableStateOf<String?>(null) }
@@ -642,6 +645,22 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         selectedLog = updated
         launchStoreWrite { store.upsert(updated); sync() }
     }
+    /** Names the place at [coordinate], renames [current], or removes its name (an empty name). */
+    fun renamePlace(coordinate: LatLng, current: NamedPlace?, name: String) {
+        launchStoreWrite {
+            store.putPlace(NamedPlace(
+                id = current?.id ?: java.util.UUID.randomUUID().toString(),
+                name = name,
+                latitude = current?.latitude ?: coordinate.latitude,
+                longitude = current?.longitude ?: coordinate.longitude,
+                deleted = name.isEmpty(),
+                radiusMeters = current?.radiusMeters,
+                anchors = current?.anchors.orEmpty(),
+                mergedInto = current?.mergedInto,
+            ))
+            sync(force = true)
+        }
+    }
     fun openExportDialog() {
         exportStartDate = selectedDate
         exportEndDate = selectedDate
@@ -714,6 +733,9 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                 onDateChange = { selectedDate = it; mapFocusTarget = null },
                 onFocus = { activity -> mapFocusTarget = if (mapFocusTarget?.activityId == activity.id) null else timelineMapFocus(activity) },
                 onSelectPhotos = { selectedPhotos = it },
+                recordsRevision = store.revision,
+                recordedDays = { from, to -> ignoringDatabaseError(emptyList()) { store.recordedDays(from, to) } },
+                onNamePlace = { namingTarget = it },
                 onOpenHistory = { historyTarget = it },
                 onJoinStay = { startedAt, endedAt -> addCorrection(TimelineCorrectionKind.JOIN_STAY, startedAt, endedAt) },
                 onNotStay = { startedAt, endedAt -> addCorrection(TimelineCorrectionKind.NOT_STAY, startedAt, endedAt) },
@@ -727,6 +749,12 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         }
     }
 
+    namingTarget?.let { target ->
+        PlaceNameDialog(current = null, suggestion = target.label?.suggestedName, onDismiss = { namingTarget = null }) { name ->
+            namingTarget = null
+            renamePlace(target.coordinate, null, name)
+        }
+    }
     historyTarget?.let { target ->
         // Read from the stay index once it is ready, so the history matches the all-places map.
         val history by produceState<StayVisitHistory?>(null, target, stayIndex.stays, NamedPlaces.places) {
@@ -738,21 +766,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             history, target,
             allPlaces = allPlaces,
             onDismiss = { historyTarget = null },
-            onRename = { current, name ->
-                launchStoreWrite {
-                    store.putPlace(NamedPlace(
-                        id = current?.id ?: java.util.UUID.randomUUID().toString(),
-                        name = name,
-                        latitude = current?.latitude ?: target.coordinate.latitude,
-                        longitude = current?.longitude ?: target.coordinate.longitude,
-                        deleted = name.isEmpty(),
-                        radiusMeters = current?.radiusMeters,
-                        anchors = current?.anchors.orEmpty(),
-                        mergedInto = current?.mergedInto,
-                    ))
-                    sync(force = true)
-                }
-            },
+            onRename = { current, name -> renamePlace(target.coordinate, current, name) },
             onUpdatePlace = ::savePlace,
             onMergePlaces = ::mergePlace,
         ) { day ->
@@ -912,6 +926,9 @@ private fun TimelineHome(
     onDateChange: (String) -> Unit,
     onFocus: (TimelineActivity) -> Unit,
     onSelectPhotos: (List<LogEntry>) -> Unit,
+    recordsRevision: Long,
+    recordedDays: suspend (startInclusive: Long, endExclusive: Long) -> List<String>,
+    onNamePlace: (PlaceHistoryTarget) -> Unit,
     onOpenHistory: (PlaceHistoryTarget) -> Unit,
     onJoinStay: (startedAt: Long, endedAt: Long) -> Unit,
     onNotStay: (startedAt: Long, endedAt: Long) -> Unit,
@@ -988,6 +1005,10 @@ private fun TimelineHome(
                         onDateChange = onDateChange,
                         onFocus = onFocus,
                         onSelectPhotos = onSelectPhotos,
+                        expanded = expanded,
+                        recordsRevision = recordsRevision,
+                        recordedDays = recordedDays,
+                        onNamePlace = onNamePlace,
                         onOpenHistory = onOpenHistory,
                         onJoinStay = onJoinStay,
                         onNotStay = onNotStay,
