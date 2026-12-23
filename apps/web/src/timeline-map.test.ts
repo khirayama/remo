@@ -389,11 +389,11 @@ describe("map timeline", () => {
     expect(correctedIds.length).toBeGreaterThan(5);
     expect(correctedIds.length).toBeLessThan(50);
     expect(correctedIds).toEqual(expect.arrayContaining([
-      "sample-0411",
-      "sample-1319",
-      "sample-0317",
-      "sample-1435",
-      "sample-0659",
+      "2026-09-01-0032",
+      "2026-09-01-0085",
+      "2026-09-01-0100",
+      "2026-09-01-0113",
+      "2026-09-01-0219",
     ]));
   });
 

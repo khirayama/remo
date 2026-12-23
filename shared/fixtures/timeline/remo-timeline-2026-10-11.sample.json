@@ -1,0 +1,3290 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-10-11T15:00:00.000Z",
+  "range": {
+    "from": "2026-10-11",
+    "to": "2026-10-11"
+  },
+  "events": [
+    {
+      "id": "2026-10-11-0001",
+      "startedAt": "2026-10-11T03:30:00.000Z",
+      "latitude": 35.681188,
+      "longitude": 139.767151,
+      "accuracyMeters": 34,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:30:00.000Z"
+    },
+    {
+      "id": "2026-10-11-0002",
+      "startedAt": "2026-10-11T03:31:00.096Z",
+      "latitude": 35.681191,
+      "longitude": 139.767189,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:31:00.096Z"
+    },
+    {
+      "id": "2026-10-11-0003",
+      "startedAt": "2026-10-11T03:32:00.163Z",
+      "latitude": 35.681167,
+      "longitude": 139.767148,
+      "accuracyMeters": 23,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:32:00.163Z"
+    },
+    {
+      "id": "2026-10-11-0004",
+      "startedAt": "2026-10-11T03:33:00.298Z",
+      "latitude": 35.681189,
+      "longitude": 139.767164,
+      "accuracyMeters": 15,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:33:00.298Z"
+    },
+    {
+      "id": "2026-10-11-0005",
+      "startedAt": "2026-10-11T03:34:00.807Z",
+      "latitude": 35.681201,
+      "longitude": 139.767197,
+      "accuracyMeters": 27,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:34:00.807Z"
+    },
+    {
+      "id": "2026-10-11-0006",
+      "startedAt": "2026-10-11T03:35:00.633Z",
+      "latitude": 35.681197,
+      "longitude": 139.767147,
+      "accuracyMeters": 16,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:35:00.633Z"
+    },
+    {
+      "id": "2026-10-11-0007",
+      "startedAt": "2026-10-11T03:36:00.546Z",
+      "latitude": 35.681153,
+      "longitude": 139.767088,
+      "accuracyMeters": 25,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:36:00.546Z"
+    },
+    {
+      "id": "2026-10-11-0008",
+      "startedAt": "2026-10-11T03:37:00.761Z",
+      "latitude": 35.681821,
+      "longitude": 139.766576,
+      "accuracyMeters": 82,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:37:00.761Z"
+    },
+    {
+      "id": "2026-10-11-0009",
+      "startedAt": "2026-10-11T03:38:00.865Z",
+      "latitude": 35.68127,
+      "longitude": 139.767106,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:38:00.865Z"
+    },
+    {
+      "id": "2026-10-11-0010",
+      "startedAt": "2026-10-11T03:39:00.790Z",
+      "latitude": 35.681262,
+      "longitude": 139.767024,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:39:00.790Z"
+    },
+    {
+      "id": "2026-10-11-0011",
+      "startedAt": "2026-10-11T03:40:00.822Z",
+      "latitude": 35.681194,
+      "longitude": 139.76708,
+      "accuracyMeters": 31,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:40:00.822Z"
+    },
+    {
+      "id": "2026-10-11-0012",
+      "startedAt": "2026-10-11T03:41:00.416Z",
+      "latitude": 35.681208,
+      "longitude": 139.767087,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:41:00.416Z"
+    },
+    {
+      "id": "2026-10-11-0013",
+      "startedAt": "2026-10-11T03:42:00.366Z",
+      "latitude": 35.681222,
+      "longitude": 139.767116,
+      "accuracyMeters": 14,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:42:00.366Z"
+    },
+    {
+      "id": "2026-10-11-0026",
+      "startedAt": "2026-10-11T03:43:00.000Z",
+      "latitude": 35.6812,
+      "longitude": 139.7671,
+      "originalLatitude": 35.6812,
+      "originalLongitude": 139.7671,
+      "locationSource": "exif",
+      "photoLocationAutoPlacementDisabled": false,
+      "mediaType": "photo",
+      "photoCount": 3,
+      "source": "photo",
+      "updatedAt": "2026-10-11T03:43:00.000Z"
+    },
+    {
+      "id": "2026-10-11-0014",
+      "startedAt": "2026-10-11T03:43:00.519Z",
+      "latitude": 35.680671,
+      "longitude": 139.766572,
+      "accuracyMeters": 83,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:43:00.519Z"
+    },
+    {
+      "id": "2026-10-11-0015",
+      "startedAt": "2026-10-11T03:44:00.556Z",
+      "latitude": 35.681251,
+      "longitude": 139.767152,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:44:00.556Z"
+    },
+    {
+      "id": "2026-10-11-0016",
+      "startedAt": "2026-10-11T03:45:00.087Z",
+      "latitude": 35.681253,
+      "longitude": 139.767131,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:45:00.087Z"
+    },
+    {
+      "id": "2026-10-11-0017",
+      "startedAt": "2026-10-11T03:46:00.113Z",
+      "latitude": 35.681272,
+      "longitude": 139.76707,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:46:00.113Z"
+    },
+    {
+      "id": "2026-10-11-0018",
+      "startedAt": "2026-10-11T03:46:59.762Z",
+      "latitude": 35.681249,
+      "longitude": 139.767143,
+      "accuracyMeters": 25,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:46:59.762Z"
+    },
+    {
+      "id": "2026-10-11-0019",
+      "startedAt": "2026-10-11T03:48:00.253Z",
+      "latitude": 35.67973,
+      "longitude": 139.767323,
+      "accuracyMeters": 222,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:48:00.253Z"
+    },
+    {
+      "id": "2026-10-11-0020",
+      "startedAt": "2026-10-11T03:48:59.798Z",
+      "latitude": 35.680999,
+      "longitude": 139.76682,
+      "accuracyMeters": 67,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:48:59.798Z"
+    },
+    {
+      "id": "2026-10-11-0021",
+      "startedAt": "2026-10-11T03:49:59.989Z",
+      "latitude": 35.681243,
+      "longitude": 139.767119,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:49:59.989Z"
+    },
+    {
+      "id": "2026-10-11-0022",
+      "startedAt": "2026-10-11T03:51:00.086Z",
+      "latitude": 35.681256,
+      "longitude": 139.767058,
+      "accuracyMeters": 27,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:51:00.086Z"
+    },
+    {
+      "id": "2026-10-11-0023",
+      "startedAt": "2026-10-11T03:52:00.091Z",
+      "latitude": 35.68128,
+      "longitude": 139.767099,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:52:00.091Z"
+    },
+    {
+      "id": "2026-10-11-0024",
+      "startedAt": "2026-10-11T03:52:59.905Z",
+      "latitude": 35.681257,
+      "longitude": 139.767133,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:52:59.905Z"
+    },
+    {
+      "id": "2026-10-11-0025",
+      "startedAt": "2026-10-11T03:54:00.579Z",
+      "latitude": 35.681276,
+      "longitude": 139.767124,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:54:00.579Z"
+    },
+    {
+      "id": "2026-10-11-0027",
+      "startedAt": "2026-10-11T03:55:00.000Z",
+      "latitude": 35.681266,
+      "longitude": 139.767138,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:55:00.000Z"
+    },
+    {
+      "id": "2026-10-11-0028",
+      "startedAt": "2026-10-11T03:55:09.731Z",
+      "latitude": 35.681326,
+      "longitude": 139.767002,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:55:09.731Z"
+    },
+    {
+      "id": "2026-10-11-0029",
+      "startedAt": "2026-10-11T03:55:19.515Z",
+      "latitude": 35.68138,
+      "longitude": 139.766896,
+      "accuracyMeters": 25,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:55:19.515Z"
+    },
+    {
+      "id": "2026-10-11-0030",
+      "startedAt": "2026-10-11T03:55:29.648Z",
+      "latitude": 35.681474,
+      "longitude": 139.766792,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:55:29.648Z"
+    },
+    {
+      "id": "2026-10-11-0031",
+      "startedAt": "2026-10-11T03:55:39.466Z",
+      "latitude": 35.681511,
+      "longitude": 139.766686,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:55:39.466Z"
+    },
+    {
+      "id": "2026-10-11-0032",
+      "startedAt": "2026-10-11T03:55:49.110Z",
+      "latitude": 35.681629,
+      "longitude": 139.766586,
+      "accuracyMeters": 24,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:55:49.110Z"
+    },
+    {
+      "id": "2026-10-11-0033",
+      "startedAt": "2026-10-11T03:55:59.503Z",
+      "latitude": 35.681673,
+      "longitude": 139.766426,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:55:59.503Z"
+    },
+    {
+      "id": "2026-10-11-0034",
+      "startedAt": "2026-10-11T03:56:09.516Z",
+      "latitude": 35.681763,
+      "longitude": 139.766359,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:56:09.516Z"
+    },
+    {
+      "id": "2026-10-11-0035",
+      "startedAt": "2026-10-11T03:56:20.064Z",
+      "latitude": 35.68183,
+      "longitude": 139.766271,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:56:20.064Z"
+    },
+    {
+      "id": "2026-10-11-0036",
+      "startedAt": "2026-10-11T03:56:30.182Z",
+      "latitude": 35.681875,
+      "longitude": 139.766158,
+      "accuracyMeters": 21,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:56:30.182Z"
+    },
+    {
+      "id": "2026-10-11-0037",
+      "startedAt": "2026-10-11T03:56:40.681Z",
+      "latitude": 35.681974,
+      "longitude": 139.766081,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:56:40.681Z"
+    },
+    {
+      "id": "2026-10-11-0038",
+      "startedAt": "2026-10-11T03:56:50.668Z",
+      "latitude": 35.682037,
+      "longitude": 139.765996,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:56:50.668Z"
+    },
+    {
+      "id": "2026-10-11-0039",
+      "startedAt": "2026-10-11T03:57:00.677Z",
+      "latitude": 35.681868,
+      "longitude": 139.76478,
+      "accuracyMeters": 199,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:57:00.677Z"
+    },
+    {
+      "id": "2026-10-11-0040",
+      "startedAt": "2026-10-11T03:57:10.224Z",
+      "latitude": 35.682207,
+      "longitude": 139.765847,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:57:10.224Z"
+    },
+    {
+      "id": "2026-10-11-0041",
+      "startedAt": "2026-10-11T03:57:20.045Z",
+      "latitude": 35.682285,
+      "longitude": 139.765712,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:57:20.045Z"
+    },
+    {
+      "id": "2026-10-11-0042",
+      "startedAt": "2026-10-11T03:57:29.909Z",
+      "latitude": 35.682415,
+      "longitude": 139.765585,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:57:29.909Z"
+    },
+    {
+      "id": "2026-10-11-0043",
+      "startedAt": "2026-10-11T03:57:45.187Z",
+      "latitude": 35.682358,
+      "longitude": 139.765557,
+      "accuracyMeters": 37,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:57:45.187Z"
+    },
+    {
+      "id": "2026-10-11-0044",
+      "startedAt": "2026-10-11T03:57:59.950Z",
+      "latitude": 35.682306,
+      "longitude": 139.765531,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:57:59.950Z"
+    },
+    {
+      "id": "2026-10-11-0045",
+      "startedAt": "2026-10-11T03:58:14.607Z",
+      "latitude": 35.682941,
+      "longitude": 139.764857,
+      "accuracyMeters": 84,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:58:14.607Z"
+    },
+    {
+      "id": "2026-10-11-0046",
+      "startedAt": "2026-10-11T03:58:29.252Z",
+      "latitude": 35.682344,
+      "longitude": 139.765578,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:58:29.252Z"
+    },
+    {
+      "id": "2026-10-11-0047",
+      "startedAt": "2026-10-11T03:58:44.351Z",
+      "latitude": 35.682337,
+      "longitude": 139.765583,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:58:44.351Z"
+    },
+    {
+      "id": "2026-10-11-0048",
+      "startedAt": "2026-10-11T03:58:59.542Z",
+      "latitude": 35.682369,
+      "longitude": 139.76553,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:58:59.542Z"
+    },
+    {
+      "id": "2026-10-11-0049",
+      "startedAt": "2026-10-11T03:59:14.707Z",
+      "latitude": 35.682308,
+      "longitude": 139.76552,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:59:14.707Z"
+    },
+    {
+      "id": "2026-10-11-0050",
+      "startedAt": "2026-10-11T03:59:29.965Z",
+      "latitude": 35.682357,
+      "longitude": 139.765516,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:59:29.965Z"
+    },
+    {
+      "id": "2026-10-11-0051",
+      "startedAt": "2026-10-11T03:59:45.666Z",
+      "latitude": 35.682321,
+      "longitude": 139.765493,
+      "accuracyMeters": 19,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T03:59:45.666Z"
+    },
+    {
+      "id": "2026-10-11-0052",
+      "startedAt": "2026-10-11T04:00:00.388Z",
+      "latitude": 35.682372,
+      "longitude": 139.765506,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:00:00.388Z"
+    },
+    {
+      "id": "2026-10-11-0053",
+      "startedAt": "2026-10-11T04:00:14.984Z",
+      "latitude": 35.682349,
+      "longitude": 139.765507,
+      "accuracyMeters": 32,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:00:14.984Z"
+    },
+    {
+      "id": "2026-10-11-0054",
+      "startedAt": "2026-10-11T04:00:29.530Z",
+      "latitude": 35.682373,
+      "longitude": 139.765562,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:00:29.530Z"
+    },
+    {
+      "id": "2026-10-11-0055",
+      "startedAt": "2026-10-11T04:00:44.594Z",
+      "latitude": 35.682376,
+      "longitude": 139.765538,
+      "accuracyMeters": 24,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:00:44.594Z"
+    },
+    {
+      "id": "2026-10-11-0056",
+      "startedAt": "2026-10-11T04:00:59.666Z",
+      "latitude": 35.681743,
+      "longitude": 139.764883,
+      "accuracyMeters": 144,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:00:59.666Z"
+    },
+    {
+      "id": "2026-10-11-0057",
+      "startedAt": "2026-10-11T04:01:15.070Z",
+      "latitude": 35.682339,
+      "longitude": 139.765588,
+      "accuracyMeters": 18,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:01:15.070Z"
+    },
+    {
+      "id": "2026-10-11-0058",
+      "startedAt": "2026-10-11T04:01:30.194Z",
+      "latitude": 35.682328,
+      "longitude": 139.765596,
+      "accuracyMeters": 28,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:01:30.194Z"
+    },
+    {
+      "id": "2026-10-11-0059",
+      "startedAt": "2026-10-11T04:01:45.470Z",
+      "latitude": 35.682341,
+      "longitude": 139.76557,
+      "accuracyMeters": 40,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:01:45.470Z"
+    },
+    {
+      "id": "2026-10-11-0060",
+      "startedAt": "2026-10-11T04:02:01.232Z",
+      "latitude": 35.682349,
+      "longitude": 139.765585,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:02:01.232Z"
+    },
+    {
+      "id": "2026-10-11-0061",
+      "startedAt": "2026-10-11T04:02:16.169Z",
+      "latitude": 35.68234,
+      "longitude": 139.765575,
+      "accuracyMeters": 22,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:02:16.169Z"
+    },
+    {
+      "id": "2026-10-11-0094",
+      "startedAt": "2026-10-11T04:02:29.909Z",
+      "latitude": 35.682368,
+      "longitude": 139.765552,
+      "originalLatitude": 35.682368,
+      "originalLongitude": 139.765552,
+      "locationSource": "exif",
+      "photoLocationAutoPlacementDisabled": false,
+      "mediaType": "photo",
+      "photoCount": 5,
+      "source": "photo",
+      "updatedAt": "2026-10-11T04:02:29.909Z"
+    },
+    {
+      "id": "2026-10-11-0062",
+      "startedAt": "2026-10-11T04:02:31.145Z",
+      "latitude": 35.68232,
+      "longitude": 139.765578,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:02:31.145Z"
+    },
+    {
+      "id": "2026-10-11-0063",
+      "startedAt": "2026-10-11T04:02:46.081Z",
+      "latitude": 35.6823,
+      "longitude": 139.765577,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:02:46.081Z"
+    },
+    {
+      "id": "2026-10-11-0064",
+      "startedAt": "2026-10-11T04:03:01.399Z",
+      "latitude": 35.682311,
+      "longitude": 139.765574,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:03:01.399Z"
+    },
+    {
+      "id": "2026-10-11-0065",
+      "startedAt": "2026-10-11T04:03:16.026Z",
+      "latitude": 35.682329,
+      "longitude": 139.765564,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:03:16.026Z"
+    },
+    {
+      "id": "2026-10-11-0066",
+      "startedAt": "2026-10-11T04:03:31.048Z",
+      "latitude": 35.682296,
+      "longitude": 139.76561,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:03:31.048Z"
+    },
+    {
+      "id": "2026-10-11-0067",
+      "startedAt": "2026-10-11T04:03:46.150Z",
+      "latitude": 35.682342,
+      "longitude": 139.765592,
+      "accuracyMeters": 37,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:03:46.150Z"
+    },
+    {
+      "id": "2026-10-11-0068",
+      "startedAt": "2026-10-11T04:04:00.778Z",
+      "latitude": 35.682319,
+      "longitude": 139.765573,
+      "accuracyMeters": 39,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:04:00.778Z"
+    },
+    {
+      "id": "2026-10-11-0069",
+      "startedAt": "2026-10-11T04:04:15.703Z",
+      "latitude": 35.682335,
+      "longitude": 139.76557,
+      "accuracyMeters": 23,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:04:15.703Z"
+    },
+    {
+      "id": "2026-10-11-0070",
+      "startedAt": "2026-10-11T04:04:30.136Z",
+      "latitude": 35.682307,
+      "longitude": 139.765605,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:04:30.136Z"
+    },
+    {
+      "id": "2026-10-11-0071",
+      "startedAt": "2026-10-11T04:04:44.640Z",
+      "latitude": 35.682389,
+      "longitude": 139.765574,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:04:44.640Z"
+    },
+    {
+      "id": "2026-10-11-0072",
+      "startedAt": "2026-10-11T04:04:59.628Z",
+      "latitude": 35.682384,
+      "longitude": 139.765566,
+      "accuracyMeters": 36,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:04:59.628Z"
+    },
+    {
+      "id": "2026-10-11-0073",
+      "startedAt": "2026-10-11T04:05:15.056Z",
+      "latitude": 35.682364,
+      "longitude": 139.765606,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:05:15.056Z"
+    },
+    {
+      "id": "2026-10-11-0074",
+      "startedAt": "2026-10-11T04:05:29.993Z",
+      "latitude": 35.682411,
+      "longitude": 139.765584,
+      "accuracyMeters": 11,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:05:29.993Z"
+    },
+    {
+      "id": "2026-10-11-0075",
+      "startedAt": "2026-10-11T04:05:45.412Z",
+      "latitude": 35.682365,
+      "longitude": 139.765559,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:05:45.412Z"
+    },
+    {
+      "id": "2026-10-11-0076",
+      "startedAt": "2026-10-11T04:06:00.668Z",
+      "latitude": 35.682356,
+      "longitude": 139.765553,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:06:00.668Z"
+    },
+    {
+      "id": "2026-10-11-0077",
+      "startedAt": "2026-10-11T04:06:15.227Z",
+      "latitude": 35.682366,
+      "longitude": 139.765595,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:06:15.227Z"
+    },
+    {
+      "id": "2026-10-11-0095",
+      "startedAt": "2026-10-11T04:06:29.909Z",
+      "latitude": 35.682368,
+      "longitude": 139.765552,
+      "originalLatitude": 35.682368,
+      "originalLongitude": 139.765552,
+      "locationSource": "exif",
+      "photoLocationAutoPlacementDisabled": false,
+      "mediaType": "video",
+      "photoCount": 2,
+      "source": "photo",
+      "updatedAt": "2026-10-11T04:06:29.909Z"
+    },
+    {
+      "id": "2026-10-11-0078",
+      "startedAt": "2026-10-11T04:06:30.235Z",
+      "latitude": 35.682384,
+      "longitude": 139.765554,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:06:30.235Z"
+    },
+    {
+      "id": "2026-10-11-0079",
+      "startedAt": "2026-10-11T04:06:45.326Z",
+      "latitude": 35.681886,
+      "longitude": 139.765977,
+      "accuracyMeters": 86,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:06:45.326Z"
+    },
+    {
+      "id": "2026-10-11-0080",
+      "startedAt": "2026-10-11T04:07:00.599Z",
+      "latitude": 35.682359,
+      "longitude": 139.765575,
+      "accuracyMeters": 11,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:07:00.599Z"
+    },
+    {
+      "id": "2026-10-11-0081",
+      "startedAt": "2026-10-11T04:07:15.766Z",
+      "latitude": 35.682357,
+      "longitude": 139.765569,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:07:15.766Z"
+    },
+    {
+      "id": "2026-10-11-0082",
+      "startedAt": "2026-10-11T04:07:31.332Z",
+      "latitude": 35.682383,
+      "longitude": 139.765576,
+      "accuracyMeters": 22,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:07:31.332Z"
+    },
+    {
+      "id": "2026-10-11-0083",
+      "startedAt": "2026-10-11T04:07:45.978Z",
+      "latitude": 35.68238,
+      "longitude": 139.765526,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:07:45.978Z"
+    },
+    {
+      "id": "2026-10-11-0084",
+      "startedAt": "2026-10-11T04:08:00.844Z",
+      "latitude": 35.682374,
+      "longitude": 139.765532,
+      "accuracyMeters": 15,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:08:00.844Z"
+    },
+    {
+      "id": "2026-10-11-0085",
+      "startedAt": "2026-10-11T04:08:16.145Z",
+      "latitude": 35.682357,
+      "longitude": 139.765539,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:08:16.145Z"
+    },
+    {
+      "id": "2026-10-11-0086",
+      "startedAt": "2026-10-11T04:08:30.985Z",
+      "latitude": 35.682354,
+      "longitude": 139.765526,
+      "accuracyMeters": 32,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:08:30.985Z"
+    },
+    {
+      "id": "2026-10-11-0087",
+      "startedAt": "2026-10-11T04:08:45.837Z",
+      "latitude": 35.682345,
+      "longitude": 139.765561,
+      "accuracyMeters": 20,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:08:45.837Z"
+    },
+    {
+      "id": "2026-10-11-0088",
+      "startedAt": "2026-10-11T04:09:00.431Z",
+      "latitude": 35.682348,
+      "longitude": 139.765549,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:09:00.431Z"
+    },
+    {
+      "id": "2026-10-11-0089",
+      "startedAt": "2026-10-11T04:09:15.164Z",
+      "latitude": 35.682328,
+      "longitude": 139.765572,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:09:15.164Z"
+    },
+    {
+      "id": "2026-10-11-0090",
+      "startedAt": "2026-10-11T04:09:29.945Z",
+      "latitude": 35.682377,
+      "longitude": 139.765568,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:09:29.945Z"
+    },
+    {
+      "id": "2026-10-11-0091",
+      "startedAt": "2026-10-11T04:09:44.465Z",
+      "latitude": 35.682364,
+      "longitude": 139.76557,
+      "accuracyMeters": 28,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:09:44.465Z"
+    },
+    {
+      "id": "2026-10-11-0092",
+      "startedAt": "2026-10-11T04:09:59.368Z",
+      "latitude": 35.682358,
+      "longitude": 139.76557,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:09:59.368Z"
+    },
+    {
+      "id": "2026-10-11-0093",
+      "startedAt": "2026-10-11T04:10:14.384Z",
+      "latitude": 35.68233,
+      "longitude": 139.76557,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:10:14.384Z"
+    },
+    {
+      "id": "2026-10-11-0096",
+      "startedAt": "2026-10-11T04:10:29.909Z",
+      "latitude": 35.682305,
+      "longitude": 139.765551,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:10:29.909Z"
+    },
+    {
+      "id": "2026-10-11-0097",
+      "startedAt": "2026-10-11T04:10:40.052Z",
+      "latitude": 35.682417,
+      "longitude": 139.765654,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:10:40.052Z"
+    },
+    {
+      "id": "2026-10-11-0098",
+      "startedAt": "2026-10-11T04:10:49.650Z",
+      "latitude": 35.682563,
+      "longitude": 139.765703,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:10:49.650Z"
+    },
+    {
+      "id": "2026-10-11-0099",
+      "startedAt": "2026-10-11T04:10:59.906Z",
+      "latitude": 35.682679,
+      "longitude": 139.765812,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:10:59.906Z"
+    },
+    {
+      "id": "2026-10-11-0100",
+      "startedAt": "2026-10-11T04:11:10.148Z",
+      "latitude": 35.682668,
+      "longitude": 139.766293,
+      "accuracyMeters": 116,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:11:10.148Z"
+    },
+    {
+      "id": "2026-10-11-0101",
+      "startedAt": "2026-10-11T04:11:19.448Z",
+      "latitude": 35.682871,
+      "longitude": 139.765918,
+      "accuracyMeters": 36,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:11:19.448Z"
+    },
+    {
+      "id": "2026-10-11-0102",
+      "startedAt": "2026-10-11T04:11:29.494Z",
+      "latitude": 35.682946,
+      "longitude": 139.765996,
+      "accuracyMeters": 17,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:11:29.494Z"
+    },
+    {
+      "id": "2026-10-11-0103",
+      "startedAt": "2026-10-11T04:11:39.125Z",
+      "latitude": 35.68305,
+      "longitude": 139.766046,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:11:39.125Z"
+    },
+    {
+      "id": "2026-10-11-0104",
+      "startedAt": "2026-10-11T04:11:48.878Z",
+      "latitude": 35.683125,
+      "longitude": 139.766124,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:11:48.878Z"
+    },
+    {
+      "id": "2026-10-11-0105",
+      "startedAt": "2026-10-11T04:11:58.632Z",
+      "latitude": 35.682919,
+      "longitude": 139.765969,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:11:58.632Z"
+    },
+    {
+      "id": "2026-10-11-0106",
+      "startedAt": "2026-10-11T04:12:08.744Z",
+      "latitude": 35.683366,
+      "longitude": 139.766281,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:12:08.744Z"
+    },
+    {
+      "id": "2026-10-11-0107",
+      "startedAt": "2026-10-11T04:12:18.970Z",
+      "latitude": 35.683408,
+      "longitude": 139.766338,
+      "accuracyMeters": 30,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:12:18.970Z"
+    },
+    {
+      "id": "2026-10-11-0108",
+      "startedAt": "2026-10-11T04:12:28.646Z",
+      "latitude": 35.683537,
+      "longitude": 139.766411,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:12:28.646Z"
+    },
+    {
+      "id": "2026-10-11-0109",
+      "startedAt": "2026-10-11T04:12:38.420Z",
+      "latitude": 35.683591,
+      "longitude": 139.766514,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:12:38.420Z"
+    },
+    {
+      "id": "2026-10-11-0110",
+      "startedAt": "2026-10-11T04:12:48.130Z",
+      "latitude": 35.683695,
+      "longitude": 139.766612,
+      "accuracyMeters": 16,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:12:48.130Z"
+    },
+    {
+      "id": "2026-10-11-0111",
+      "startedAt": "2026-10-11T04:12:58.059Z",
+      "latitude": 35.683821,
+      "longitude": 139.766732,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:12:58.059Z"
+    },
+    {
+      "id": "2026-10-11-0112",
+      "startedAt": "2026-10-11T04:13:08.259Z",
+      "latitude": 35.68391,
+      "longitude": 139.766752,
+      "accuracyMeters": 34,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:13:08.259Z"
+    },
+    {
+      "id": "2026-10-11-0113",
+      "startedAt": "2026-10-11T04:13:18.144Z",
+      "latitude": 35.684493,
+      "longitude": 139.765652,
+      "accuracyMeters": 124,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:13:18.144Z"
+    },
+    {
+      "id": "2026-10-11-0114",
+      "startedAt": "2026-10-11T04:13:28.201Z",
+      "latitude": 35.684071,
+      "longitude": 139.766933,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:13:28.201Z"
+    },
+    {
+      "id": "2026-10-11-0115",
+      "startedAt": "2026-10-11T04:13:37.980Z",
+      "latitude": 35.684226,
+      "longitude": 139.767324,
+      "accuracyMeters": 57,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:13:37.980Z"
+    },
+    {
+      "id": "2026-10-11-0116",
+      "startedAt": "2026-10-11T04:13:48.464Z",
+      "latitude": 35.684326,
+      "longitude": 139.767138,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:13:48.464Z"
+    },
+    {
+      "id": "2026-10-11-0117",
+      "startedAt": "2026-10-11T04:13:58.606Z",
+      "latitude": 35.684391,
+      "longitude": 139.767179,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:13:58.606Z"
+    },
+    {
+      "id": "2026-10-11-0118",
+      "startedAt": "2026-10-11T04:14:08.418Z",
+      "latitude": 35.684461,
+      "longitude": 139.767307,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:14:08.418Z"
+    },
+    {
+      "id": "2026-10-11-0119",
+      "startedAt": "2026-10-11T04:14:23.400Z",
+      "latitude": 35.684442,
+      "longitude": 139.767298,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:14:23.400Z"
+    },
+    {
+      "id": "2026-10-11-0120",
+      "startedAt": "2026-10-11T04:14:38.405Z",
+      "latitude": 35.684446,
+      "longitude": 139.767292,
+      "accuracyMeters": 18,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:14:38.405Z"
+    },
+    {
+      "id": "2026-10-11-0121",
+      "startedAt": "2026-10-11T04:14:53.887Z",
+      "latitude": 35.684503,
+      "longitude": 139.767311,
+      "accuracyMeters": 26,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:14:53.887Z"
+    },
+    {
+      "id": "2026-10-11-0122",
+      "startedAt": "2026-10-11T04:15:09.261Z",
+      "latitude": 35.684476,
+      "longitude": 139.767301,
+      "accuracyMeters": 26,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:15:09.261Z"
+    },
+    {
+      "id": "2026-10-11-0123",
+      "startedAt": "2026-10-11T04:15:24.594Z",
+      "latitude": 35.684464,
+      "longitude": 139.767315,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:15:24.594Z"
+    },
+    {
+      "id": "2026-10-11-0124",
+      "startedAt": "2026-10-11T04:15:39.576Z",
+      "latitude": 35.68443,
+      "longitude": 139.767268,
+      "accuracyMeters": 21,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:15:39.576Z"
+    },
+    {
+      "id": "2026-10-11-0125",
+      "startedAt": "2026-10-11T04:15:54.484Z",
+      "latitude": 35.68449,
+      "longitude": 139.767316,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:15:54.484Z"
+    },
+    {
+      "id": "2026-10-11-0126",
+      "startedAt": "2026-10-11T04:16:09.976Z",
+      "latitude": 35.684498,
+      "longitude": 139.7673,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:16:09.976Z"
+    },
+    {
+      "id": "2026-10-11-0127",
+      "startedAt": "2026-10-11T04:16:24.959Z",
+      "latitude": 35.684483,
+      "longitude": 139.767317,
+      "accuracyMeters": 36,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:16:24.959Z"
+    },
+    {
+      "id": "2026-10-11-0128",
+      "startedAt": "2026-10-11T04:16:39.908Z",
+      "latitude": 35.6845,
+      "longitude": 139.767336,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:16:39.908Z"
+    },
+    {
+      "id": "2026-10-11-0129",
+      "startedAt": "2026-10-11T04:16:54.536Z",
+      "latitude": 35.684489,
+      "longitude": 139.767349,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:16:54.536Z"
+    },
+    {
+      "id": "2026-10-11-0130",
+      "startedAt": "2026-10-11T04:17:09.386Z",
+      "latitude": 35.684535,
+      "longitude": 139.767327,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:17:09.386Z"
+    },
+    {
+      "id": "2026-10-11-0131",
+      "startedAt": "2026-10-11T04:17:24.386Z",
+      "latitude": 35.684508,
+      "longitude": 139.767338,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:17:24.386Z"
+    },
+    {
+      "id": "2026-10-11-0132",
+      "startedAt": "2026-10-11T04:17:39.633Z",
+      "latitude": 35.684471,
+      "longitude": 139.767279,
+      "accuracyMeters": 11,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:17:39.633Z"
+    },
+    {
+      "id": "2026-10-11-0133",
+      "startedAt": "2026-10-11T04:17:54.471Z",
+      "latitude": 35.68446,
+      "longitude": 139.767319,
+      "accuracyMeters": 27,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:17:54.471Z"
+    },
+    {
+      "id": "2026-10-11-0134",
+      "startedAt": "2026-10-11T04:18:09.879Z",
+      "latitude": 35.684495,
+      "longitude": 139.767316,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:18:09.879Z"
+    },
+    {
+      "id": "2026-10-11-0135",
+      "startedAt": "2026-10-11T04:18:24.907Z",
+      "latitude": 35.684469,
+      "longitude": 139.767277,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:18:24.907Z"
+    },
+    {
+      "id": "2026-10-11-0136",
+      "startedAt": "2026-10-11T04:18:40.486Z",
+      "latitude": 35.684471,
+      "longitude": 139.76738,
+      "accuracyMeters": 36,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:18:40.486Z"
+    },
+    {
+      "id": "2026-10-11-0137",
+      "startedAt": "2026-10-11T04:18:55.677Z",
+      "latitude": 35.684485,
+      "longitude": 139.767358,
+      "accuracyMeters": 21,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:18:55.677Z"
+    },
+    {
+      "id": "2026-10-11-0138",
+      "startedAt": "2026-10-11T04:19:10.196Z",
+      "latitude": 35.68449,
+      "longitude": 139.767321,
+      "accuracyMeters": 22,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:19:10.196Z"
+    },
+    {
+      "id": "2026-10-11-0139",
+      "startedAt": "2026-10-11T04:19:25.649Z",
+      "latitude": 35.684488,
+      "longitude": 139.767295,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:19:25.649Z"
+    },
+    {
+      "id": "2026-10-11-0140",
+      "startedAt": "2026-10-11T04:19:40.389Z",
+      "latitude": 35.684476,
+      "longitude": 139.767305,
+      "accuracyMeters": 17,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:19:40.389Z"
+    },
+    {
+      "id": "2026-10-11-0141",
+      "startedAt": "2026-10-11T04:19:55.625Z",
+      "latitude": 35.684435,
+      "longitude": 139.767276,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:19:55.625Z"
+    },
+    {
+      "id": "2026-10-11-0142",
+      "startedAt": "2026-10-11T04:20:08.418Z",
+      "latitude": 35.68437,
+      "longitude": 139.765964,
+      "accuracyMeters": 289,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:20:08.418Z"
+    },
+    {
+      "id": "2026-10-11-0143",
+      "startedAt": "2026-10-11T04:20:18.223Z",
+      "latitude": 35.684509,
+      "longitude": 139.767437,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:20:18.223Z"
+    },
+    {
+      "id": "2026-10-11-0144",
+      "startedAt": "2026-10-11T04:20:28.379Z",
+      "latitude": 35.684525,
+      "longitude": 139.767621,
+      "accuracyMeters": 17,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:20:28.379Z"
+    },
+    {
+      "id": "2026-10-11-0145",
+      "startedAt": "2026-10-11T04:20:38.427Z",
+      "latitude": 35.684617,
+      "longitude": 139.76772,
+      "accuracyMeters": 25,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:20:38.427Z"
+    },
+    {
+      "id": "2026-10-11-0146",
+      "startedAt": "2026-10-11T04:20:48.428Z",
+      "latitude": 35.684669,
+      "longitude": 139.767825,
+      "accuracyMeters": 34,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:20:48.428Z"
+    },
+    {
+      "id": "2026-10-11-0147",
+      "startedAt": "2026-10-11T04:20:57.736Z",
+      "latitude": 35.684716,
+      "longitude": 139.767983,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:20:57.736Z"
+    },
+    {
+      "id": "2026-10-11-0148",
+      "startedAt": "2026-10-11T04:21:07.747Z",
+      "latitude": 35.684742,
+      "longitude": 139.768087,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:21:07.747Z"
+    },
+    {
+      "id": "2026-10-11-0149",
+      "startedAt": "2026-10-11T04:21:17.815Z",
+      "latitude": 35.684809,
+      "longitude": 139.768237,
+      "accuracyMeters": 21,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:21:17.815Z"
+    },
+    {
+      "id": "2026-10-11-0150",
+      "startedAt": "2026-10-11T04:21:27.507Z",
+      "latitude": 35.684625,
+      "longitude": 139.76787,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:21:27.507Z"
+    },
+    {
+      "id": "2026-10-11-0151",
+      "startedAt": "2026-10-11T04:21:37.251Z",
+      "latitude": 35.684888,
+      "longitude": 139.768524,
+      "accuracyMeters": 11,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:21:37.251Z"
+    },
+    {
+      "id": "2026-10-11-0152",
+      "startedAt": "2026-10-11T04:21:47.347Z",
+      "latitude": 35.684913,
+      "longitude": 139.768687,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:21:47.347Z"
+    },
+    {
+      "id": "2026-10-11-0153",
+      "startedAt": "2026-10-11T04:21:57.613Z",
+      "latitude": 35.684947,
+      "longitude": 139.768819,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:21:57.613Z"
+    },
+    {
+      "id": "2026-10-11-0154",
+      "startedAt": "2026-10-11T04:22:07.385Z",
+      "latitude": 35.685007,
+      "longitude": 139.768888,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:22:07.385Z"
+    },
+    {
+      "id": "2026-10-11-0155",
+      "startedAt": "2026-10-11T04:22:17.638Z",
+      "latitude": 35.685058,
+      "longitude": 139.768996,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:22:17.638Z"
+    },
+    {
+      "id": "2026-10-11-0156",
+      "startedAt": "2026-10-11T04:22:27.652Z",
+      "latitude": 35.686741,
+      "longitude": 139.770952,
+      "accuracyMeters": 267,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:22:27.652Z"
+    },
+    {
+      "id": "2026-10-11-0157",
+      "startedAt": "2026-10-11T04:22:37.906Z",
+      "latitude": 35.684966,
+      "longitude": 139.768862,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:22:37.906Z"
+    },
+    {
+      "id": "2026-10-11-0158",
+      "startedAt": "2026-10-11T04:22:47.549Z",
+      "latitude": 35.685335,
+      "longitude": 139.769295,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:22:47.549Z"
+    },
+    {
+      "id": "2026-10-11-0159",
+      "startedAt": "2026-10-11T04:22:57.728Z",
+      "latitude": 35.685458,
+      "longitude": 139.769401,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:22:57.728Z"
+    },
+    {
+      "id": "2026-10-11-0160",
+      "startedAt": "2026-10-11T04:23:07.661Z",
+      "latitude": 35.685557,
+      "longitude": 139.769452,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:23:07.661Z"
+    },
+    {
+      "id": "2026-10-11-0161",
+      "startedAt": "2026-10-11T04:23:18.075Z",
+      "latitude": 35.685614,
+      "longitude": 139.76949,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:23:18.075Z"
+    },
+    {
+      "id": "2026-10-11-0162",
+      "startedAt": "2026-10-11T04:23:27.719Z",
+      "latitude": 35.685692,
+      "longitude": 139.769625,
+      "accuracyMeters": 21,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:23:27.719Z"
+    },
+    {
+      "id": "2026-10-11-0163",
+      "startedAt": "2026-10-11T04:23:37.807Z",
+      "latitude": 35.685774,
+      "longitude": 139.769716,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:23:37.807Z"
+    },
+    {
+      "id": "2026-10-11-0164",
+      "startedAt": "2026-10-11T04:23:47.839Z",
+      "latitude": 35.685959,
+      "longitude": 139.771231,
+      "accuracyMeters": 170,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:23:47.839Z"
+    },
+    {
+      "id": "2026-10-11-0165",
+      "startedAt": "2026-10-11T04:23:58.179Z",
+      "latitude": 35.686009,
+      "longitude": 139.769892,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:23:58.179Z"
+    },
+    {
+      "id": "2026-10-11-0166",
+      "startedAt": "2026-10-11T04:24:07.852Z",
+      "latitude": 35.686094,
+      "longitude": 139.769978,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:24:07.852Z"
+    },
+    {
+      "id": "2026-10-11-0167",
+      "startedAt": "2026-10-11T04:24:17.977Z",
+      "latitude": 35.686093,
+      "longitude": 139.769977,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:24:17.977Z"
+    },
+    {
+      "id": "2026-10-11-0168",
+      "startedAt": "2026-10-11T04:24:48.087Z",
+      "latitude": 35.686163,
+      "longitude": 139.770012,
+      "accuracyMeters": 35,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:24:48.087Z"
+    },
+    {
+      "id": "2026-10-11-0169",
+      "startedAt": "2026-10-11T04:25:17.926Z",
+      "latitude": 35.686153,
+      "longitude": 139.77001,
+      "accuracyMeters": 11,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:25:17.926Z"
+    },
+    {
+      "id": "2026-10-11-0170",
+      "startedAt": "2026-10-11T04:25:47.674Z",
+      "latitude": 35.686183,
+      "longitude": 139.770033,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:25:47.674Z"
+    },
+    {
+      "id": "2026-10-11-0171",
+      "startedAt": "2026-10-11T04:26:17.026Z",
+      "latitude": 35.686124,
+      "longitude": 139.770017,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:26:17.026Z"
+    },
+    {
+      "id": "2026-10-11-0172",
+      "startedAt": "2026-10-11T04:26:46.766Z",
+      "latitude": 35.686071,
+      "longitude": 139.770077,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:26:46.766Z"
+    },
+    {
+      "id": "2026-10-11-0173",
+      "startedAt": "2026-10-11T04:27:16.819Z",
+      "latitude": 35.686096,
+      "longitude": 139.770135,
+      "accuracyMeters": 30,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:27:16.819Z"
+    },
+    {
+      "id": "2026-10-11-0174",
+      "startedAt": "2026-10-11T04:27:46.935Z",
+      "latitude": 35.686043,
+      "longitude": 139.770062,
+      "accuracyMeters": 16,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:27:46.935Z"
+    },
+    {
+      "id": "2026-10-11-0175",
+      "startedAt": "2026-10-11T04:28:16.948Z",
+      "latitude": 35.686037,
+      "longitude": 139.770025,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:28:16.948Z"
+    },
+    {
+      "id": "2026-10-11-0176",
+      "startedAt": "2026-10-11T04:28:46.582Z",
+      "latitude": 35.685984,
+      "longitude": 139.770039,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:28:46.582Z"
+    },
+    {
+      "id": "2026-10-11-0177",
+      "startedAt": "2026-10-11T04:29:16.517Z",
+      "latitude": 35.686001,
+      "longitude": 139.771263,
+      "accuracyMeters": 242,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:29:16.517Z"
+    },
+    {
+      "id": "2026-10-11-0178",
+      "startedAt": "2026-10-11T04:29:46.221Z",
+      "latitude": 35.686077,
+      "longitude": 139.769966,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:29:46.221Z"
+    },
+    {
+      "id": "2026-10-11-0179",
+      "startedAt": "2026-10-11T04:30:16.621Z",
+      "latitude": 35.686037,
+      "longitude": 139.77001,
+      "accuracyMeters": 17,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:30:16.621Z"
+    },
+    {
+      "id": "2026-10-11-0180",
+      "startedAt": "2026-10-11T04:30:47.066Z",
+      "latitude": 35.686042,
+      "longitude": 139.770005,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:30:47.066Z"
+    },
+    {
+      "id": "2026-10-11-0181",
+      "startedAt": "2026-10-11T04:31:16.711Z",
+      "latitude": 35.686013,
+      "longitude": 139.769924,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:31:16.711Z"
+    },
+    {
+      "id": "2026-10-11-0182",
+      "startedAt": "2026-10-11T04:31:47.066Z",
+      "latitude": 35.684945,
+      "longitude": 139.768327,
+      "accuracyMeters": 189,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:31:47.066Z"
+    },
+    {
+      "id": "2026-10-11-0183",
+      "startedAt": "2026-10-11T04:32:16.558Z",
+      "latitude": 35.686017,
+      "longitude": 139.769993,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:32:16.558Z"
+    },
+    {
+      "id": "2026-10-11-0184",
+      "startedAt": "2026-10-11T04:32:46.628Z",
+      "latitude": 35.686016,
+      "longitude": 139.770006,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:32:46.628Z"
+    },
+    {
+      "id": "2026-10-11-0185",
+      "startedAt": "2026-10-11T04:33:16.791Z",
+      "latitude": 35.686028,
+      "longitude": 139.76999,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:33:16.791Z"
+    },
+    {
+      "id": "2026-10-11-0186",
+      "startedAt": "2026-10-11T04:33:46.738Z",
+      "latitude": 35.686054,
+      "longitude": 139.770027,
+      "accuracyMeters": 39,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:33:46.738Z"
+    },
+    {
+      "id": "2026-10-11-0187",
+      "startedAt": "2026-10-11T04:34:16.344Z",
+      "latitude": 35.686053,
+      "longitude": 139.770005,
+      "accuracyMeters": 20,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:34:16.344Z"
+    },
+    {
+      "id": "2026-10-11-0188",
+      "startedAt": "2026-10-11T04:34:46.680Z",
+      "latitude": 35.686126,
+      "longitude": 139.770091,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:34:46.680Z"
+    },
+    {
+      "id": "2026-10-11-0189",
+      "startedAt": "2026-10-11T04:35:16.564Z",
+      "latitude": 35.686024,
+      "longitude": 139.770037,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:35:16.564Z"
+    },
+    {
+      "id": "2026-10-11-0190",
+      "startedAt": "2026-10-11T04:35:46.552Z",
+      "latitude": 35.686043,
+      "longitude": 139.770056,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:35:46.552Z"
+    },
+    {
+      "id": "2026-10-11-0191",
+      "startedAt": "2026-10-11T04:36:16.243Z",
+      "latitude": 35.6849,
+      "longitude": 139.768909,
+      "accuracyMeters": 273,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:36:16.243Z"
+    },
+    {
+      "id": "2026-10-11-0192",
+      "startedAt": "2026-10-11T04:36:46.433Z",
+      "latitude": 35.685994,
+      "longitude": 139.770135,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:36:46.433Z"
+    },
+    {
+      "id": "2026-10-11-0193",
+      "startedAt": "2026-10-11T04:37:16.344Z",
+      "latitude": 35.686031,
+      "longitude": 139.770084,
+      "accuracyMeters": 34,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:37:16.344Z"
+    },
+    {
+      "id": "2026-10-11-0194",
+      "startedAt": "2026-10-11T04:37:46.506Z",
+      "latitude": 35.686047,
+      "longitude": 139.770105,
+      "accuracyMeters": 26,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:37:46.506Z"
+    },
+    {
+      "id": "2026-10-11-0195",
+      "startedAt": "2026-10-11T04:38:16.162Z",
+      "latitude": 35.686053,
+      "longitude": 139.769988,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:38:16.162Z"
+    },
+    {
+      "id": "2026-10-11-0196",
+      "startedAt": "2026-10-11T04:38:45.733Z",
+      "latitude": 35.686098,
+      "longitude": 139.769971,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:38:45.733Z"
+    },
+    {
+      "id": "2026-10-11-0197",
+      "startedAt": "2026-10-11T04:39:15.874Z",
+      "latitude": 35.68605,
+      "longitude": 139.76992,
+      "accuracyMeters": 17,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:39:15.874Z"
+    },
+    {
+      "id": "2026-10-11-0198",
+      "startedAt": "2026-10-11T04:39:45.972Z",
+      "latitude": 35.686029,
+      "longitude": 139.769897,
+      "accuracyMeters": 16,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:39:45.972Z"
+    },
+    {
+      "id": "2026-10-11-0199",
+      "startedAt": "2026-10-11T04:40:15.793Z",
+      "latitude": 35.6861,
+      "longitude": 139.769957,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:40:15.793Z"
+    },
+    {
+      "id": "2026-10-11-0200",
+      "startedAt": "2026-10-11T04:40:46.049Z",
+      "latitude": 35.686072,
+      "longitude": 139.770018,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:40:46.049Z"
+    },
+    {
+      "id": "2026-10-11-0201",
+      "startedAt": "2026-10-11T04:41:15.349Z",
+      "latitude": 35.68639,
+      "longitude": 139.769998,
+      "accuracyMeters": 121,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:41:15.349Z"
+    },
+    {
+      "id": "2026-10-11-0202",
+      "startedAt": "2026-10-11T04:41:45.332Z",
+      "latitude": 35.686109,
+      "longitude": 139.76997,
+      "accuracyMeters": 33,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:41:45.332Z"
+    },
+    {
+      "id": "2026-10-11-0203",
+      "startedAt": "2026-10-11T04:42:15.472Z",
+      "latitude": 35.686092,
+      "longitude": 139.769967,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:42:15.472Z"
+    },
+    {
+      "id": "2026-10-11-0204",
+      "startedAt": "2026-10-11T04:42:45.217Z",
+      "latitude": 35.686133,
+      "longitude": 139.769982,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:42:45.217Z"
+    },
+    {
+      "id": "2026-10-11-0205",
+      "startedAt": "2026-10-11T04:43:15.648Z",
+      "latitude": 35.686127,
+      "longitude": 139.769975,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:43:15.648Z"
+    },
+    {
+      "id": "2026-10-11-0206",
+      "startedAt": "2026-10-11T04:43:45.621Z",
+      "latitude": 35.686198,
+      "longitude": 139.769891,
+      "accuracyMeters": 50,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:43:45.621Z"
+    },
+    {
+      "id": "2026-10-11-0207",
+      "startedAt": "2026-10-11T04:44:15.355Z",
+      "latitude": 35.686085,
+      "longitude": 139.769976,
+      "accuracyMeters": 29,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:44:15.355Z"
+    },
+    {
+      "id": "2026-10-11-0208",
+      "startedAt": "2026-10-11T04:44:45.449Z",
+      "latitude": 35.686187,
+      "longitude": 139.769191,
+      "accuracyMeters": 107,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:44:45.449Z"
+    },
+    {
+      "id": "2026-10-11-0209",
+      "startedAt": "2026-10-11T04:45:15.369Z",
+      "latitude": 35.685921,
+      "longitude": 139.770129,
+      "accuracyMeters": 52,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:45:15.369Z"
+    },
+    {
+      "id": "2026-10-11-0210",
+      "startedAt": "2026-10-11T04:45:45.527Z",
+      "latitude": 35.68545,
+      "longitude": 139.771162,
+      "accuracyMeters": 227,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:45:45.527Z"
+    },
+    {
+      "id": "2026-10-11-0211",
+      "startedAt": "2026-10-11T04:46:15.511Z",
+      "latitude": 35.686106,
+      "longitude": 139.770035,
+      "accuracyMeters": 35,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:46:15.511Z"
+    },
+    {
+      "id": "2026-10-11-0232",
+      "startedAt": "2026-10-11T04:46:17.977Z",
+      "latitude": 35.686051,
+      "longitude": 139.769975,
+      "originalLatitude": 35.686051,
+      "originalLongitude": 139.769975,
+      "locationSource": "exif",
+      "photoLocationAutoPlacementDisabled": false,
+      "mediaType": "photo",
+      "photoCount": 1,
+      "source": "photo",
+      "updatedAt": "2026-10-11T04:46:17.977Z"
+    },
+    {
+      "id": "2026-10-11-0212",
+      "startedAt": "2026-10-11T04:46:45.484Z",
+      "latitude": 35.686081,
+      "longitude": 139.770089,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:46:45.484Z"
+    },
+    {
+      "id": "2026-10-11-0213",
+      "startedAt": "2026-10-11T04:47:15.892Z",
+      "latitude": 35.686066,
+      "longitude": 139.770077,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:47:15.892Z"
+    },
+    {
+      "id": "2026-10-11-0214",
+      "startedAt": "2026-10-11T04:47:45.646Z",
+      "latitude": 35.686131,
+      "longitude": 139.770021,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:47:45.646Z"
+    },
+    {
+      "id": "2026-10-11-0215",
+      "startedAt": "2026-10-11T04:48:15.475Z",
+      "latitude": 35.68612,
+      "longitude": 139.769943,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:48:15.475Z"
+    },
+    {
+      "id": "2026-10-11-0216",
+      "startedAt": "2026-10-11T04:48:45.434Z",
+      "latitude": 35.687827,
+      "longitude": 139.770851,
+      "accuracyMeters": 227,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:48:45.434Z"
+    },
+    {
+      "id": "2026-10-11-0217",
+      "startedAt": "2026-10-11T04:49:15.384Z",
+      "latitude": 35.686095,
+      "longitude": 139.769961,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:49:15.384Z"
+    },
+    {
+      "id": "2026-10-11-0218",
+      "startedAt": "2026-10-11T04:49:45.658Z",
+      "latitude": 35.686069,
+      "longitude": 139.769899,
+      "accuracyMeters": 14,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:49:45.658Z"
+    },
+    {
+      "id": "2026-10-11-0219",
+      "startedAt": "2026-10-11T04:50:16.317Z",
+      "latitude": 35.686086,
+      "longitude": 139.769928,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:50:16.317Z"
+    },
+    {
+      "id": "2026-10-11-0220",
+      "startedAt": "2026-10-11T04:50:46.206Z",
+      "latitude": 35.686074,
+      "longitude": 139.769932,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:50:46.206Z"
+    },
+    {
+      "id": "2026-10-11-0221",
+      "startedAt": "2026-10-11T04:51:16.204Z",
+      "latitude": 35.686032,
+      "longitude": 139.76999,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:51:16.204Z"
+    },
+    {
+      "id": "2026-10-11-0222",
+      "startedAt": "2026-10-11T04:51:45.691Z",
+      "latitude": 35.686043,
+      "longitude": 139.769975,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:51:45.691Z"
+    },
+    {
+      "id": "2026-10-11-0223",
+      "startedAt": "2026-10-11T04:52:16.128Z",
+      "latitude": 35.686068,
+      "longitude": 139.770035,
+      "accuracyMeters": 35,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:52:16.128Z"
+    },
+    {
+      "id": "2026-10-11-0224",
+      "startedAt": "2026-10-11T04:52:46.202Z",
+      "latitude": 35.68607,
+      "longitude": 139.769999,
+      "accuracyMeters": 38,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:52:46.202Z"
+    },
+    {
+      "id": "2026-10-11-0225",
+      "startedAt": "2026-10-11T04:53:16.088Z",
+      "latitude": 35.686018,
+      "longitude": 139.769976,
+      "accuracyMeters": 19,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:53:16.088Z"
+    },
+    {
+      "id": "2026-10-11-0226",
+      "startedAt": "2026-10-11T04:53:46.231Z",
+      "latitude": 35.686052,
+      "longitude": 139.769953,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:53:46.231Z"
+    },
+    {
+      "id": "2026-10-11-0227",
+      "startedAt": "2026-10-11T04:54:16.234Z",
+      "latitude": 35.686099,
+      "longitude": 139.76996,
+      "accuracyMeters": 31,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:54:16.234Z"
+    },
+    {
+      "id": "2026-10-11-0228",
+      "startedAt": "2026-10-11T04:54:45.678Z",
+      "latitude": 35.686094,
+      "longitude": 139.769889,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:54:45.678Z"
+    },
+    {
+      "id": "2026-10-11-0229",
+      "startedAt": "2026-10-11T04:55:15.828Z",
+      "latitude": 35.686102,
+      "longitude": 139.769974,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:55:15.828Z"
+    },
+    {
+      "id": "2026-10-11-0230",
+      "startedAt": "2026-10-11T04:55:45.862Z",
+      "latitude": 35.686066,
+      "longitude": 139.769944,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:55:45.862Z"
+    },
+    {
+      "id": "2026-10-11-0231",
+      "startedAt": "2026-10-11T04:56:16.186Z",
+      "latitude": 35.686149,
+      "longitude": 139.76999,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:56:16.186Z"
+    },
+    {
+      "id": "2026-10-11-0233",
+      "startedAt": "2026-10-11T04:56:17.977Z",
+      "latitude": 35.686154,
+      "longitude": 139.769965,
+      "accuracyMeters": 15,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:56:17.977Z"
+    },
+    {
+      "id": "2026-10-11-0234",
+      "startedAt": "2026-10-11T04:56:28.294Z",
+      "latitude": 35.685978,
+      "longitude": 139.769964,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:56:28.294Z"
+    },
+    {
+      "id": "2026-10-11-0235",
+      "startedAt": "2026-10-11T04:56:38.228Z",
+      "latitude": 35.685881,
+      "longitude": 139.769973,
+      "accuracyMeters": 35,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:56:38.228Z"
+    },
+    {
+      "id": "2026-10-11-0236",
+      "startedAt": "2026-10-11T04:56:47.970Z",
+      "latitude": 35.68578,
+      "longitude": 139.769957,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:56:47.970Z"
+    },
+    {
+      "id": "2026-10-11-0237",
+      "startedAt": "2026-10-11T04:56:58.152Z",
+      "latitude": 35.685657,
+      "longitude": 139.770024,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:56:58.152Z"
+    },
+    {
+      "id": "2026-10-11-0238",
+      "startedAt": "2026-10-11T04:57:07.717Z",
+      "latitude": 35.685523,
+      "longitude": 139.770033,
+      "accuracyMeters": 16,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:57:07.717Z"
+    },
+    {
+      "id": "2026-10-11-0239",
+      "startedAt": "2026-10-11T04:57:17.713Z",
+      "latitude": 35.685381,
+      "longitude": 139.770044,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:57:17.713Z"
+    },
+    {
+      "id": "2026-10-11-0240",
+      "startedAt": "2026-10-11T04:57:27.388Z",
+      "latitude": 35.685245,
+      "longitude": 139.770051,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:57:27.388Z"
+    },
+    {
+      "id": "2026-10-11-0241",
+      "startedAt": "2026-10-11T04:57:37.112Z",
+      "latitude": 35.685114,
+      "longitude": 139.770076,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:57:37.112Z"
+    },
+    {
+      "id": "2026-10-11-0242",
+      "startedAt": "2026-10-11T04:57:46.954Z",
+      "latitude": 35.685012,
+      "longitude": 139.770107,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:57:46.954Z"
+    },
+    {
+      "id": "2026-10-11-0243",
+      "startedAt": "2026-10-11T04:57:56.626Z",
+      "latitude": 35.684889,
+      "longitude": 139.770133,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:57:56.626Z"
+    },
+    {
+      "id": "2026-10-11-0244",
+      "startedAt": "2026-10-11T04:58:06.257Z",
+      "latitude": 35.684776,
+      "longitude": 139.770131,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:58:06.257Z"
+    },
+    {
+      "id": "2026-10-11-0245",
+      "startedAt": "2026-10-11T04:58:16.157Z",
+      "latitude": 35.685057,
+      "longitude": 139.770077,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:58:16.157Z"
+    },
+    {
+      "id": "2026-10-11-0246",
+      "startedAt": "2026-10-11T04:58:25.949Z",
+      "latitude": 35.684537,
+      "longitude": 139.770173,
+      "accuracyMeters": 20,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:58:25.949Z"
+    },
+    {
+      "id": "2026-10-11-0247",
+      "startedAt": "2026-10-11T04:58:36.134Z",
+      "latitude": 35.684427,
+      "longitude": 139.770215,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:58:36.134Z"
+    },
+    {
+      "id": "2026-10-11-0248",
+      "startedAt": "2026-10-11T04:58:46.353Z",
+      "latitude": 35.684308,
+      "longitude": 139.770183,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:58:46.353Z"
+    },
+    {
+      "id": "2026-10-11-0249",
+      "startedAt": "2026-10-11T04:58:55.801Z",
+      "latitude": 35.684176,
+      "longitude": 139.770172,
+      "accuracyMeters": 24,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:58:55.801Z"
+    },
+    {
+      "id": "2026-10-11-0250",
+      "startedAt": "2026-10-11T04:59:05.364Z",
+      "latitude": 35.684087,
+      "longitude": 139.770166,
+      "accuracyMeters": 14,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:59:05.364Z"
+    },
+    {
+      "id": "2026-10-11-0251",
+      "startedAt": "2026-10-11T04:59:15.892Z",
+      "latitude": 35.683979,
+      "longitude": 139.770181,
+      "accuracyMeters": 16,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:59:15.892Z"
+    },
+    {
+      "id": "2026-10-11-0252",
+      "startedAt": "2026-10-11T04:59:26.122Z",
+      "latitude": 35.683913,
+      "longitude": 139.770175,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:59:26.122Z"
+    },
+    {
+      "id": "2026-10-11-0253",
+      "startedAt": "2026-10-11T04:59:35.961Z",
+      "latitude": 35.683827,
+      "longitude": 139.770094,
+      "accuracyMeters": 26,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:59:35.961Z"
+    },
+    {
+      "id": "2026-10-11-0254",
+      "startedAt": "2026-10-11T04:59:46.064Z",
+      "latitude": 35.683723,
+      "longitude": 139.769975,
+      "accuracyMeters": 17,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:59:46.064Z"
+    },
+    {
+      "id": "2026-10-11-0255",
+      "startedAt": "2026-10-11T04:59:56.332Z",
+      "latitude": 35.683627,
+      "longitude": 139.769883,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T04:59:56.332Z"
+    },
+    {
+      "id": "2026-10-11-0256",
+      "startedAt": "2026-10-11T05:00:06.581Z",
+      "latitude": 35.683542,
+      "longitude": 139.769825,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:00:06.581Z"
+    },
+    {
+      "id": "2026-10-11-0257",
+      "startedAt": "2026-10-11T05:00:16.624Z",
+      "latitude": 35.68346,
+      "longitude": 139.76976,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:00:16.624Z"
+    },
+    {
+      "id": "2026-10-11-0258",
+      "startedAt": "2026-10-11T05:00:26.337Z",
+      "latitude": 35.683348,
+      "longitude": 139.769676,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:00:26.337Z"
+    },
+    {
+      "id": "2026-10-11-0259",
+      "startedAt": "2026-10-11T05:00:36.649Z",
+      "latitude": 35.683278,
+      "longitude": 139.769544,
+      "accuracyMeters": 28,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:00:36.649Z"
+    },
+    {
+      "id": "2026-10-11-0260",
+      "startedAt": "2026-10-11T05:00:46.733Z",
+      "latitude": 35.683192,
+      "longitude": 139.769494,
+      "accuracyMeters": 24,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:00:46.733Z"
+    },
+    {
+      "id": "2026-10-11-0261",
+      "startedAt": "2026-10-11T05:00:56.959Z",
+      "latitude": 35.683043,
+      "longitude": 139.76936,
+      "accuracyMeters": 32,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:00:56.959Z"
+    },
+    {
+      "id": "2026-10-11-0262",
+      "startedAt": "2026-10-11T05:01:07.179Z",
+      "latitude": 35.68274,
+      "longitude": 139.769793,
+      "accuracyMeters": 60,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:01:07.179Z"
+    },
+    {
+      "id": "2026-10-11-0263",
+      "startedAt": "2026-10-11T05:01:17.270Z",
+      "latitude": 35.683243,
+      "longitude": 139.769554,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:01:17.270Z"
+    },
+    {
+      "id": "2026-10-11-0264",
+      "startedAt": "2026-10-11T05:01:27.231Z",
+      "latitude": 35.682736,
+      "longitude": 139.769395,
+      "accuracyMeters": 52,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:01:27.231Z"
+    },
+    {
+      "id": "2026-10-11-0265",
+      "startedAt": "2026-10-11T05:01:37.363Z",
+      "latitude": 35.68273,
+      "longitude": 139.76906,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:01:37.363Z"
+    },
+    {
+      "id": "2026-10-11-0266",
+      "startedAt": "2026-10-11T05:01:47.150Z",
+      "latitude": 35.682653,
+      "longitude": 139.769,
+      "accuracyMeters": 27,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:01:47.150Z"
+    },
+    {
+      "id": "2026-10-11-0267",
+      "startedAt": "2026-10-11T05:01:57.013Z",
+      "latitude": 35.682546,
+      "longitude": 139.768925,
+      "accuracyMeters": 17,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:01:57.013Z"
+    },
+    {
+      "id": "2026-10-11-0268",
+      "startedAt": "2026-10-11T05:02:06.879Z",
+      "latitude": 35.682417,
+      "longitude": 139.7688,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:02:06.879Z"
+    },
+    {
+      "id": "2026-10-11-0269",
+      "startedAt": "2026-10-11T05:02:17.085Z",
+      "latitude": 35.682384,
+      "longitude": 139.768683,
+      "accuracyMeters": 15,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:02:17.085Z"
+    },
+    {
+      "id": "2026-10-11-0270",
+      "startedAt": "2026-10-11T05:02:27.548Z",
+      "latitude": 35.682295,
+      "longitude": 139.768627,
+      "accuracyMeters": 13,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:02:27.548Z"
+    },
+    {
+      "id": "2026-10-11-0271",
+      "startedAt": "2026-10-11T05:02:37.382Z",
+      "latitude": 35.68217,
+      "longitude": 139.768468,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:02:37.382Z"
+    },
+    {
+      "id": "2026-10-11-0272",
+      "startedAt": "2026-10-11T05:02:46.787Z",
+      "latitude": 35.681927,
+      "longitude": 139.76776,
+      "accuracyMeters": 65,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:02:46.787Z"
+    },
+    {
+      "id": "2026-10-11-0273",
+      "startedAt": "2026-10-11T05:02:57.032Z",
+      "latitude": 35.682057,
+      "longitude": 139.768299,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:02:57.032Z"
+    },
+    {
+      "id": "2026-10-11-0274",
+      "startedAt": "2026-10-11T05:03:06.745Z",
+      "latitude": 35.682002,
+      "longitude": 139.76823,
+      "accuracyMeters": 38,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:03:06.745Z"
+    },
+    {
+      "id": "2026-10-11-0275",
+      "startedAt": "2026-10-11T05:03:16.855Z",
+      "latitude": 35.681904,
+      "longitude": 139.768112,
+      "accuracyMeters": 19,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:03:16.855Z"
+    },
+    {
+      "id": "2026-10-11-0276",
+      "startedAt": "2026-10-11T05:03:26.521Z",
+      "latitude": 35.681863,
+      "longitude": 139.767986,
+      "accuracyMeters": 23,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:03:26.521Z"
+    },
+    {
+      "id": "2026-10-11-0277",
+      "startedAt": "2026-10-11T05:03:36.141Z",
+      "latitude": 35.68177,
+      "longitude": 139.7679,
+      "accuracyMeters": 35,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:03:36.141Z"
+    },
+    {
+      "id": "2026-10-11-0278",
+      "startedAt": "2026-10-11T05:03:46.036Z",
+      "latitude": 35.681646,
+      "longitude": 139.767781,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:03:46.036Z"
+    },
+    {
+      "id": "2026-10-11-0279",
+      "startedAt": "2026-10-11T05:03:55.968Z",
+      "latitude": 35.681579,
+      "longitude": 139.767656,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:03:55.968Z"
+    },
+    {
+      "id": "2026-10-11-0280",
+      "startedAt": "2026-10-11T05:04:06.498Z",
+      "latitude": 35.681527,
+      "longitude": 139.7676,
+      "accuracyMeters": 28,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:04:06.498Z"
+    },
+    {
+      "id": "2026-10-11-0281",
+      "startedAt": "2026-10-11T05:04:16.824Z",
+      "latitude": 35.68145,
+      "longitude": 139.767473,
+      "accuracyMeters": 21,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:04:16.824Z"
+    },
+    {
+      "id": "2026-10-11-0282",
+      "startedAt": "2026-10-11T05:04:26.514Z",
+      "latitude": 35.681399,
+      "longitude": 139.767355,
+      "accuracyMeters": 11,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:04:26.514Z"
+    },
+    {
+      "id": "2026-10-11-0283",
+      "startedAt": "2026-10-11T05:04:36.830Z",
+      "latitude": 35.681319,
+      "longitude": 139.767264,
+      "accuracyMeters": 11,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:04:36.830Z"
+    },
+    {
+      "id": "2026-10-11-0284",
+      "startedAt": "2026-10-11T05:04:47.166Z",
+      "latitude": 35.681216,
+      "longitude": 139.767129,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:04:47.166Z"
+    },
+    {
+      "id": "2026-10-11-0285",
+      "startedAt": "2026-10-11T05:04:56.975Z",
+      "latitude": 35.681225,
+      "longitude": 139.767131,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:04:56.975Z"
+    },
+    {
+      "id": "2026-10-11-0286",
+      "startedAt": "2026-10-11T05:08:17.138Z",
+      "latitude": 35.68123,
+      "longitude": 139.767137,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:08:17.138Z"
+    },
+    {
+      "id": "2026-10-11-0287",
+      "startedAt": "2026-10-11T05:11:37.357Z",
+      "latitude": 35.681219,
+      "longitude": 139.767114,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:11:37.357Z"
+    },
+    {
+      "id": "2026-10-11-0288",
+      "startedAt": "2026-10-11T05:14:57.404Z",
+      "latitude": 35.680714,
+      "longitude": 139.76812,
+      "accuracyMeters": 222,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:14:57.404Z"
+    },
+    {
+      "id": "2026-10-11-0289",
+      "startedAt": "2026-10-11T05:16:56.975Z",
+      "latitude": 35.681213,
+      "longitude": 139.767149,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:16:56.975Z"
+    },
+    {
+      "id": "2026-10-11-0290",
+      "startedAt": "2026-10-11T05:17:26.983Z",
+      "latitude": 35.681212,
+      "longitude": 139.767128,
+      "accuracyMeters": 14,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:17:26.983Z"
+    },
+    {
+      "id": "2026-10-11-0291",
+      "startedAt": "2026-10-11T05:17:57.078Z",
+      "latitude": 35.681247,
+      "longitude": 139.767119,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:17:57.078Z"
+    },
+    {
+      "id": "2026-10-11-0292",
+      "startedAt": "2026-10-11T05:18:27.686Z",
+      "latitude": 35.679396,
+      "longitude": 139.768223,
+      "accuracyMeters": 244,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:18:27.686Z"
+    },
+    {
+      "id": "2026-10-11-0293",
+      "startedAt": "2026-10-11T05:18:57.513Z",
+      "latitude": 35.681157,
+      "longitude": 139.76712,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:18:57.513Z"
+    },
+    {
+      "id": "2026-10-11-0294",
+      "startedAt": "2026-10-11T05:19:27.649Z",
+      "latitude": 35.681179,
+      "longitude": 139.767124,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:19:27.649Z"
+    },
+    {
+      "id": "2026-10-11-0326",
+      "startedAt": "2026-10-11T05:19:56.975Z",
+      "photoLocationAutoPlacementDisabled": false,
+      "mediaType": "photo",
+      "photoCount": 4,
+      "source": "photo",
+      "updatedAt": "2026-10-11T05:19:56.975Z"
+    },
+    {
+      "id": "2026-10-11-0295",
+      "startedAt": "2026-10-11T05:19:57.867Z",
+      "latitude": 35.681164,
+      "longitude": 139.767148,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:19:57.867Z"
+    },
+    {
+      "id": "2026-10-11-0296",
+      "startedAt": "2026-10-11T05:20:27.875Z",
+      "latitude": 35.681185,
+      "longitude": 139.767158,
+      "accuracyMeters": 8,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:20:27.875Z"
+    },
+    {
+      "id": "2026-10-11-0297",
+      "startedAt": "2026-10-11T05:20:57.636Z",
+      "latitude": 35.681181,
+      "longitude": 139.767128,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:20:57.636Z"
+    },
+    {
+      "id": "2026-10-11-0298",
+      "startedAt": "2026-10-11T05:21:28.060Z",
+      "latitude": 35.68117,
+      "longitude": 139.767127,
+      "accuracyMeters": 34,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:21:28.060Z"
+    },
+    {
+      "id": "2026-10-11-0299",
+      "startedAt": "2026-10-11T05:21:57.709Z",
+      "latitude": 35.681178,
+      "longitude": 139.767107,
+      "accuracyMeters": 35,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:21:57.709Z"
+    },
+    {
+      "id": "2026-10-11-0300",
+      "startedAt": "2026-10-11T05:22:27.826Z",
+      "latitude": 35.680945,
+      "longitude": 139.767801,
+      "accuracyMeters": 92,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:22:27.826Z"
+    },
+    {
+      "id": "2026-10-11-0301",
+      "startedAt": "2026-10-11T05:22:57.699Z",
+      "latitude": 35.68118,
+      "longitude": 139.767131,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:22:57.699Z"
+    },
+    {
+      "id": "2026-10-11-0302",
+      "startedAt": "2026-10-11T05:23:27.667Z",
+      "latitude": 35.681193,
+      "longitude": 139.767079,
+      "accuracyMeters": 31,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:23:27.667Z"
+    },
+    {
+      "id": "2026-10-11-0303",
+      "startedAt": "2026-10-11T05:23:57.361Z",
+      "latitude": 35.681219,
+      "longitude": 139.767095,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:23:57.361Z"
+    },
+    {
+      "id": "2026-10-11-0304",
+      "startedAt": "2026-10-11T05:24:27.598Z",
+      "latitude": 35.681208,
+      "longitude": 139.767041,
+      "accuracyMeters": 23,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:24:27.598Z"
+    },
+    {
+      "id": "2026-10-11-0305",
+      "startedAt": "2026-10-11T05:24:57.322Z",
+      "latitude": 35.681188,
+      "longitude": 139.766991,
+      "accuracyMeters": 11,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:24:57.322Z"
+    },
+    {
+      "id": "2026-10-11-0306",
+      "startedAt": "2026-10-11T05:25:27.527Z",
+      "latitude": 35.681164,
+      "longitude": 139.767018,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:25:27.527Z"
+    },
+    {
+      "id": "2026-10-11-0307",
+      "startedAt": "2026-10-11T05:25:57.904Z",
+      "latitude": 35.68116,
+      "longitude": 139.767049,
+      "accuracyMeters": 5,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:25:57.904Z"
+    },
+    {
+      "id": "2026-10-11-0308",
+      "startedAt": "2026-10-11T05:26:27.608Z",
+      "latitude": 35.681174,
+      "longitude": 139.767075,
+      "accuracyMeters": 15,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:26:27.608Z"
+    },
+    {
+      "id": "2026-10-11-0309",
+      "startedAt": "2026-10-11T05:26:57.225Z",
+      "latitude": 35.681172,
+      "longitude": 139.767122,
+      "accuracyMeters": 40,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:26:57.225Z"
+    },
+    {
+      "id": "2026-10-11-0310",
+      "startedAt": "2026-10-11T05:27:27.583Z",
+      "latitude": 35.681166,
+      "longitude": 139.767164,
+      "accuracyMeters": 10,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:27:27.583Z"
+    },
+    {
+      "id": "2026-10-11-0311",
+      "startedAt": "2026-10-11T05:27:57.697Z",
+      "latitude": 35.681184,
+      "longitude": 139.767108,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:27:57.697Z"
+    },
+    {
+      "id": "2026-10-11-0312",
+      "startedAt": "2026-10-11T05:28:26.946Z",
+      "latitude": 35.681193,
+      "longitude": 139.767114,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:28:26.946Z"
+    },
+    {
+      "id": "2026-10-11-0313",
+      "startedAt": "2026-10-11T05:28:57.080Z",
+      "latitude": 35.681181,
+      "longitude": 139.767128,
+      "accuracyMeters": 16,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:28:57.080Z"
+    },
+    {
+      "id": "2026-10-11-0314",
+      "startedAt": "2026-10-11T05:29:27.400Z",
+      "latitude": 35.681038,
+      "longitude": 139.76689,
+      "accuracyMeters": 55,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:29:27.400Z"
+    },
+    {
+      "id": "2026-10-11-0315",
+      "startedAt": "2026-10-11T05:29:56.697Z",
+      "latitude": 35.68121,
+      "longitude": 139.767104,
+      "accuracyMeters": 22,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:29:56.697Z"
+    },
+    {
+      "id": "2026-10-11-0316",
+      "startedAt": "2026-10-11T05:30:26.344Z",
+      "latitude": 35.681212,
+      "longitude": 139.76712,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:30:26.344Z"
+    },
+    {
+      "id": "2026-10-11-0317",
+      "startedAt": "2026-10-11T05:30:56.399Z",
+      "latitude": 35.681204,
+      "longitude": 139.767144,
+      "accuracyMeters": 14,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:30:56.399Z"
+    },
+    {
+      "id": "2026-10-11-0318",
+      "startedAt": "2026-10-11T05:31:26.124Z",
+      "latitude": 35.681212,
+      "longitude": 139.767089,
+      "accuracyMeters": 9,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:31:26.124Z"
+    },
+    {
+      "id": "2026-10-11-0319",
+      "startedAt": "2026-10-11T05:31:56.068Z",
+      "latitude": 35.681179,
+      "longitude": 139.767089,
+      "accuracyMeters": 12,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:31:56.068Z"
+    },
+    {
+      "id": "2026-10-11-0320",
+      "startedAt": "2026-10-11T05:32:25.708Z",
+      "latitude": 35.681203,
+      "longitude": 139.767138,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:32:25.708Z"
+    },
+    {
+      "id": "2026-10-11-0321",
+      "startedAt": "2026-10-11T05:32:55.937Z",
+      "latitude": 35.681193,
+      "longitude": 139.767143,
+      "accuracyMeters": 24,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:32:55.937Z"
+    },
+    {
+      "id": "2026-10-11-0322",
+      "startedAt": "2026-10-11T05:33:26.159Z",
+      "latitude": 35.681211,
+      "longitude": 139.76718,
+      "accuracyMeters": 20,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:33:26.159Z"
+    },
+    {
+      "id": "2026-10-11-0323",
+      "startedAt": "2026-10-11T05:33:55.825Z",
+      "latitude": 35.681192,
+      "longitude": 139.767144,
+      "accuracyMeters": 24,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:33:55.825Z"
+    },
+    {
+      "id": "2026-10-11-0324",
+      "startedAt": "2026-10-11T05:34:25.751Z",
+      "latitude": 35.681231,
+      "longitude": 139.76715,
+      "accuracyMeters": 7,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:34:25.751Z"
+    },
+    {
+      "id": "2026-10-11-0325",
+      "startedAt": "2026-10-11T05:34:56.058Z",
+      "latitude": 35.681202,
+      "longitude": 139.767141,
+      "accuracyMeters": 6,
+      "photoCount": 0,
+      "source": "location",
+      "updatedAt": "2026-10-11T05:34:56.058Z"
+    }
+  ],
+  "summary": {
+    "eventCount": 326,
+    "photoRecordCount": 5,
+    "photoCount": 15
+  }
+}

@@ -1,0 +1,524 @@
+{
+  "cases": [
+    {
+      "name": "join-two-stays",
+      "activities": [
+        {
+          "kind": "stay",
+          "startedAt": 1791689400000,
+          "endedAt": 1791691859906,
+          "latitude": 35.68235,
+          "longitude": 139.76557,
+          "placeId": null,
+          "corrected": true,
+          "photoCount": 3
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1791691859906,
+          "endedAt": 1791692017980,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1791692017980,
+          "endedAt": 1791692438427,
+          "latitude": 35.68449,
+          "longitude": 139.76732,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1791692438427,
+          "endedAt": 1791692617807,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1791692617807,
+          "endedAt": 1791694618152,
+          "latitude": 35.68607,
+          "longitude": 139.76999,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 1
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1791694618152,
+          "endedAt": 1791695056824,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1791695056824,
+          "endedAt": 1791696896058,
+          "latitude": 35.6812,
+          "longitude": 139.76713,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 1
+        }
+      ],
+      "outliers": []
+    },
+    {
+      "name": "not-stay-short-stop",
+      "activities": [
+        {
+          "kind": "stay",
+          "startedAt": 1791689400000,
+          "endedAt": 1791690939466,
+          "latitude": 35.68126,
+          "longitude": 139.76711,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 1
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1791690939466,
+          "endedAt": 1791691030224,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1791691030224,
+          "endedAt": 1791691859906,
+          "latitude": 35.68235,
+          "longitude": 139.76557,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 2
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1791691859906,
+          "endedAt": 1791692617807,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1791692617807,
+          "endedAt": 1791694618152,
+          "latitude": 35.68607,
+          "longitude": 139.76999,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 1
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1791694618152,
+          "endedAt": 1791695056824,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1791695056824,
+          "endedAt": 1791696896058,
+          "latitude": 35.6812,
+          "longitude": 139.76713,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 1
+        }
+      ],
+      "outliers": []
+    },
+    {
+      "name": "exclude-samples",
+      "activities": [
+        {
+          "kind": "stay",
+          "startedAt": 1788235200000,
+          "endedAt": 1788241949652,
+          "latitude": 35.68122,
+          "longitude": 139.76709,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 1
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1788241949652,
+          "endedAt": 1788242919319,
+          "untrackedMs": 0,
+          "photoCount": 1
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1788242919319,
+          "endedAt": 1788255897825,
+          "latitude": 35.6812,
+          "longitude": 139.76715,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 1
+        }
+      ],
+      "outliers": []
+    },
+    {
+      "name": "newer-correction-wins-and-deleted-is-ignored",
+      "activities": [
+        {
+          "kind": "stay",
+          "startedAt": 1790897400000,
+          "endedAt": 1790899769334,
+          "latitude": 35.68122,
+          "longitude": 139.76711,
+          "placeId": null,
+          "corrected": true,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790899769334,
+          "endedAt": 1790899993159,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790899993159,
+          "endedAt": 1790900552903,
+          "latitude": 35.68122,
+          "longitude": 139.7671,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790900552903,
+          "endedAt": 1790901161087,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790901161087,
+          "endedAt": 1790901611679,
+          "latitude": 35.67825,
+          "longitude": 139.76853,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790901611679,
+          "endedAt": 1790901909579,
+          "untrackedMs": 0,
+          "photoCount": 1
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790901909579,
+          "endedAt": 1790906029367,
+          "latitude": 35.67708,
+          "longitude": 139.77286,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790906029367,
+          "endedAt": 1790906580453,
+          "untrackedMs": 0,
+          "photoCount": 1
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790906580453,
+          "endedAt": 1790907399421,
+          "latitude": 35.6812,
+          "longitude": 139.76713,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        }
+      ],
+      "outliers": []
+    },
+    {
+      "name": "places-snap-and-anchors",
+      "activities": [
+        {
+          "kind": "stay",
+          "startedAt": 1790897400000,
+          "endedAt": 1790897980508,
+          "latitude": 35.68124,
+          "longitude": 139.76713,
+          "placeId": "p-home",
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790897980508,
+          "endedAt": 1790898179387,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790898179387,
+          "endedAt": 1790899078865,
+          "latitude": 35.6838,
+          "longitude": 139.769,
+          "placeId": "p-home",
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790899078865,
+          "endedAt": 1790899278810,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790899278810,
+          "endedAt": 1790899769334,
+          "latitude": 35.68124,
+          "longitude": 139.76713,
+          "placeId": "p-home",
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790899769334,
+          "endedAt": 1790899993159,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790899993159,
+          "endedAt": 1790900552903,
+          "latitude": 35.68124,
+          "longitude": 139.76713,
+          "placeId": "p-home",
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790900552903,
+          "endedAt": 1790901161087,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790901161087,
+          "endedAt": 1790901611679,
+          "latitude": 35.67825,
+          "longitude": 139.76853,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790901611679,
+          "endedAt": 1790901909579,
+          "untrackedMs": 0,
+          "photoCount": 1
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790901909579,
+          "endedAt": 1790906029367,
+          "latitude": 35.67708,
+          "longitude": 139.77286,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1790906029367,
+          "endedAt": 1790906580453,
+          "untrackedMs": 0,
+          "photoCount": 1
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1790906580453,
+          "endedAt": 1790907399421,
+          "latitude": 35.68124,
+          "longitude": 139.76713,
+          "placeId": "p-home",
+          "corrected": false,
+          "photoCount": 0
+        }
+      ],
+      "outliers": []
+    },
+    {
+      "name": "outlier-run",
+      "activities": [
+        {
+          "kind": "stay",
+          "startedAt": 1791847800000,
+          "endedAt": 1791850060581,
+          "latitude": 35.6812,
+          "longitude": 139.76712,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1791850060581,
+          "endedAt": 1791852624133,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1791852624133,
+          "endedAt": 1791854787237,
+          "latitude": 35.6812,
+          "longitude": 139.7671,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        }
+      ],
+      "outliers": [
+        {
+          "startedAt": 1791851406000,
+          "endedAt": 1791851413145,
+          "eventIds": [
+            "spike-1",
+            "spike-2",
+            "spike-3",
+            "2026-10-13-0214"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "outlier-run-excluded",
+      "activities": [
+        {
+          "kind": "stay",
+          "startedAt": 1791847800000,
+          "endedAt": 1791850060581,
+          "latitude": 35.6812,
+          "longitude": 139.76712,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        },
+        {
+          "kind": "movement",
+          "startedAt": 1791850060581,
+          "endedAt": 1791852624133,
+          "untrackedMs": 0,
+          "photoCount": 0
+        },
+        {
+          "kind": "stay",
+          "startedAt": 1791852624133,
+          "endedAt": 1791854787237,
+          "latitude": 35.6812,
+          "longitude": 139.7671,
+          "placeId": null,
+          "corrected": false,
+          "photoCount": 0
+        }
+      ],
+      "outliers": []
+    }
+  ],
+  "allPlaces": [
+    {
+      "placeId": "p-home",
+      "latitude": 35.68124,
+      "longitude": 139.76713,
+      "visitCount": 11,
+      "dayCount": 5,
+      "totalDurationMs": 38333780
+    },
+    {
+      "placeId": null,
+      "latitude": 35.67708,
+      "longitude": 139.77286,
+      "visitCount": 1,
+      "dayCount": 1,
+      "totalDurationMs": 4119788
+    },
+    {
+      "placeId": null,
+      "latitude": 35.68235,
+      "longitude": 139.76557,
+      "visitCount": 1,
+      "dayCount": 1,
+      "totalDurationMs": 2459906
+    },
+    {
+      "placeId": null,
+      "latitude": 35.68607,
+      "longitude": 139.76999,
+      "visitCount": 1,
+      "dayCount": 1,
+      "totalDurationMs": 2000345
+    },
+    {
+      "placeId": null,
+      "latitude": 35.68927,
+      "longitude": 139.77925,
+      "visitCount": 1,
+      "dayCount": 1,
+      "totalDurationMs": 869945
+    },
+    {
+      "placeId": null,
+      "latitude": 35.69644,
+      "longitude": 139.78146,
+      "visitCount": 1,
+      "dayCount": 1,
+      "totalDurationMs": 757142
+    },
+    {
+      "placeId": null,
+      "latitude": 35.68116,
+      "longitude": 139.77034,
+      "visitCount": 1,
+      "dayCount": 1,
+      "totalDurationMs": 450756
+    },
+    {
+      "placeId": null,
+      "latitude": 35.67825,
+      "longitude": 139.76853,
+      "visitCount": 1,
+      "dayCount": 1,
+      "totalDurationMs": 450592
+    },
+    {
+      "placeId": null,
+      "latitude": 35.68449,
+      "longitude": 139.76732,
+      "visitCount": 1,
+      "dayCount": 1,
+      "totalDurationMs": 420447
+    }
+  ]
+}

@@ -11,7 +11,7 @@ import { analyzeTimeline, buildTimelineActivities, findOutlierCandidates, NamedP
 
 // Corrections and named places over the shared samples. The expected file is
 // shared with the Android and iOS tests like the plain timeline fixtures;
-// regenerate it with `npx vitest run -u src/corrections-golden.test.ts` after an
+// regenerate it with `npx vitest run src/corrections-golden.test.ts -u` after an
 // intended change and make the native implementations match.
 const samples: Record<string, { events: unknown[] }> = {
   "2026-09-01": fixture20260901,

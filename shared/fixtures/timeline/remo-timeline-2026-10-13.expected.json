@@ -1,0 +1,27 @@
+{
+  "activities": [
+    {
+      "kind": "stay",
+      "startedAt": 1791847800000,
+      "endedAt": 1791850060581,
+      "latitude": 35.6812,
+      "longitude": 139.76712,
+      "photoCount": 0
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1791850060581,
+      "endedAt": 1791852624133,
+      "untrackedMs": 0,
+      "photoCount": 0
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1791852624133,
+      "endedAt": 1791854787237,
+      "latitude": 35.6812,
+      "longitude": 139.7671,
+      "photoCount": 0
+    }
+  ]
+}

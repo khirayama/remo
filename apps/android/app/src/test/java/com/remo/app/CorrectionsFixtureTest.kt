@@ -18,7 +18,7 @@ import java.util.TimeZone
  * apps/web/src/corrections-golden.test.ts).
  */
 class CorrectionsFixtureTest {
-    // The samples were recorded in Japan Standard Time and days are counted in
+    // The samples are set in Japan Standard Time and days are counted in
     // local time, so pin the zone like the web golden test does.
     private var originalTimeZone: TimeZone? = null
 

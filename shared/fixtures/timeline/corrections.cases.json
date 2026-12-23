@@ -1,0 +1,89 @@
+{
+  "description": "Corrections and named places laid over the shared timeline samples. Each case runs remo-timeline-<day>.sample.json (plus extraEvents) through the timeline with the corrections and places; corrections.expected.json holds the result every platform has to produce. allPlaces groups the stays of every sample day (with its corrections) into all-time places.",
+  "cases": [
+    {
+      "name": "join-two-stays",
+      "day": "2026-10-11",
+      "corrections": [
+        { "id": "c-join", "kind": "join_stay", "startedAt": 1791689400000, "endedAt": 1791691859906, "createdAt": 1 }
+      ]
+    },
+    {
+      "name": "not-stay-short-stop",
+      "day": "2026-10-11",
+      "corrections": [
+        { "id": "c-not-stay", "kind": "not_stay", "startedAt": 1791692017980, "endedAt": 1791692438427, "createdAt": 1 }
+      ]
+    },
+    {
+      "name": "exclude-samples",
+      "day": "2026-09-01",
+      "corrections": [
+        { "id": "c-exclude", "kind": "exclude", "startedAt": 1788242129989, "endedAt": 1788242580745, "createdAt": 1 }
+      ]
+    },
+    {
+      "name": "newer-correction-wins-and-deleted-is-ignored",
+      "day": "2026-10-02",
+      "corrections": [
+        { "id": "c-join-newer", "kind": "join_stay", "startedAt": 1790897400000, "endedAt": 1790899769334, "createdAt": 2 },
+        { "id": "c-not-stay-older", "kind": "not_stay", "startedAt": 1790898179387, "endedAt": 1790899078865, "createdAt": 1 },
+        { "id": "c-deleted", "kind": "not_stay", "startedAt": 1790901909579, "endedAt": 1790906029367, "createdAt": 3, "deleted": true }
+      ]
+    },
+    {
+      "name": "places-snap-and-anchors",
+      "day": "2026-10-02",
+      "corrections": [],
+      "places": [
+        {
+          "id": "p-home",
+          "name": "Home",
+          "latitude": 35.681236,
+          "longitude": 139.767133,
+          "radiusMeters": 100,
+          "anchors": [{ "latitude": 35.683805, "longitude": 139.769002, "radiusMeters": 60 }]
+        },
+        { "id": "p-deleted", "name": "Gone", "latitude": 35.677068, "longitude": 139.772851, "deleted": true }
+      ]
+    },
+    {
+      "name": "outlier-run",
+      "day": "2026-10-13",
+      "extraEvents": [
+        { "id": "spike-1", "startedAt": "2026-10-13T00:30:06.000Z", "latitude": 35.701053, "longitude": 139.761792, "accuracyMeters": 10, "photoCount": 0, "source": "location", "updatedAt": "2026-10-13T00:30:06.000Z" },
+        { "id": "spike-2", "startedAt": "2026-10-13T00:30:08.000Z", "latitude": 35.701151, "longitude": 139.761891, "accuracyMeters": 10, "photoCount": 0, "source": "location", "updatedAt": "2026-10-13T00:30:08.000Z" },
+        { "id": "spike-3", "startedAt": "2026-10-13T00:30:10.000Z", "latitude": 35.701053, "longitude": 139.761991, "accuracyMeters": 10, "photoCount": 0, "source": "location", "updatedAt": "2026-10-13T00:30:10.000Z" }
+      ],
+      "corrections": []
+    },
+    {
+      "name": "outlier-run-excluded",
+      "day": "2026-10-13",
+      "extraEvents": [
+        { "id": "spike-1", "startedAt": "2026-10-13T00:30:06.000Z", "latitude": 35.701053, "longitude": 139.761792, "accuracyMeters": 10, "photoCount": 0, "source": "location", "updatedAt": "2026-10-13T00:30:06.000Z" },
+        { "id": "spike-2", "startedAt": "2026-10-13T00:30:08.000Z", "latitude": 35.701151, "longitude": 139.761891, "accuracyMeters": 10, "photoCount": 0, "source": "location", "updatedAt": "2026-10-13T00:30:08.000Z" },
+        { "id": "spike-3", "startedAt": "2026-10-13T00:30:10.000Z", "latitude": 35.701053, "longitude": 139.761991, "accuracyMeters": 10, "photoCount": 0, "source": "location", "updatedAt": "2026-10-13T00:30:10.000Z" }
+      ],
+      "corrections": [
+        { "id": "c-exclude-spike", "kind": "exclude", "startedAt": 1791851406000, "endedAt": 1791851410000, "createdAt": 1 }
+      ]
+    }
+  ],
+  "allPlaces": {
+    "days": ["2026-09-01", "2026-10-01", "2026-10-02", "2026-10-11", "2026-10-13"],
+    "corrections": [
+      { "id": "c-join", "kind": "join_stay", "startedAt": 1791689400000, "endedAt": 1791691859906, "createdAt": 1 }
+    ],
+    "places": [
+      {
+        "id": "p-home",
+        "name": "Home",
+        "latitude": 35.681236,
+        "longitude": 139.767133,
+        "radiusMeters": 100,
+        "anchors": [{ "latitude": 35.683805, "longitude": 139.769002, "radiusMeters": 60 }]
+      }
+    ]
+  }
+}

@@ -3,7 +3,7 @@ import { buildMcpClientExamples } from "./mcp-clients";
 
 // The snippets are shared with the Android and iOS tests, which build them
 // with their own implementations. After an intended change, regenerate with
-// `npx vitest run -u src/mcp-clients.test.ts`, then make the native
+// `npx vitest run src/mcp-clients.test.ts -u`, then make the native
 // implementations match.
 describe("MCP client examples", () => {
   it("match the snippets every platform shows", async () => {

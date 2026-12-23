@@ -1,0 +1,72 @@
+{
+  "activities": [
+    {
+      "kind": "stay",
+      "startedAt": 1791689400000,
+      "endedAt": 1791690939466,
+      "latitude": 35.68126,
+      "longitude": 139.76711,
+      "photoCount": 1
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1791690939466,
+      "endedAt": 1791691030224,
+      "untrackedMs": 0,
+      "photoCount": 0
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1791691030224,
+      "endedAt": 1791691859906,
+      "latitude": 35.68235,
+      "longitude": 139.76557,
+      "photoCount": 2
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1791691859906,
+      "endedAt": 1791692017980,
+      "untrackedMs": 0,
+      "photoCount": 0
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1791692017980,
+      "endedAt": 1791692438427,
+      "latitude": 35.68449,
+      "longitude": 139.76732,
+      "photoCount": 0
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1791692438427,
+      "endedAt": 1791692617807,
+      "untrackedMs": 0,
+      "photoCount": 0
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1791692617807,
+      "endedAt": 1791694618152,
+      "latitude": 35.68607,
+      "longitude": 139.76999,
+      "photoCount": 1
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1791694618152,
+      "endedAt": 1791695056824,
+      "untrackedMs": 0,
+      "photoCount": 0
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1791695056824,
+      "endedAt": 1791696896058,
+      "latitude": 35.6812,
+      "longitude": 139.76713,
+      "photoCount": 1
+    }
+  ]
+}

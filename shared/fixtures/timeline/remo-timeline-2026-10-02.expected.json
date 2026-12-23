@@ -1,0 +1,102 @@
+{
+  "activities": [
+    {
+      "kind": "stay",
+      "startedAt": 1790897400000,
+      "endedAt": 1790897980508,
+      "latitude": 35.68122,
+      "longitude": 139.7671,
+      "photoCount": 0
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1790897980508,
+      "endedAt": 1790898179387,
+      "untrackedMs": 0,
+      "photoCount": 0
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1790898179387,
+      "endedAt": 1790899078865,
+      "latitude": 35.68378,
+      "longitude": 139.76898,
+      "photoCount": 0
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1790899078865,
+      "endedAt": 1790899278810,
+      "untrackedMs": 0,
+      "photoCount": 0
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1790899278810,
+      "endedAt": 1790899769334,
+      "latitude": 35.68123,
+      "longitude": 139.76713,
+      "photoCount": 0
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1790899769334,
+      "endedAt": 1790899993159,
+      "untrackedMs": 0,
+      "photoCount": 0
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1790899993159,
+      "endedAt": 1790900552903,
+      "latitude": 35.68122,
+      "longitude": 139.7671,
+      "photoCount": 0
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1790900552903,
+      "endedAt": 1790901161087,
+      "untrackedMs": 0,
+      "photoCount": 0
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1790901161087,
+      "endedAt": 1790901611679,
+      "latitude": 35.67825,
+      "longitude": 139.76853,
+      "photoCount": 0
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1790901611679,
+      "endedAt": 1790901909579,
+      "untrackedMs": 0,
+      "photoCount": 1
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1790901909579,
+      "endedAt": 1790906029367,
+      "latitude": 35.67708,
+      "longitude": 139.77286,
+      "photoCount": 0
+    },
+    {
+      "kind": "movement",
+      "startedAt": 1790906029367,
+      "endedAt": 1790906580453,
+      "untrackedMs": 0,
+      "photoCount": 1
+    },
+    {
+      "kind": "stay",
+      "startedAt": 1790906580453,
+      "endedAt": 1790907399421,
+      "latitude": 35.6812,
+      "longitude": 139.76713,
+      "photoCount": 0
+    }
+  ]
+}

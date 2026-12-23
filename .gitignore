@@ -24,3 +24,5 @@ coverage/
 
 # JSON exports from the app
 remo-timeline-*.json
+# ...but not the invented test fixtures, which use the same names
+!shared/fixtures/timeline/remo-timeline-*.json

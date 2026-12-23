@@ -10,7 +10,7 @@ import { buildTimelineActivities } from "./timeline-map";
 // The expected activities are shared with the Android and iOS tests, which
 // run the same fixture through their own implementations of the timeline
 // algorithm. After an intended algorithm change, regenerate the file with
-// `npx vitest run -u src/golden.test.ts`, then make the native
+// `npx vitest run src/golden.test.ts -u`, then make the native
 // implementations match.
 function activitySummary(events: LifeEvent[]) {
   return buildTimelineActivities(events).map((activity) => ({
@@ -28,7 +28,8 @@ function activitySummary(events: LifeEvent[]) {
 // 2026-09-01: a quiet day at home. 2026-10-01: a recording hole with photos
 // in it. 2026-10-02: walks with stale fixes that jump back along the path.
 // 2026-10-11: a stop near home, a short stop on a walk, small jumps back.
-// 2026-10-13: a walk that turns around nearby, fixes jumping back on arrival.
+// 2026-10-13: a lap around a small park, fixes jumping back on arrival.
+// All five are invented (shared/fixtures/timeline/generate.mjs).
 const fixtures = {
   "2026-09-01": fixture20260901,
   "2026-10-01": fixture20261001,
