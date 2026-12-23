@@ -8,7 +8,7 @@
  *   cd apps/web && npx vitest run src/timeline-merge.properties.test.ts
  */
 import "fake-indexeddb/auto";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimRecords, type LifeEvent } from "./life-log";
 import {

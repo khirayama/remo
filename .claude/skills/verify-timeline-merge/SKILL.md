@@ -9,7 +9,7 @@ description: "Property-based verification of the download merge in apps/web/src/
 
 This check generates local records, backup records and deletions over the whole input space it models and asserts four rules against the **real function** (no hand model). It runs on `fake-indexeddb`, the same way the existing storage tests do, and takes under a second.
 
-The tool is [fast-check](https://fast-check.dev) 4.11.0 (exact version in `apps/web/package.json` and the lockfile), used with the repo's own Vitest. Why not a verifier: TypeScript has no practical code-level verifier here, and this is a deterministic data-structure invariant rather than a concurrency property, so generated inputs against the real code answer the question at the lowest cost.
+The tool is [fast-check](https://fast-check.dev) 5.0.1 (exact version in `apps/web/package.json` and the lockfile), used with the repo's own Vitest. Why not a verifier: TypeScript has no practical code-level verifier here, and this is a deterministic data-structure invariant rather than a concurrency property, so generated inputs against the real code answer the question at the lowest cost.
 
 ## Run it
 

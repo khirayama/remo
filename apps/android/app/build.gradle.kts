@@ -4,7 +4,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
@@ -47,7 +46,8 @@ fun buildConfigString(value: String): String =
 
 android {
     namespace = "com.remo.app"
-    compileSdk = 36
+    // Compose needs the 37.1 APIs to compile; targetSdk below decides the runtime behavior.
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = providers.gradleProperty("applicationId").orElse("com.remo.app").get()
@@ -137,8 +137,8 @@ dependencies {
     implementation(libs.androidx.health.connect)
     testImplementation(libs.junit)
     // android.jar only has org.json stubs; the golden test parses the shared fixture.
-    testImplementation("org.json:json:20250517")
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.json:json:20261213")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
