@@ -1,5 +1,5 @@
 // Recovers the time of location samples recorded while the device clock was
-// wrong (docs/device-clock.md). This is the reference implementation: the
+// wrong (docs/DEVICE-CLOCK.md). This is the reference implementation: the
 // Android and iOS ports must produce shared/fixtures/clock/cases.expected.json.
 
 /** Below this difference the device clock is trusted and a record is left alone. */

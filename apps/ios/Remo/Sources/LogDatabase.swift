@@ -929,7 +929,7 @@ final class LogDatabase: @unchecked Sendable {
         }
         if version < 6 {
             // What the correction of a wrong device clock needs
-            // (docs/device-clock.md). Only `device_started_at` is synced.
+            // (docs/DEVICE-CLOCK.md). Only `device_started_at` is synced.
             try connection.transaction {
                 try connection.execute("""
                     ALTER TABLE entries ADD COLUMN device_started_at REAL;

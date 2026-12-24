@@ -26,7 +26,7 @@ Web・API・Android・iOS をそろえて出すときの手順。版ごとの注
 
 ## 端末の時計の補正（0.2.0）
 
-設計は [device-clock.md](./device-clock.md)。
+設計は [device-clock.md](./DEVICE-CLOCK.md)。
 
 ### 変わるもの
 

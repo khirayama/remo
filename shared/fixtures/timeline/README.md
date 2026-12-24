@@ -13,6 +13,6 @@
 - `remo-timeline-2026-10-13.sample.json`: 小さな公園を 1 周する散歩（滞在にしない）、帰宅直後に約 190m 手前へ飛び戻る測位（家の滞在に含める）
 - `remo-timeline-<日付>.expected.json`: 各サンプルから作られる滞在・移動（開始・終了時刻、滞在の座標、移動の記録なし時間、写真数）。Web（`apps/web/src/golden.test.ts`）・Android（`SharedTimelineFixtureTest`）・iOS（`SharedTimelineFixtureTests`）が同じ結果になることを確認します。判定ロジックを意図して変更したときは `cd apps/web && npx vitest run src/golden.test.ts -u` で再生成し、Android/iOSの実装を合わせてください
 
-- `corrections.cases.json` / `corrections.expected.json`: 上のサンプルに補正（測位の除外・滞在をつなげる・滞在ではない）と名前付きの場所（基準点）を重ねたケースと、その結果（活動・外れ値の候補・すべての滞在のまとめ）。Web（`apps/web/src/corrections-golden.test.ts`）・Android・iOS が同じ結果になることを確認します。再生成は `cd apps/web && npx vitest run src/corrections-golden.test.ts -u`（[docs/corrections.md](../../../docs/corrections.md)）
+- `corrections.cases.json` / `corrections.expected.json`: 上のサンプルに補正（測位の除外・滞在をつなげる・滞在ではない）と名前付きの場所（基準点）を重ねたケースと、その結果（活動・外れ値の候補・すべての滞在のまとめ）。Web（`apps/web/src/corrections-golden.test.ts`）・Android・iOS が同じ結果になることを確認します。再生成は `cd apps/web && npx vitest run src/corrections-golden.test.ts -u`（[docs/CORRECTIONS.md](../../../docs/CORRECTIONS.md)）
 
 Web で確認する場合は、開発サーバーを起動して「設定 → JSONをインポート」から JSON を読み込んでください。インポート後は現在のユーザーのローカルデータへ追加されます。

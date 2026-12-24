@@ -1,5 +1,5 @@
 // Recovers the time of location samples recorded while the device clock was
-// wrong (docs/device-clock.md). A port of apps/web/src/device-clock.ts; it
+// wrong (docs/DEVICE-CLOCK.md). A port of apps/web/src/device-clock.ts; it
 // must produce shared/fixtures/clock/cases.expected.json.
 
 /// Below this difference the device clock is trusted and a record is left alone.

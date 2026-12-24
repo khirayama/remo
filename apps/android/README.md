@@ -41,7 +41,7 @@ Jetpack Compose製のタイムラインアプリです。認証トークンはAn
 
 ## Google Play のクローズドテストへの配布
 
-`just release`（[docs/release.md](../../docs/release.md)）が、ほかの 3 つと合わせて配布します。Android だけを出すときは:
+`just release`（[docs/RELEASE.md](../../docs/RELEASE.md)）が、ほかの 3 つと合わせて配布します。Android だけを出すときは:
 
 ```bash
 just android release 0.2.0 263541530   # 版、versionCode（アップロードのたびに上げる）

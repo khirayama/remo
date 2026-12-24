@@ -39,7 +39,7 @@ Xcode 27でSimulator.appはDeviceHubに置き換わりました。DeviceHubは�
 
 ## TestFlight への配布
 
-`just release`（[docs/release.md](../../docs/release.md)）が、ほかの 3 つと合わせて配布します。iOS だけを出すときは:
+`just release`（[docs/RELEASE.md](../../docs/RELEASE.md)）が、ほかの 3 つと合わせて配布します。iOS だけを出すときは:
 
 ```bash
 just ios release 0.2.0 263541530   # 版（CFBundleShortVersionString）、ビルド番号（CFBundleVersion。同じ版でアップロードのたびに上げる）

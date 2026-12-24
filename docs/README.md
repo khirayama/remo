@@ -4,11 +4,11 @@
 
 ## 設計・仕様
 
-- [architecture.md](./architecture.md) — 記録から Timeline までの流れ、データの保存先、同期、プラットフォームごとの記録
-- [corrections.md](./corrections.md) — 補正・統合・場所名の規則と同期
-- [device-clock.md](./device-clock.md) — 端末の時計がずれたときの記録時刻の求め方
-- [mcp.md](./mcp.md) — 外部 API（MCP）、トークン、ツール
+- [architecture.md](./ARCHITECTURE.md) — 記録から Timeline までの流れ、データの保存先、同期、プラットフォームごとの記録
+- [corrections.md](./CORRECTIONS.md) — 補正・統合・場所名の規則と同期
+- [device-clock.md](./DEVICE-CLOCK.md) — 端末の時計がずれたときの記録時刻の求め方
+- [mcp.md](./MCP.md) — 外部 API（MCP）、トークン、ツール
 
 ## 運用
 
-- [release.md](./release.md) — Web・API・Android・iOS のリリース手順と版ごとの注意
+- [release.md](./RELEASE.md) — Web・API・Android・iOS のリリース手順と版ごとの注意

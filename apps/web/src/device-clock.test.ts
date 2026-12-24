@@ -4,7 +4,7 @@ import { CLOCK_JUMP_THRESHOLD_MS, ClockAnchor, ClockSample, correctDeviceClock, 
 
 // The expected file is shared with the Android and iOS tests; regenerate it
 // with `npx vitest run src/device-clock.test.ts -u` after an intended change
-// and make the native implementations match (docs/device-clock.md).
+// and make the native implementations match (docs/DEVICE-CLOCK.md).
 type Case = { name: string; samples: ClockSample[]; anchors: ClockAnchor[] };
 const cases = fixture.cases as Case[];
 
