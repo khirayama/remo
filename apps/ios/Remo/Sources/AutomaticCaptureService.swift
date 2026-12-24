@@ -169,8 +169,22 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         switch manager.authorizationStatus {
         case .authorizedAlways: activate()
         case .authorizedWhenInUse: activate(); requestAlwaysUpgrade()
-        default: status = "位置情報の許可を確認中…"; manager.requestWhenInUseAuthorization()
+        case .denied, .restricted:
+            // The system no longer asks; recording starts once its settings allow it.
+            setEnabled(true)
+            status = "設定から位置情報を許可してください"
+        default:
+            // Kept before the answer arrives: the authorization change starts
+            // the recording only when it is on.
+            setEnabled(true)
+            status = "位置情報の許可を確認中…"
+            manager.requestWhenInUseAuthorization()
         }
+    }
+
+    private func setEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: enabledKey)
     }
 
     private func requestAlwaysUpgrade() {
@@ -180,8 +194,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
     }
 
     private func activate() {
-        isEnabled = true
-        UserDefaults.standard.set(true, forKey: enabledKey)
+        setEnabled(true)
         start()
     }
 
@@ -190,17 +203,18 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
             status = "設定から位置情報を許可してください"
             return
         }
+        status = "通常10秒／静止時5分で記録中"
+        // Opening the app while it rests in one place must not turn the GPS
+        // back up: only movement ends the stationary mode.
+        if mode == .stationary { return }
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = kCLDistanceFilterNone
         manager.startUpdatingLocation()
-        stationaryTimer?.invalidate()
-        stationaryTimer = nil
         // Kept on in every mode: it is what makes the system relaunch the app
         // after it was terminated or the phone restarted, so recording resumes
         // without the app being opened.
         manager.startMonitoringSignificantLocationChanges()
         startActivityMonitoring()
-        status = "通常10秒／静止時5分で記録中"
     }
 
     private func stop() {
@@ -209,7 +223,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         stationaryTimer?.invalidate()
         stationaryTimer = nil
         stopActivityMonitoring()
-        isEnabled = false
+        setEnabled(false)
         mode = .normal
         locationHistory.removeAll()
         lastObservedLocation = nil
@@ -218,7 +232,6 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         lastLoggedUptime = nil
         lastLoggedEntry = nil
         status = "自動記録はオフ"
-        UserDefaults.standard.set(false, forKey: enabledKey)
     }
 
     private func startActivityMonitoring() {
