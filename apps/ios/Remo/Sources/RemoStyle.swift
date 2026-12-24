@@ -317,6 +317,13 @@ struct IconButton: View {
 }
 
 /// Transient message pinned to the bottom of the screen, like a Material snackbar.
+/// Reaches the 44pt a finger needs, for a control drawn smaller than that.
+struct TapArea: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: min(0, (rect.height - 44) / 2)))
+    }
+}
+
 struct Snackbar: View {
     let message: String
     var body: some View {

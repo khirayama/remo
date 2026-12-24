@@ -19,11 +19,12 @@ struct PhotoSelection: Identifiable {
 
 /// A place whose revisits are shown, with its already resolved label if any.
 /// `visits` is set when the place comes from the all-places map, so the sheet
-/// shows exactly the visits grouped into that place.
+/// shows exactly the visits grouped into that place, within its `period`.
 struct PlaceHistoryTarget: Identifiable {
     let coordinate: CLLocationCoordinate2D
     let label: StayPlaceLabel?
     var visits: [StaySummary]?
+    var period = PlacePeriod.all
     var id: String { "\(coordinate.latitude),\(coordinate.longitude)" }
 }
 
@@ -279,7 +280,7 @@ struct TimelineHomeView: View {
             }
         }
         .sheet(item: $historyTarget) { target in
-            PlaceHistorySheet(stays: stayIndex.stays, target: target, onClose: { historyTarget = nil }, onRename: { onRenamePlace(target.coordinate, $0) }, onSavePlaces: onSavePlaces) { day in
+            PlaceHistorySheet(stays: stayIndex.stays, staysRevision: stayIndex.revision, target: target, onClose: { historyTarget = nil }, onRename: { onRenamePlace(target.coordinate, $0) }, onSavePlaces: onSavePlaces) { day in
                 historyTarget = nil
                 mode = .day
                 date = day
@@ -329,7 +330,7 @@ struct TimelineHomeView: View {
 
     private func selectPlace(_ place: AllTimeStayPlace) {
         selectedPlaceID = place.id
-        historyTarget = PlaceHistoryTarget(coordinate: place.coordinate, label: allPlaceLabels[place.id], visits: place.visits)
+        historyTarget = PlaceHistoryTarget(coordinate: place.coordinate, label: allPlaceLabels[place.id], visits: place.visits, period: period)
     }
 
     private var mapControls: some View {
@@ -1465,14 +1466,23 @@ private extension View {
     }
 }
 
+/// What a place's history is built from.
+private struct HistorySource: Equatable {
+    let staysRevision: Int
+    let places: [NamedPlace]
+}
+
 private struct PlaceHistorySheet: View {
     let stays: [StaySummary]?
+    let staysRevision: Int
     let target: PlaceHistoryTarget
     let onClose: () -> Void
     let onRename: (String) -> Void
     let onSavePlaces: ([NamedPlace]) -> Void
     let onOpenDay: (Date) -> Void
     @State private var history: StayVisitHistory?
+    /// The named places when the sheet opened; changing them regroups the visits.
+    @State private var openedPlaces: [NamedPlace]?
     @State private var naming = false
     @State private var draftName = ""
     @State private var merging = false
@@ -1512,11 +1522,13 @@ private struct PlaceHistorySheet: View {
         .presentationDragIndicator(.hidden)
         .presentationCornerRadius(RemoRadius.extraLarge)
         .presentationBackground(RemoStyle.surface)
-        .task(id: "\(stays?.count ?? 0)@\(namedPlaces.places.count)") {
+        .task(id: HistorySource(staysRevision: staysRevision, places: namedPlaces.places)) {
+            let places = namedPlaces.places
+            if openedPlaces == nil { openedPlaces = places }
             // Read from the stay index, so the history matches the all-places
             // map; until the index is ready the sheet shows that it is being prepared.
-            if let visits = target.visits { return history = stayVisitHistory(visits: visits) }
-            if let stays { history = stayVisitHistory(from: stays, target: target.coordinate, places: namedPlaces.places) }
+            if let visits = target.visits, openedPlaces == places { return history = stayVisitHistory(visits: visits) }
+            if let stays { history = stayVisitHistory(from: stays.filter { target.period.includes($0) }, target: target.coordinate, places: places) }
         }
         .placeNameAlert(isPresented: $naming, named: named, draft: $draftName, onSave: onRename)
     }
@@ -1586,6 +1598,7 @@ private struct PlaceHistorySheet: View {
                             .padding(.horizontal, 10)
                             .frame(minHeight: 26)
                             .background(selected ? RemoStyle.greenContainer : RemoStyle.surfaceMuted, in: Capsule())
+                            .contentShape(TapArea())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1738,6 +1751,7 @@ private struct ModeToggle: View {
                         .padding(.horizontal, 14)
                         .frame(minHeight: 30)
                         .background(mode == value ? RemoStyle.greenContainer : .clear, in: Capsule())
+                        .contentShape(TapArea())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(mode == value ? .isSelected : [])
@@ -1766,6 +1780,7 @@ private struct AllPlacesHeader: View {
                             .padding(.horizontal, 12)
                             .frame(minHeight: 28)
                             .background(period == value ? RemoStyle.greenContainer : .clear, in: Capsule())
+                            .contentShape(TapArea())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(period == value ? .isSelected : [])
