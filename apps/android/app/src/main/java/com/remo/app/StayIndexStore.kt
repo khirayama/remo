@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,13 +32,14 @@ internal object StayIndexStorage {
     fun load(context: Context, timeZone: String): StayIndexCache =
         runCatching { decode(String(file(context).readFully(), Charsets.UTF_8)) }.getOrNull().usableFor(timeZone)
 
-    fun save(context: Context, cache: StayIndexCache) {
+    /** False when the index could not be written; the previous one is still there. */
+    fun save(context: Context, cache: StayIndexCache): Boolean {
         val file = file(context)
-        val output = runCatching { file.startWrite() }.getOrNull() ?: return
-        runCatching {
+        val output = runCatching { file.startWrite() }.getOrNull() ?: return false
+        return runCatching {
             output.write(encode(cache).toByteArray(Charsets.UTF_8))
             file.finishWrite(output)
-        }.onFailure { file.failWrite(output) }
+        }.onFailure { file.failWrite(output) }.isSuccess
     }
 
     fun delete(context: Context) {
@@ -135,12 +137,17 @@ internal fun rememberStayIndex(context: Context, store: LogStore): StayIndexStat
                         else store.recordedDays().filter { it !in cache.days } + dirty.map(DirtyDay::day)
                     val tokens = dirty.associateBy(DirtyDay::day)
                     var unsaved = 0
+                    val finished = mutableListOf<DirtyDay>()
+                    // A day stays marked until its stays are on disk.
+                    suspend fun save() {
+                        if (StayIndexStorage.save(context, cache)) store.clearDirtyDays(finished)
+                    }
                     try {
                         val result = refreshStayIndex(
                             cache, days, today,
                             loadDay = { day -> store.entriesOfDay(day) },
                             onDay = { day ->
-                                tokens[day]?.let { store.clearDirtyDays(listOf(it)) }
+                                tokens[day]?.let(finished::add)
                                 unsaved += 1
                             },
                             onProgress = { done, total -> withContext(Dispatchers.Main) {
@@ -152,11 +159,11 @@ internal fun rememberStayIndex(context: Context, store: LogStore): StayIndexStat
                         // by writing the old days back.
                         if (store.generation == generation) {
                             if (!cache.complete) cache.complete = true
-                            if (result.changed || unsaved > 0) StayIndexStorage.save(context, cache)
+                            if (result.changed || unsaved > 0) save()
                         }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         // Keep the days that were finished before the update was superseded.
-                        if (unsaved > 0 && store.generation == generation) StayIndexStorage.save(context, cache)
+                        if (unsaved > 0 && store.generation == generation) withContext(NonCancellable) { save() }
                         throw cancelled
                     }
                     // Today (and any record dated later) is detected on every update.
