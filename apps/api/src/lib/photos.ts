@@ -33,15 +33,17 @@ export function queuePhotoCleanup(db: D1Database, prefix: string, before: number
   ).bind(prefix, before);
 }
 
-// Both statements run in one batch. The first adds rows only while the account
-// and the record are under their limits, and the second adds what the first
-// inserted (changes()) to the counter, so concurrent uploads cannot both pass
-// a check made before either was counted.
+// Both statements run in one batch. The first adds rows only while the record
+// exists and the account and the record are under their limits, and the second
+// adds what the first inserted (changes()) to the counter, so concurrent
+// uploads cannot both pass a check made before either was counted, and an
+// upload that a deletion overtook does not list its image again.
 function recordPreviews(db: D1Database, userId: string, eventId: string, digests: string[]): D1PreparedStatement[] {
   return [
     db.prepare(
       `INSERT OR IGNORE INTO photo_preview (user_id, event_id, digest)
        SELECT ?1, ?2, value FROM json_each(?3)
+       WHERE EXISTS (SELECT 1 FROM life_event WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NULL)
        LIMIT MAX(0, MIN(
          ?4 - COALESCE((SELECT preview_count FROM user_sync_state WHERE user_id = ?1), 0),
          ?5 - (SELECT COUNT(*) FROM photo_preview WHERE user_id = ?1 AND event_id = ?2)))`,
@@ -169,6 +171,8 @@ photoRoutes.put("/photos/:eventId/:digest", async (c) => {
   if (inserted?.meta.changes) return c.body(null, 204);
   const stored = await c.env.DB.prepare(`SELECT ${notRecorded} AS missing`).bind(userId, eventId, digest).first<{ missing: number }>();
   if (!stored?.missing) return c.body(null, 204);
+  // The record was deleted while its image was being stored.
+  if (!await photoEvent(c, eventId)) return c.json({ error: { code: "not_found" } }, 404);
   return c.json({ error: { code: "storage_limit", message: "The photo preview limit has been reached" } }, 507);
 });
 

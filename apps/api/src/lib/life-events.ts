@@ -1051,7 +1051,12 @@ lifeEventRoutes.post("/events/batch", async (c) => {
       for (const deletion of eventDeletions) {
         const isDeleted = "EXISTS (SELECT 1 FROM life_event WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NOT NULL)";
         trailing.push(
-          db.prepare(`INSERT OR IGNORE INTO photo_cleanup(prefix) SELECT ?1 || '/' || ?2 || '/' WHERE ${isDeleted}`).bind(user.id, deletion.id),
+          // A request already queued for the record may only cover images up to
+          // some time; the whole record goes now.
+          db.prepare(
+            `INSERT INTO photo_cleanup(prefix) SELECT ?1 || '/' || ?2 || '/' WHERE ${isDeleted}
+             ON CONFLICT(prefix) DO UPDATE SET before_ms = NULL, start_after = NULL`,
+          ).bind(user.id, deletion.id),
           db.prepare(
             `UPDATE user_sync_state SET preview_count = MAX(0, preview_count
                - (SELECT COUNT(*) FROM photo_preview WHERE user_id = ?1 AND event_id = ?2))

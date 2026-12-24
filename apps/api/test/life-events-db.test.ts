@@ -944,6 +944,49 @@ describe("photo preview storage", () => {
     expect(database.prepare("SELECT preview_count FROM user_sync_state").get()).toEqual({ preview_count: MAX_PREVIEWS_PER_USER });
   });
 
+  it("removes every image of a record deleted after a manifest queued it", async () => {
+    const { as, env } = setup();
+    const user = as("user-1");
+    await user.batch({ events: [photo("pic", 10)] });
+    const { objects, state, bucket } = fakeBucket();
+    const photos = photoApp(env, bucket);
+    await photos.upload(1);
+    await photos.manifest([]);
+    // Uploaded after the time the manifest's cleanup request covers.
+    state.clock = Date.now() + 60_000;
+    expect((await photos.upload(2)).status).toBe(204);
+    await user.batch({ deletions: [{ id: "pic", deletedAt: 20 }] });
+    await purgePhotoCleanup(env.DB, bucket);
+    expect([...objects.keys()]).toEqual([]);
+  });
+
+  it("does not list an image whose record was deleted while it was being stored", async () => {
+    const { as, database, env } = setup();
+    await as("user-1").batch({ events: [photo("pic", 10)] });
+    const { objects, state, bucket } = fakeBucket();
+    const photos = photoApp(env, bucket);
+    state.onPut = () => database.exec("UPDATE life_event SET deleted_at = 20 WHERE id = 'pic'");
+    expect((await photos.upload(1)).status).toBe(404);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_preview").get()).toEqual({ count: 0 });
+    expect(database.prepare("SELECT preview_count FROM user_sync_state").get()).toEqual({ preview_count: 0 });
+    await purgePhotoCleanup(env.DB, bucket);
+    expect(objects.size).toBe(0);
+  });
+
+  it("removes expired sessions even when R2 fails", async () => {
+    const { as, database, env } = setup();
+    await as("user-1").batch({ events: [photo("pic", 10)] });
+    const { state, bucket } = fakeBucket();
+    const photos = photoApp(env, bucket);
+    state.clock = Date.now() - 60_000;
+    await photos.upload(1);
+    await photos.manifest([]);
+    database.exec("INSERT INTO verification (id, identifier, value, expires_at, created_at, updated_at) VALUES ('v', 'i', 'x', 1, 1, 1)");
+    state.failDeletes = true;
+    await expect(runMaintenance(env.DB, Date.now(), bucket)).rejects.toThrow("R2 unavailable");
+    expect(database.prepare("SELECT COUNT(*) AS count FROM verification").get()).toEqual({ count: 0 });
+  });
+
   it("records legacy images only up to the preview limit and skips queued ones", async () => {
     const { as, database, env } = setup();
     await as("user-1").batch({ events: [photo("pic", 10)] });

@@ -21,12 +21,13 @@ export async function runMaintenance(db: D1Database, now: number, bucket?: R2Buc
   const tombstones = await purgeExpiredTombstones(db, now);
   const corrections = await purgeDeletedCorrections(db, now);
   const places = await purgeDeletedPlaces(db, now);
-  const photoCleanup = bucket ? await purgePhotoCleanup(db, bucket) : undefined;
   const [sessions, verifications, apiTokens] = await db.batch([
     db.prepare("DELETE FROM session WHERE expires_at < ?1").bind(now),
     db.prepare("DELETE FROM verification WHERE expires_at < ?1").bind(now),
     db.prepare("DELETE FROM api_token WHERE expires_at <= ?1").bind(now),
   ]);
+  // Last: an R2 failure must not keep expired sessions and tokens.
+  const photoCleanup = bucket ? await purgePhotoCleanup(db, bucket) : undefined;
   return {
     tombstones,
     corrections,

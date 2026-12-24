@@ -35,11 +35,11 @@ npm run dev
 
 同期時はrecordの`updatedAt`（端末時計）で競合を解決し、古い更新で新しい内容を上書きしません。削除の`deletedAt`も同じ端末時計で比較するため、削除と他端末の編集は新しい方が勝ちます。時計が進んだ端末が以後の競合で勝ち続けないよう、`updatedAt`・`deletedAt`はサーバー時刻+5分を上限にします。`startedAt`は1900年以降かつサーバー時刻+1日以内だけ受け付けます。
 
-すべての応答に`X-Remo-Server-Time`（サーバー時刻のUTCミリ秒）を付けます。端末の時計がずれていた位置サンプルは、補正した`startedAt`に加えて端末の時計が示した時刻`deviceStartedAt`（任意、UTCミリ秒。1900年〜2200年で、未来の上限は適用しない。`startedAt`と同じなら保存しない）を持てます（[docs/device-clock.md](../../docs/device-clock.md)）。写真記録では保存しません。
+すべての応答に`X-Remo-Server-Time`（サーバー時刻のUTCミリ秒）を付けます。端末の時計がずれていた位置サンプルは、補正した`startedAt`に加えて端末の時計が示した時刻`deviceStartedAt`（任意、UTCミリ秒。1900年〜2200年で、未来の上限は適用しない。`startedAt`と同じなら保存しない）を持てます（[docs/DEVICE-CLOCK.md](../../docs/DEVICE-CLOCK.md)）。写真記録では保存しません。
 
 Cookie認証（Web）の書き込みは、`CORS_ALLOWED_ORIGINS` に含まれる `Origin` と `Content-Type: application/json`（JSON本文のエンドポイント）を必須にします。Bearerトークン（ネイティブアプリ）は対象外です。本番のWebはWeb側Workerの `/api/*` プロキシ経由で同一オリジンから呼び出すため、セッションCookieは `SameSite=Lax` です。デプロイ時は、Web（プロキシ）を先に、APIを後に反映してください。`CORS_ALLOWED_ORIGINS` と `BETTER_AUTH_TRUSTED_ORIGINS` には、このプロジェクトが実際に配信しているオリジンだけを書いてください（Better Authはパスワード再設定のリンクを信頼済みオリジンへリダイレクトします）。
 
-R2には`remo-photo-previews-dev`と`remo-photo-previews`のプライベートバケットを使います。レコード削除・全データ削除・アカウント削除では画像を直ちに参照不可にし、毎時のCronがR2オブジェクトを順次削除します（1回あたり100件の削除予約。削除予約は写真レコードの削除時だけ作ります）。元写真の復元には利用できません。
+R2には`remo-photo-previews-dev`と`remo-photo-previews`のプライベートバケットを使います。レコード削除・全データ削除・アカウント削除では画像を直ちに参照不可にし、毎時のCronがR2オブジェクトを順次削除します（1回あたり100件の削除予約。削除予約は写真の一覧の更新と、バックアップの上限で断った画像にも作ります）。元写真の復元には利用できません。
 
 ## 保存形式とD1の読み書きコスト
 
