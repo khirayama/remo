@@ -25,6 +25,7 @@ const STATIONARY_HISTORY_WINDOW_MS = 5 * 60 * 1000;
 const MOVEMENT_DISTANCE_M = 75;
 const MOVEMENT_SPEED_MPS = 1.2;
 const CAPTURE_RUNNING_STATUS = "通常10秒／静止時5分で記録中";
+const LOCATION_UNAVAILABLE_STATUS = "位置情報を取得できませんでした";
 
 // Map colors shared with apps/android TimelineMap.kt / RouteRenderPath.kt.
 // The dark map needs lighter marks to keep the same contrast.
@@ -142,8 +143,8 @@ function numberMarker(point: L.LatLngExpression, value: number | string, opacity
   return L.marker(point, { icon, interactive: false, keyboard: false, opacity, zIndexOffset: 200 });
 }
 
-function placeLabel(places: Place[], coordinate: { latitude: number; longitude: number }) {
 /** A place's name, or its coordinate when it has none. */
+function placeLabel(places: Place[], coordinate: { latitude: number; longitude: number }) {
   return namedPlaceAt(places, coordinate)?.name ?? coordinates(coordinate);
 }
 
@@ -1645,6 +1646,10 @@ const SYNC_STATUS_TEXT: Record<SyncFailure | "offline", string> = {
   offline: "オフライン · 端末に保存済み",
 };
 const SYNC_STORAGE_FULL = "保存上限に達しました · 端末に保存済み";
+/** Messages of work that is still running: they stay until its result replaces them. */
+const READING_PHOTOS = "写真を読み込み中…";
+const READING_JSON = "JSONを読み込み中…";
+const DELETING_RECORDS = "記録を削除中…";
 const CAPTURE_PREFERENCE_KEY = "remo:location-capture";
 
 /** The last successful backup, or undefined when site data is blocked. */
@@ -1705,7 +1710,7 @@ function SignOutDialog({ unsaved, onDismiss, onSignOut }: { unsaved: number; onD
   </Dialog>;
 }
 
-function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOpenAuth: () => void }) {
+function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; email: string }; /** Shown once when the screen opens. */ notice?: string; /** Hands a message to the screen that follows the end of the session. */ onLeave: (notice: string) => void; onOpenAuth: () => void }) {
   const [storageId] = useState(() => localDeviceStorageId());
   const accountId = user?.id;
   const [lastBackupAt, setLastBackupAt] = useState<string>();
@@ -1750,14 +1755,16 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
   const [ownership, setOwnership] = useState<Ownership>();
   const [currentLocation, setCurrentLocation] = useState<CurrentLocation>();
   const [captureStatus, setCaptureStatus] = useState(CAPTURE_RUNNING_STATUS);
-  const [photoStatus, setPhotoStatus] = useState<string>();
+  const [photoStatus, setPhotoStatus] = useState(notice);
   const [storageStatus, setStorageStatus] = useState<string>();
   const captureModeRef = useRef<"normal" | "stationary">("normal");
   const locationHistoryRef = useRef<{ latitude: number; longitude: number; speedMps: number | null; accuracyMeters: number | null; receivedAt: number }[]>([]);
   const lastObservedLocationRef = useRef<{ latitude: number; longitude: number; speedMps: number | null; accuracyMeters: number | null; receivedAt: number } | undefined>(undefined);
   const lastAcceptedFixRef = useRef<{ timestamp: number; accuracyMeters: number } | undefined>(undefined);
   const lastLoggedRef = useRef<{ receivedAt: number; event: LifeEvent } | undefined>(undefined);
-  const syncInFlightRef = useRef(false);
+  /** The running sync: [done] settles when it has finished or stopped. */
+  const runningSyncRef = useRef<{ controller: AbortController; done: Promise<void> } | undefined>(undefined);
+  const syncPausedRef = useRef(false);
   // A change made during a sync sets this so its upload is not deferred to the
   // next periodic pass (up to five minutes).
   const syncAgainRef = useRef(false);
@@ -1977,7 +1984,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
 
   const syncNow = useCallback(async (force = false) => {
     if (!accountId || ownership !== "owned") return;
-    if (syncInFlightRef.current) {
+    if (runningSyncRef.current || syncPausedRef.current) {
       if (force) syncAgainRef.current = true;
       return;
     }
@@ -1987,14 +1994,16 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
     // the periodic check does not repeat an attempt inside the same minute.
     if (!force && lastAttempt?.accountId === accountId && now - lastAttempt.at < 60_000) return;
     lastSyncAttemptRef.current = { accountId, at: now };
-    syncInFlightRef.current = true;
+    const controller = new AbortController();
+    let finish = () => {};
+    runningSyncRef.current = { controller, done: new Promise((resolve) => { finish = resolve; }) };
     setSyncState("バックアップ中…");
     try {
       const lastPull = lastPullAtRef.current;
       const pull = force
         || lastPull?.accountId !== accountId
         || now - lastPull.at >= 2 * 60_000;
-      const result = await synchronizeEvents(storageId, accountId, { pull });
+      const result = await synchronizeEvents(storageId, accountId, { pull, signal: controller.signal });
       // Places and corrections are only sent with a download: after a storage
       // limit the next pass downloads again, so they are retried and the status stays.
       if (result.storageFull) lastPullAtRef.current = undefined;
@@ -2005,6 +2014,12 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
       setRejectedCount(result.rejected);
       if (result.removedIds.length) forgetPreviews(result.removedIds);
       if (result.changed) recordsChanged();
+      if (result.stopped) {
+        // The records were removed, here or in another tab; the next pass starts over.
+        lastPullAtRef.current = undefined;
+        setSyncState("バックアップ待ち");
+        return;
+      }
       if (result.unauthorized) {
         sessionEnded();
         return;
@@ -2019,6 +2034,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
         const rejectedRecords = await loadRejectedEventIds(storageId);
         const waiting = [...localPhotos].filter((id) => !uploaded.has(id) && !rejectedRecords.has(id));
         for (const id of waiting.slice(0, 20)) {
+          if (controller.signal.aborted) break;
           const event = await loadEvent(storageId, id);
           // A preview without its record is never uploaded. Videos upload their
           // poster-frame preview (makeVideoThumbnail) just like photos.
@@ -2038,7 +2054,9 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
         }
         photoBackupPending ||= waiting.length > 20;
       }
-      if (result.online && storageFull) {
+      if (controller.signal.aborted) {
+        setSyncState("バックアップ待ち");
+      } else if (result.online && storageFull) {
         setSyncState(SYNC_STORAGE_FULL);
       } else if (result.online && result.pending === 0 && !photoBackupPending) {
         const completedAt = new Date().toISOString();
@@ -2056,7 +2074,8 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
       }
       setSyncState(SYNC_STATUS_TEXT.offline);
     } finally {
-      syncInFlightRef.current = false;
+      runningSyncRef.current = undefined;
+      finish();
       // Run again for a change that arrived while this pass was uploading.
       if (syncAgainRef.current) {
         syncAgainRef.current = false;
@@ -2066,6 +2085,22 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
   // forgetPreviews only touches refs and stable setters.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountId, ownership, recordsChanged, sessionEnded, storageId]);
+
+  /**
+   * Runs [work] with no backup going on. A record still being uploaded would
+   * otherwise reach the cloud after it was emptied and come back from there.
+   */
+  async function withSyncPaused(work: () => Promise<void>) {
+    syncPausedRef.current = true;
+    try {
+      runningSyncRef.current?.controller.abort();
+      await runningSyncRef.current?.done;
+      await work();
+    } finally {
+      syncPausedRef.current = false;
+      syncAgainRef.current = false;
+    }
+  }
 
   useEffect(() => {
     void syncNow();
@@ -2105,7 +2140,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
           || coords.latitude < -90 || coords.latitude > 90 || coords.longitude < -180 || coords.longitude > 180
           || coords.latitude === 0 && coords.longitude === 0 || accuracyMeters !== null && accuracyMeters > 500) {
           sampleInFlight = false;
-          setCaptureStatus("位置情報を取得できませんでした");
+          setCaptureStatus(LOCATION_UNAVAILABLE_STATUS);
           scheduleNext(captureModeRef.current === "stationary" ? STATIONARY_INTERVAL_SECONDS * 1000 : NORMAL_INTERVAL_SECONDS * 1000);
           return;
         }
@@ -2175,7 +2210,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
         });
         if (!decision.log) {
           sampleInFlight = false;
-          setCaptureStatus("通常10秒／静止時5分で記録中");
+          setCaptureStatus(CAPTURE_RUNNING_STATUS);
           scheduleNext(nextMode === "stationary" ? STATIONARY_INTERVAL_SECONDS * 1000 : NORMAL_INTERVAL_SECONDS * 1000);
           return;
         }
@@ -2193,11 +2228,12 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
         lastLoggedRef.current = { receivedAt: decision.reuseId && lastLogged ? lastLogged.receivedAt : receivedAt, event };
         void commit(() => putLocalEvents(storageId, [event]), true);
         sampleInFlight = false;
-        setCaptureStatus("通常10秒／静止時5分で記録中");
+        setCaptureStatus(CAPTURE_RUNNING_STATUS);
         scheduleNext(nextMode === "stationary" ? STATIONARY_INTERVAL_SECONDS * 1000 : NORMAL_INTERVAL_SECONDS * 1000);
-      }, () => {
+      }, (error) => {
         sampleInFlight = false;
-        if (!cancelled) setCaptureStatus("位置情報の権限を確認してください");
+        // A timeout or a missing fix is not something the permission can change.
+        if (!cancelled) setCaptureStatus(error.code === error.PERMISSION_DENIED ? "位置情報の権限を確認してください" : LOCATION_UNAVAILABLE_STATUS);
         scheduleNext(captureModeRef.current === "stationary" ? STATIONARY_INTERVAL_SECONDS * 1000 : NORMAL_INTERVAL_SECONDS * 1000);
       }, { enableHighAccuracy: false, maximumAge: 0, timeout: 15000 });
     };
@@ -2219,7 +2255,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
     };
   }, [captureEnabled, commit, storageId]);
 
-  useEffect(() => { if (!photoStatus) return; const timer = window.setTimeout(() => setPhotoStatus(undefined), 4000); return () => window.clearTimeout(timer); }, [photoStatus]);
+  useEffect(() => { if (!photoStatus || [READING_PHOTOS, READING_JSON, DELETING_RECORDS].includes(photoStatus)) return; const timer = window.setTimeout(() => setPhotoStatus(undefined), 4000); return () => window.clearTimeout(timer); }, [photoStatus]);
 
   function openExport(range: ExportRange = { from: selectedDate, to: selectedDate }) {
     setExportRange(range);
@@ -2265,7 +2301,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
       setPhotoStatus("画像または動画を選択してください");
       return;
     }
-    setPhotoStatus("写真を読み込み中…");
+    setPhotoStatus(READING_PHOTOS);
     const added: string[] = [];
     try {
       const imported: LifeEvent[] = [];
@@ -2356,11 +2392,11 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
     const file = input.target.files?.[0];
     input.target.value = "";
     if (!file) return;
-    setPhotoStatus("JSONを読み込み中…");
+    setPhotoStatus(READING_JSON);
     try {
       const imported = await readImport(file);
       const extras = await readImportExtras(file);
-      if (!await commit(async () => { await storeImported(storageId, imported); await storeImportExtras(storageId, extras); })) return;
+      if (!await commit(async () => { await storeImported(storageId, imported); await storeImportExtras(storageId, extras); })) { setPhotoStatus(undefined); return; }
       const latest = imported.reduce<LifeEvent | undefined>((current, item) => !current || item.startedAt > current.startedAt ? item : current, undefined);
       if (latest) setSelectedDate(dateKey(latest.startedAt));
       setPhotoStatus(`${imported.length}件の記録を読み込みました`);
@@ -2383,6 +2419,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
   }
 
   async function removeAll() {
+    setPhotoStatus(DELETING_RECORDS);
     if (accountId && ownership === "owned") {
       try { await deleteAllCloudData(); } catch { setPhotoStatus("クラウドに接続できないため削除できませんでした"); return; }
     }
@@ -2402,14 +2439,26 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
     setSignOutRequest({ unsaved: await countUnsavedEvents(storageId).catch(() => 0) });
   }
 
+  /**
+   * Ends the session first: records removed while the account stays signed in
+   * would be downloaded again by the next backup.
+   */
   async function signOut(removeRecords: boolean) {
     setSignOutRequest(undefined);
+    // The session signal replaces this screen, so it waits for the removal.
+    const ended = await authClient.signOut({ fetchOptions: { disableSignal: true } }).then(({ error }) => !error, () => false);
+    if (!ended) {
+      setPhotoStatus("ログアウトできませんでした。通信環境を確認してください");
+      return;
+    }
     if (removeRecords) {
       stopCapture();
-      await clearLocalRecords().catch(() => undefined);
+      onLeave(await clearLocalRecords().then(
+        () => "このブラウザの記録を削除してログアウトしました",
+        () => "ログアウトしましたが、このブラウザの記録を削除できませんでした",
+      ));
     }
-    await authClient.signOut();
-    if (removeRecords) setPhotoStatus("このブラウザの記録を削除してログアウトしました");
+    authClient.$store.notify("$sessionSignal");
   }
 
   async function resolveOwnership(mode: "merge" | "replace") {
@@ -2484,22 +2533,21 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
       ? <PhotoLocationScreen event={selected.event} events={nearbyEvents} onClose={() => setSelected(undefined)} onDelete={() => void remove(selected.event)} onUpdate={(updated) => void updateEvent(updated)}/>
       : <LocationRecordDialog event={selected.event} onClose={() => setSelected(undefined)} onDelete={() => void remove(selected.event)}/>)}
     {showExportDialog && <ExportRangeDialog storageId={storageId} range={exportRange} exporting={exporting} onChange={setExportRange} onClose={() => setShowExportDialog(false)} onExport={() => void exportSelectedRange()}/>}
-    {confirmDeleteAll && <ConfirmDeleteDialog title="すべての記録を削除しますか？" message={accountId && ownership === "owned" ? "このブラウザとクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。" : "このブラウザから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。"} confirmLabel="すべて削除" onDismiss={() => setConfirmDeleteAll(false)} onConfirm={() => void removeAll()}/>}
+    {confirmDeleteAll && <ConfirmDeleteDialog title="すべての記録を削除しますか？" message={accountId && ownership === "owned" ? "このブラウザとクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。" : "このブラウザから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。"} confirmLabel="すべて削除" onDismiss={() => setConfirmDeleteAll(false)} onConfirm={() => void withSyncPaused(removeAll)}/>}
     {showApiTokens && accountId && <ApiTokenDialog onDismiss={() => setShowApiTokens(false)} onUnauthorized={() => { setShowApiTokens(false); setSyncState(SYNC_SESSION_EXPIRED); }}/>}
     {showAccountDeletion && accountId && <AccountDeletionDialog onDismiss={() => setShowAccountDeletion(false)} onDeleted={() => {
       // The backup no longer exists: the records here count as not backed up,
       // so a later account receives all of them.
-      void forgetAccount(storageId, accountId);
       setShowAccountDeletion(false);
-      setPhotoStatus("アカウントとクラウドのバックアップを削除しました");
-      authClient.$store.notify("$sessionSignal");
+      onLeave("アカウントとクラウドのバックアップを削除しました");
+      void forgetAccount(storageId, accountId).catch(() => undefined).then(() => authClient.$store.notify("$sessionSignal"));
     }}/>}
-    {signOutRequest && <SignOutDialog unsaved={signOutRequest.unsaved} onDismiss={() => setSignOutRequest(undefined)} onSignOut={(removeRecords) => void signOut(removeRecords)}/>}
+    {signOutRequest && <SignOutDialog unsaved={signOutRequest.unsaved} onDismiss={() => setSignOutRequest(undefined)} onSignOut={(removeRecords) => void withSyncPaused(() => signOut(removeRecords))}/>}
     {user && ownership === "other" && <OwnershipDialog
       email={user.email}
       onMerge={() => { syncAfterOwnershipRef.current = true; void resolveOwnership("merge"); }}
       onReplace={() => { syncAfterOwnershipRef.current = true; void resolveOwnership("replace"); }}
-      onSignOut={() => void authClient.signOut()}
+      onSignOut={() => void signOut(false)}
     />}
     {capturePreference === undefined && <LocationIntroDialog
       onStart={() => { saveCapturePreference("on"); setCaptureStatus(CAPTURE_RUNNING_STATUS); }}
@@ -2511,6 +2559,7 @@ function Home({ user, onOpenAuth }: { user?: { id: string; email: string }; onOp
 export function App() {
   const { data: session, isPending } = authClient.useSession();
   const [showAuth, setShowAuth] = useState(false);
+  const [notice, setNotice] = useState<string>();
   // Show the loading screen only until the first session result. Better Auth
   // reports isPending again on every refetch (window focus, reconnect, another
   // tab), and returning the loading screen then would unmount the screen the
@@ -2520,13 +2569,15 @@ export function App() {
     if (!isPending) setReady(true);
   }, [isPending]);
   useEffect(() => {
-    if (session) setShowAuth(false);
+    if (!session) return;
+    setShowAuth(false);
+    setNotice(undefined);
   }, [session]);
   const closeAuth = useCallback(() => setShowAuth(false), []);
   if (!ready) return <main className="loading-screen"><Spinner size={32}/></main>;
   // Auth sits on top so closing it returns to the same screen and day.
   return <>
-    <Home key={session?.user.id ?? "device"} user={session ? { id: session.user.id, email: session.user.email } : undefined} onOpenAuth={() => setShowAuth(true)}/>
+    <Home key={session?.user.id ?? "device"} user={session ? { id: session.user.id, email: session.user.email } : undefined} notice={session ? undefined : notice} onLeave={setNotice} onOpenAuth={() => setShowAuth(true)}/>
     {showAuth && !session && <AuthScreen onClose={closeAuth}/>}
   </>;
 }
