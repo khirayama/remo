@@ -602,14 +602,6 @@ private func suggestPhotoLocationFromLocations(_ entry: LogEntry, locations: [Co
     return PhotoLocationSuggestion(latitude: nearest.latitude, longitude: nearest.longitude, timeDistance: min(previousDistance, nextDistance), distanceFromOriginalMeters: nil, previousID: previous?.entry.id, nextID: next?.entry.id)
 }
 
-func correctedLogEntries(_ logs: [LogEntry]) -> [LogEntry] {
-    let correctedByID = Dictionary(uniqueKeysWithValues: correctedLocationLogs(logs).map { ($0.entry.id, $0) })
-    return logs.map { entry in
-        guard let corrected = correctedByID[entry.id] else { return entry }
-        return LogEntry(id: entry.id, startedAt: entry.startedAt, latitude: corrected.latitude, longitude: corrected.longitude, accuracyMeters: entry.accuracyMeters, mediaType: entry.mediaType, photoCount: entry.photoCount, source: entry.source, updatedAt: entry.updatedAt)
-    }
-}
-
 func clusterPhotoLogs(_ logs: [LogEntry]) -> [PhotoCluster] {
     let photos = logs
         .filter { $0.source == .photo && hasUsableCoordinates($0.latitude, $0.longitude) }
