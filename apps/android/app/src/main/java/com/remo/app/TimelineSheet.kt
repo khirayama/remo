@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
@@ -986,7 +987,7 @@ private fun PlaceSettings(place: NamedPlace, onUpdate: (NamedPlace) -> Unit, onM
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("半径", style = MaterialTheme.typography.labelLarge, color = AppColors.inkSecondary, modifier = Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(50.0, 100.0, 200.0, 300.0).forEach { option ->
                     val selected = kotlin.math.abs(radius - option) < 0.5
                     Text(
@@ -995,7 +996,8 @@ private fun PlaceSettings(place: NamedPlace, onUpdate: (NamedPlace) -> Unit, onM
                         color = if (selected) AppColors.onGreenContainer else AppColors.inkSecondary,
                         modifier = Modifier.clip(CircleShape)
                             .background(if (selected) AppColors.greenContainer else AppColors.surfaceMuted)
-                            .clickable(onClickLabel = "半径${option.toInt()}メートル") { onUpdate(place.copy(radiusMeters = option, updatedAt = System.currentTimeMillis())) }
+                            .selectable(selected, role = Role.RadioButton) { onUpdate(place.copy(radiusMeters = option, updatedAt = System.currentTimeMillis())) }
+                            .semantics { contentDescription = "半径${option.toInt()}メートル" }
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }

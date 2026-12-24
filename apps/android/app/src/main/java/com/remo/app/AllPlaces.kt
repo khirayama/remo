@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -53,6 +56,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -93,7 +97,7 @@ internal class SavedCamera {
 @Composable
 internal fun ModeToggle(mode: HomeMode, onChange: (HomeMode) -> Unit) {
     Surface(shape = CircleShape, color = AppColors.surface, shadowElevation = 3.dp) {
-        Row(Modifier.padding(3.dp)) {
+        Row(Modifier.padding(3.dp).selectableGroup()) {
             listOf(HomeMode.DAY to "日ごと", HomeMode.ALL to "すべて").forEach { (value, label) ->
                 val selected = mode == value
                 Text(
@@ -102,7 +106,7 @@ internal fun ModeToggle(mode: HomeMode, onChange: (HomeMode) -> Unit) {
                     color = if (selected) AppColors.onGreenContainer else AppColors.inkSecondary,
                     modifier = Modifier.clip(CircleShape)
                         .background(if (selected) AppColors.greenContainer else AppColors.surface)
-                        .clickable(onClickLabel = label) { onChange(value) }
+                        .selectable(selected, role = Role.RadioButton) { onChange(value) }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
@@ -309,8 +313,9 @@ internal fun AllPlacesSheetContent(
         }
         if (!places.isNullOrEmpty()) {
             item(key = "label") {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SectionLabel("訪問回数の多い順", Modifier.weight(1f))
+                // The note goes below the heading where both do not fit.
+                FlowRow(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                    SectionLabel("訪問回数の多い順")
                     Text("名前付きの場所は基準点ごとにまとめています", style = MaterialTheme.typography.labelMedium, color = AppColors.inkTertiary)
                 }
             }
@@ -328,13 +333,13 @@ internal fun AllPlacesSheetContent(
 
 @Composable
 private fun PeriodSelector(period: PlacePeriod, onChange: (PlacePeriod) -> Unit) {
-    Row(Modifier.heightIn(min = 32.dp).clip(CircleShape).background(AppColors.surfaceMuted).padding(2.dp)) {
+    Row(Modifier.heightIn(min = 32.dp).clip(CircleShape).background(AppColors.surfaceMuted).padding(2.dp).selectableGroup()) {
         PlacePeriod.entries.forEach { value ->
             val selected = value == period
             Box(
                 Modifier.fillMaxHeight().clip(CircleShape)
                     .background(if (selected) AppColors.greenContainer else AppColors.surfaceMuted)
-                    .clickable(onClickLabel = value.label) { onChange(value) }
+                    .selectable(selected, role = Role.RadioButton) { onChange(value) }
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
