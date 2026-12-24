@@ -94,7 +94,7 @@ curl -sS <endpoint> \
 
 ## ツール
 
-読み取りのツールはすべてのトークンで使え（`readOnlyHint`）、書き込みのツールは `write` のトークンにだけ `tools/list` で見える。補正と場所の規則は [corrections.md](./corrections.md)。
+読み取りのツールはすべてのトークンで使え（`readOnlyHint`）、書き込みのツールは `write` のトークンにだけ `tools/list` で見える。補正と場所の規則は [corrections.md](./CORRECTIONS.md)。
 
 | tool | 内容 |
 |---|---|
@@ -125,7 +125,7 @@ curl -sS <endpoint> \
 - 認証: 読み取り 1 回。
 - `get_timeline`: 位置チャンク（6 時間ごと）約 5 行と写真記録の範囲読み取り、場所名の全件読み取り、補正の範囲読み取り（`started_at` のインデックス）。
 - `list_stays` / `suggest_corrections`: 補正は期間分を 1 回で読み、記録は 1 日ずつ順に読む。日をまたぐチャンクは 1 回だけ読み、不要になったら捨てるため、メモリはおよそ 1 日分。
-- `life_event` には時刻のインデックスがないため、写真記録はユーザーの写真記録を走査して絞る（件数が少ない前提）。
+- 写真記録の範囲読み取りは、削除されていない写真記録だけの時刻のインデックス（`life_event_photo_time_idx`、migration `0025`）を使う。
 
 ## 開発中の確認
 
