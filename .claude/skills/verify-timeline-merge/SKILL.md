@@ -42,7 +42,7 @@ The server contract the model respects: `apps/api/src/lib/life-events.ts` `addEv
 
 ## Coverage record
 
-Last confirmed: **2026-12-04**, commit `7e481a4` (working tree also contained the fast-check devDependency and this test when confirmed).
+Last confirmed: **2026-12-25**, on top of commit `953ace3` (working tree also contained the epoch guard: a download of an older epoch than the stored one is refused with `SyncStoppedError`, which `life-api.test.ts` covers).
 
 | Verified code | File |
 | --- | --- |
