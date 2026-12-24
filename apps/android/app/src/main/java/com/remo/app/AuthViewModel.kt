@@ -69,6 +69,8 @@ class AuthViewModel : ViewModel() {
 
     fun submit() {
         val current = state.value
+        // The keyboard's action reaches this while the button is disabled.
+        if (current.isSubmitting) return
         if (current.email.isBlank() || current.password.length < 8) {
             mutableState.update { it.copy(error = if (current.email.isBlank()) "メールアドレスを入力してください" else "パスワードは8文字以上で入力してください") }
             return
