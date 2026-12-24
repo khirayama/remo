@@ -12,7 +12,7 @@ export type PhotoLocationSource = "exif" | "inferred" | "manual" | "removed";
 export type LifeEvent = {
   id: string;
   startedAt: string;
-  /** What the recording device's clock said, when startedAt was corrected from it (docs/device-clock.md). */
+  /** What the recording device's clock said, when startedAt was corrected from it (docs/DEVICE-CLOCK.md). */
   deviceStartedAt?: string;
   latitude?: number;
   longitude?: number;
@@ -36,7 +36,7 @@ export type LifeEvent = {
  * A name the user gave to a place they stay at. `updatedAt` is in
  * milliseconds. The coordinate is the place's first anchor (`radiusMeters`,
  * 100m when absent); `anchors` are further points merged into it, and a place
- * merged into another is deleted with `mergedInto` (docs/corrections.md).
+ * merged into another is deleted with `mergedInto` (docs/CORRECTIONS.md).
  */
 export type Place = {
   id: string;
@@ -50,7 +50,7 @@ export type Place = {
   deleted: boolean;
 };
 
-/** A correction laid over the records (docs/corrections.md). */
+/** A correction laid over the records (docs/CORRECTIONS.md). */
 export type Correction = TimelineCorrection & { source: "app" | "mcp"; deleted: boolean };
 
 const CORRECTION_KINDS = new Set<TimelineCorrectionKind>(["exclude", "join_stay", "not_stay"]);
@@ -287,31 +287,15 @@ export async function claimRecords(storageId: string, userId: string): Promise<v
 
 /** Removes the records of another account before [userId] starts using this browser. */
 export async function replaceRecords(storageId: string, userId: string): Promise<void> {
-  await clearStoredEvents(storageId);
-  await updateSyncState(storageId, (state) => {
-    state.owner = userId;
-    // Every download position belonged to the account that was here before:
-    // keeping one would leave this account's backup unrestored (its writes
-    // before that position look applied already).
-    state.cursors = {};
-    state.fullSync = {};
-    state.correctionCursors = {};
-    // Nothing is refused for this account yet.
-    state.rejected = {};
-  });
+  // Every download position belonged to the account that was here before:
+  // keeping one would leave this account's backup unrestored (its writes
+  // before that position look applied already).
+  await clearStoredEvents(storageId, userId);
 }
 
 /** Removes every record in this browser and forgets what was downloaded. */
 export async function clearEvents(storageId: string): Promise<void> {
   await clearStoredEvents(storageId);
-  await updateSyncState(storageId, (state) => {
-    state.cursors = {};
-    state.fullSync = {};
-    // The corrections and places went with the records, so their download
-    // positions no longer describe what is here.
-    state.correctionCursors = {};
-    state.rejected = {};
-  });
 }
 
 // Forgets everything kept for backing up to this account after the account was

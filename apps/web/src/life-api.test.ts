@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { synchronizeEvents } from "./life-api";
-import type { Correction, LifeEvent, Place } from "./life-log";
-import { countDirtyEvents, loadDirtyCorrections, loadEvent, loadDirtyPlaces, putLocalCorrections, putLocalEvents, putLocalPlace, updateSyncState } from "./timeline-db";
+import { clearEvents, replaceRecords, type Correction, type LifeEvent, type Place } from "./life-log";
+import { countDirtyEvents, countEvents, loadCorrections, loadDirtyCorrections, loadEvent, loadDirtyPlaces, loadStoredPlaces, loadSyncState, putLocalCorrections, putLocalEvents, putLocalPlace, updateSyncState } from "./timeline-db";
 
 const USER = "user";
 let storageCount = 0;
@@ -120,5 +120,79 @@ describe("the device clock time of a record during sync", () => {
     await synchronizeEvents(storageId, USER);
     expect(await loadEvent(storageId, "moved")).toMatchObject({ startedAt: event.startedAt, deviceStartedAt });
     expect(await loadEvent(storageId, "plain")).not.toHaveProperty("deviceStartedAt");
+  });
+});
+
+describe("records removed while a sync runs", () => {
+  const remote = {
+    id: "remote", startedAt: Date.parse(event.startedAt), latitude: 35, longitude: 139, originalLatitude: null, originalLongitude: null,
+    locationSource: null, photoLocationAutoPlacementDisabled: false, accuracyMeters: null, mediaType: null, photoCount: 0,
+    source: "location", updatedAt: Date.parse(event.updatedAt),
+  };
+  const answers: Record<string, unknown> = {
+    "/events": { data: [remote], meta: { cursor: "9|remote" } },
+    "/places": { data: [place] },
+    "/corrections": { data: { corrections: [correction], cursor: 7 } },
+  };
+
+  /** Runs a sync and calls [work] while the server is answering GET [path]. */
+  async function during(path: string, work: (storageId: string) => Promise<unknown>) {
+    const storageId = `api-test-${storageCount += 1}`;
+    await updateSyncState(storageId, (state) => { state.owner = USER; });
+    server((method, requested) => method === "GET" && answers[requested] ? Response.json(answers[requested]) : undefined);
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const response = await answer(url, init);
+      if ((init?.method ?? "GET") === "GET" && new URL(String(url), "http://localhost").pathname === `/api/v1${path}`) await work(storageId);
+      return response;
+    });
+    return { storageId, outcome: await synchronizeEvents(storageId, USER) };
+  }
+
+  it.each(["/events", "/places", "/corrections"])("writes nothing back after the answer of %s", async (path) => {
+    const { storageId, outcome } = await during(path, clearEvents);
+    expect(outcome).toMatchObject({ stopped: true });
+    expect(outcome.failure).toBeUndefined();
+    expect(await countEvents(storageId)).toBe(0);
+    expect(await loadStoredPlaces(storageId)).toEqual([]);
+    expect(await loadCorrections(storageId)).toEqual([]);
+    expect(await loadSyncState(storageId)).toMatchObject({ owner: USER, cursors: {}, fullSync: {}, correctionCursors: {} });
+
+    // The next sync starts over and brings the backup in.
+    server((method, requested) => method === "GET" && answers[requested] ? Response.json(answers[requested]) : undefined);
+    expect(await synchronizeEvents(storageId, USER)).toMatchObject({ online: true, stopped: false });
+    expect(await countEvents(storageId)).toBe(1);
+  });
+
+  it("does not hand one account's download to the next account", async () => {
+    const { storageId } = await during("/events", (id) => replaceRecords(id, "next"));
+    expect(await countEvents(storageId)).toBe(0);
+    expect(await loadSyncState(storageId)).toMatchObject({ owner: "next", cursors: {} });
+  });
+
+  it("sends nothing more once the caller stops it", async () => {
+    const local = await unsent();
+    const controller = new AbortController();
+    const calls = server((method, path) => { if (method === "POST" && path === "/events/batch") controller.abort(); return undefined; });
+    expect(await synchronizeEvents(local.storageId, USER, { signal: controller.signal })).toMatchObject({ stopped: true });
+    expect(calls).toEqual(["POST /events/batch"]);
+  });
+
+  it.each(["/places", "/corrections"])("reads %s again when it failed after the records arrived", async (path) => {
+    const storageId = `api-test-${storageCount += 1}`;
+    await updateSyncState(storageId, (state) => { state.owner = USER; });
+    const reply = (broken: boolean) => server((method, requested) => {
+      if (method !== "GET") return undefined;
+      if (requested === "/events/head") return Response.json({ data: { cursor: "9|remote" } });
+      if (broken && requested === path) return new Response("{}", { status: 500 });
+      return answers[requested] ? Response.json(answers[requested]) : undefined;
+    });
+    reply(true);
+    expect(await synchronizeEvents(storageId, USER)).toMatchObject({ online: false, failure: "server" });
+    reply(false);
+    expect(await synchronizeEvents(storageId, USER)).toMatchObject({ online: true, pulled: true });
+    expect([(await loadStoredPlaces(storageId)).length, (await loadCorrections(storageId)).length]).toEqual([1, 1]);
+    // Everything was read: an unchanged head now ends the download.
+    expect(await synchronizeEvents(storageId, USER)).toMatchObject({ online: true, pulled: false });
   });
 });

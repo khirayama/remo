@@ -1,5 +1,5 @@
 import { LifeEvent, MediaType, normalizeCorrection, normalizePlace, PhotoLocationSource, SyncCursor } from "./life-log";
-import { PendingDeletion, applyRemoteChanges, applyRemoteCorrections, applyRemotePlaces, countDirtyEvents, countRefusedPlacesAndCorrections, forgetRejectedEvents, loadDirtyCorrections, loadDirtyEvents, loadDirtyPlaces, loadPendingDeletes, loadRejectedEvents, loadSyncState, markCorrectionsSynced, markEventsRejected, markEventsSynced, markPlacesSynced, removePendingDeletes, updateSyncState } from "./timeline-db";
+import { PendingDeletion, applyRemoteChanges, applyRemoteCorrections, applyRemotePlaces, countDirtyEvents, countRefusedPlacesAndCorrections, forgetRejectedEvents, loadDirtyCorrections, loadDirtyEvents, loadDirtyPlaces, loadPendingDeletes, loadRejectedEvents, loadSyncState, markCorrectionsSynced, markEventsRejected, markEventsSynced, markPlacesSynced, removePendingDeletes, requireEpoch, SyncStoppedError, updateSyncState } from "./timeline-db";
 
 import { apiBaseURL as baseURL } from "./api-base";
 
@@ -187,8 +187,9 @@ async function refusedIds(response: Response, sent: Array<{ id: string }>): Prom
 // A 2xx response means every item was handled: applied, or rejected by the
 // server. A refused deletion is malformed and can never succeed, so it is
 // dropped from the queue with the ones that were applied.
-async function pushDeletions(storageId: string): Promise<void> {
+async function pushDeletions(storageId: string, signal?: AbortSignal): Promise<void> {
   for (;;) {
+    signal?.throwIfAborted();
     const batch: PendingDeletion[] = await loadPendingDeletes(storageId, BATCH_SIZE);
     if (!batch.length) return;
     // deletedAt uses this device's clock, like updatedAt on upserts, so the
@@ -200,8 +201,9 @@ async function pushDeletions(storageId: string): Promise<void> {
   }
 }
 
-async function pushEvents(storageId: string, epoch: number): Promise<void> {
+async function pushEvents(storageId: string, epoch: number, signal?: AbortSignal): Promise<void> {
   for (;;) {
+    signal?.throwIfAborted();
     const batch = await loadDirtyEvents(storageId, epoch, BATCH_SIZE);
     if (!batch.length) return;
     const response = await request("/api/v1/events/batch", jsonBody("POST", { events: batch.map(toApi) }));
@@ -228,21 +230,23 @@ async function pushEvents(storageId: string, epoch: number): Promise<void> {
  * Downloads what changed in the backup and applies it page by page, so a
  * restore of years of records is never held in memory and continues where it
  * stopped. What was applied is reported through [outcome] even when a later
- * page fails. Returns whether a download ran: when the head shows no change
- * there is nothing new to read from the other endpoints either.
+ * page fails. Returns undefined when the head shows no change: there is
+ * nothing new to read from the other endpoints either. Otherwise returns how
+ * to keep the position that was reached, once those endpoints were read too.
  */
-async function pull(storageId: string, userId: string, epoch: number, outcome: SyncOutcome): Promise<boolean> {
+async function pull(storageId: string, userId: string, epoch: number, outcome: SyncOutcome, signal?: AbortSignal): Promise<(() => Promise<unknown>) | undefined> {
   const state = await loadSyncState(storageId);
   const stored: SyncCursor | undefined = state.cursors[userId];
   let page: string | undefined = stored ? undefined : state.fullSync[userId];
   let cursor: SyncCursor | undefined = stored;
   if (stored) {
     const head = await fetchEventHead();
-    if (!head || compareCursors(head, stored) <= 0) return false;
+    if (!head || compareCursors(head, stored) <= 0) return undefined;
   }
   let reached: SyncCursor | undefined;
   let previousToken: string | undefined;
   for (let pageCount = 0; ; pageCount += 1) {
+    signal?.throwIfAborted();
     // A server that repeats a page or never ends would otherwise loop forever
     // (and keep the client from reporting a failure).
     if (pageCount >= MAX_PULL_PAGES) throw new RequestError("server");
@@ -257,7 +261,10 @@ async function pull(storageId: string, userId: string, epoch: number, outcome: S
     if (result.nextPage) {
       const resume = result.nextPage;
       page = resume;
-      await updateSyncState(storageId, (next) => { next.fullSync[userId] = resume; });
+      await updateSyncState(storageId, (next) => {
+        requireEpoch(next, epoch);
+        next.fullSync[userId] = resume;
+      });
     } else if (result.nextCursorToken && decodeCursor(result.nextCursorToken)) {
       page = undefined;
       cursor = decodeCursor(result.nextCursorToken);
@@ -266,13 +273,13 @@ async function pull(storageId: string, userId: string, epoch: number, outcome: S
     }
   }
   const final = reached;
-  await updateSyncState(storageId, (next) => {
+  return () => updateSyncState(storageId, (next) => {
+    requireEpoch(next, epoch);
     // Only a cursor returned by a read is safe to keep: a write response says
     // nothing about what other devices committed in between.
     if (final) next.cursors[userId] = final;
     delete next.fullSync[userId];
   });
-  return true;
 }
 
 /** Runs an upload that stops at the account's storage limit, leaving the rest queued; returns whether it hit it. */
@@ -314,7 +321,7 @@ const MAX_CORRECTION_PAGES = 100;
 
 /**
  * Sends the corrections created or deleted here, then takes the ones written
- * since this account's cursor (docs/corrections.md). Returns whether any local
+ * since this account's cursor (docs/CORRECTIONS.md). Returns whether any local
  * correction changed. The list is read back only after a download ran.
  */
 async function syncCorrections(storageId: string, userId: string, epoch: number, download: boolean, outcome: SyncOutcome): Promise<boolean> {
@@ -338,7 +345,10 @@ async function syncCorrections(storageId: string, userId: string, epoch: number,
     const cursor = payload.data?.cursor;
     if (typeof cursor === "number" && cursor !== after) {
       after = cursor;
-      await updateSyncState(storageId, (next) => { next.correctionCursors[userId] = cursor; });
+      await updateSyncState(storageId, (next) => {
+        requireEpoch(next, epoch);
+        next.correctionCursors[userId] = cursor;
+      });
     }
     if (!payload.data?.hasMore) break;
   }
@@ -399,6 +409,8 @@ export type SyncOutcome = {
   online: boolean;
   /** The session was rejected: the user has to sign in again. */
   unauthorized: boolean;
+  /** The records were removed or handed over while this ran, or the caller stopped it. Not a failure. */
+  stopped: boolean;
   /** Why the sync stopped, when it did: each reason has its own message. Missing means offline. */
   failure?: SyncFailure | "offline";
   /** The server's storage limit kept some changes from uploading; they stay queued. Not a failure. */
@@ -419,13 +431,16 @@ export type SyncOutcome = {
  * Backs this browser's changes up to [userId] and, when [pull] is set, brings
  * in what other devices changed. Only records that are not in the backup yet
  * are uploaded: a record another device deleted from the backup is not sent
- * back by a device that still has its own copy.
+ * back by a device that still has its own copy. [signal] stops it before its
+ * next request; a request already sent is waited for.
  */
-export async function synchronizeEvents(storageId: string, userId: string, options: { pull?: boolean } = {}): Promise<SyncOutcome> {
+export async function synchronizeEvents(storageId: string, userId: string, options: { pull?: boolean; signal?: AbortSignal } = {}): Promise<SyncOutcome> {
+  const { signal } = options;
   const { epoch, owner } = await loadSyncState(storageId);
   const outcome: SyncOutcome = {
     online: true,
     unauthorized: false,
+    stopped: false,
     storageFull: false,
     pending: 0,
     rejected: 0,
@@ -439,27 +454,39 @@ export async function synchronizeEvents(storageId: string, userId: string, optio
   // not stop the records from being backed up, and a failed part does not hide
   // what the others did. The first failure is what the app reports.
   let failure: unknown;
-  const run = async (work: () => Promise<unknown>): Promise<void> => {
-    if (failure instanceof UnauthorizedError) return;
+  const run = async (work: () => Promise<unknown>): Promise<boolean> => {
+    if (failure instanceof UnauthorizedError || outcome.stopped) return false;
     try {
+      signal?.throwIfAborted();
       await work();
+      return true;
     } catch (error) {
-      if (error instanceof StorageLimitError) outcome.storageFull = true;
+      if (signal?.aborted || error instanceof SyncStoppedError) outcome.stopped = true;
+      else if (error instanceof StorageLimitError) outcome.storageFull = true;
       else failure ??= error;
+      return false;
     }
   };
-  await run(() => pushDeletions(storageId));
-  await run(() => pushEvents(storageId, epoch));
+  await run(() => pushDeletions(storageId, signal));
+  await run(() => pushEvents(storageId, epoch, signal));
   if (options.pull ?? true) {
+    let keepPosition = async (): Promise<unknown> => undefined;
     await run(async () => {
-      outcome.pulled = await pull(storageId, userId, epoch, outcome);
+      const keep = await pull(storageId, userId, epoch, outcome, signal);
+      if (!keep) return;
+      keepPosition = keep;
+      outcome.pulled = true;
     });
-    await run(async () => {
+    const placesRead = await run(async () => {
       if (await syncPlaces(storageId, epoch, outcome.pulled, outcome)) outcome.changed = true;
     });
-    await run(async () => {
+    const correctionsRead = await run(async () => {
       if (await syncCorrections(storageId, userId, epoch, outcome.pulled, outcome)) outcome.changed = true;
     });
+    // The head only says that something moved, not what: keeping the position
+    // while the places or corrections could not be read would skip them until
+    // another device writes again.
+    if (placesRead && correctionsRead) await run(keepPosition);
   }
   if (failure !== undefined) {
     outcome.online = false;

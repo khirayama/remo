@@ -56,6 +56,16 @@ export type SyncState = {
   rejected: Record<string, string>;
 };
 
+/**
+ * The records a sync was working on were removed or handed to another account
+ * after it started: what it still holds must not be written.
+ */
+export class SyncStoppedError extends Error {
+  constructor() {
+    super("sync stopped");
+  }
+}
+
 const emptySyncState = (): SyncState => ({ epoch: 1, cursors: {}, fullSync: {}, correctionCursors: {}, rejected: {} });
 const syncStateKey = (storageId: string) => `sync:${storageId}`;
 
@@ -69,6 +79,11 @@ function copySyncState(stored: Partial<SyncState> | undefined): SyncState {
     correctionCursors: { ...stored?.correctionCursors },
     rejected: { ...stored?.rejected },
   };
+}
+
+/** Refuses a write of a sync that started in [epoch] when the records have moved on since. */
+export function requireEpoch(state: Partial<SyncState> | undefined, epoch: number) {
+  if ((state?.epoch ?? emptySyncState().epoch) > epoch) throw new SyncStoppedError();
 }
 
 let databasePromise: Promise<IDBDatabase> | undefined;
@@ -360,7 +375,8 @@ export async function deleteLocalEvents(storageId: string, ids: string[]): Promi
  * Applies what a download returned. A record from the backup is taken when it
  * is missing here or newer than the local copy; a record deleted on another
  * device is removed unless it was edited here after that deletion. Returns the
- * ids removed and whether anything changed.
+ * ids removed and whether anything changed. Throws [SyncStoppedError] when the
+ * records were removed after the sync of [epoch] started.
  */
 export async function applyRemoteChanges(
   storageId: string,
@@ -374,6 +390,7 @@ export async function applyRemoteChanges(
     const pendingDeletes = transaction.objectStore(PENDING_DELETES);
     const stateStore = transaction.objectStore(STATE);
     const stored = await requestResult(stateStore.get(syncStateKey(storageId)) as IDBRequest<Partial<SyncState> | undefined>);
+    requireEpoch(stored, epoch);
     const rejected = { ...stored?.rejected };
     let retried = false;
     const touched = new Set<string>();
@@ -517,10 +534,18 @@ export async function removePendingDeletes(storageId: string, sent: PendingDelet
   });
 }
 
-/** Removes this device's records and everything queued for them. The sync state is kept. */
-export async function clearStoredEvents(storageId: string): Promise<void> {
-  await transact([EVENTS, DIRTY_DAYS, PENDING_DELETES, PLACES, CORRECTIONS], "readwrite", (transaction) => {
+/**
+ * Removes this device's records, everything queued for them and every download
+ * position, and hands the empty storage to [owner] when one is given. The new
+ * epoch stops a sync that is still running, here or in another tab, from
+ * writing the removed records back.
+ */
+export async function clearStoredEvents(storageId: string, owner?: string): Promise<void> {
+  await transact([EVENTS, DIRTY_DAYS, PENDING_DELETES, PLACES, CORRECTIONS, STATE], "readwrite", async (transaction) => {
     [EVENTS, DIRTY_DAYS, PENDING_DELETES, PLACES, CORRECTIONS].forEach((name) => transaction.objectStore(name).delete(everyKeyOf(storageId)));
+    const store = transaction.objectStore(STATE);
+    const stored = copySyncState(await requestResult(store.get(syncStateKey(storageId)) as IDBRequest<Partial<SyncState> | undefined>));
+    store.put({ ...emptySyncState(), owner: owner ?? stored.owner, epoch: stored.epoch + 1 }, syncStateKey(storageId));
   });
 }
 
@@ -599,10 +624,15 @@ export async function markPlacesSynced(storageId: string, sent: Place[], epoch: 
   });
 }
 
-/** Takes the places from the backup that are newer than the local copy. Returns whether anything changed. */
+/**
+ * Takes the places that are newer than the local copy. [epoch] is the sync's,
+ * or 0 for imported places, which still have to be uploaded. Returns whether
+ * anything changed.
+ */
 export async function applyRemotePlaces(storageId: string, places: Place[], epoch: number): Promise<boolean> {
   if (!places.length) return false;
-  return transact([PLACES], "readwrite", async (transaction) => {
+  return transact([PLACES, STATE], "readwrite", async (transaction) => {
+    if (epoch > 0) requireEpoch(await requestResult(transaction.objectStore(STATE).get(syncStateKey(storageId)) as IDBRequest<Partial<SyncState> | undefined>), epoch);
     const store = transaction.objectStore(PLACES);
     let changed = false;
     await Promise.all(places.map(async (place) => {
@@ -664,7 +694,8 @@ export async function markCorrectionsSynced(storageId: string, sent: Correction[
  */
 export async function applyRemoteCorrections(storageId: string, corrections: Correction[], epoch: number): Promise<boolean> {
   if (!corrections.length) return false;
-  return transact([CORRECTIONS, DIRTY_DAYS], "readwrite", async (transaction) => {
+  return transact([CORRECTIONS, DIRTY_DAYS, STATE], "readwrite", async (transaction) => {
+    requireEpoch(await requestResult(transaction.objectStore(STATE).get(syncStateKey(storageId)) as IDBRequest<Partial<SyncState> | undefined>), epoch);
     const store = transaction.objectStore(CORRECTIONS);
     const touched = new Set<string>();
     let changed = false;
