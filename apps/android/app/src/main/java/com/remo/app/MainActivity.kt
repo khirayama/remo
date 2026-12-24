@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun RemoRoot(viewModel: AuthViewModel = viewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var showAuth by remember { mutableStateOf(false) }
+    var showAuth by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.signedIn) {
         if (state.signedIn) showAuth = false
     }
@@ -176,7 +176,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var sleepAccess by remember { mutableStateOf(false) }
     var sleepRevision by remember { mutableIntStateOf(0) }
     var syncStatus by remember { mutableStateOf(if (user == null) "端末に保存済み" else "バックアップ待ち") }
-    var lastBackupAt by remember { mutableStateOf<Long?>(BackupCoordinator.lastSuccessAt(context)) }
+    var lastBackupAt by remember { mutableStateOf<Long?>(null) }
     // Read again after a sync, which is when the server can refuse a record.
     val rejectedCount by produceState(0, store.revision, syncStatus) { value = ignoringDatabaseError(value) { store.rejectedCount() } }
     // The database could not be opened: nothing is stored, and the screen says so once.
@@ -190,7 +190,8 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var showExportDialog by remember { mutableStateOf(false) }
     var exportStartDate by remember { mutableStateOf(selectedDate) }
     var exportEndDate by remember { mutableStateOf(selectedDate) }
-    var pendingExport by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Kept while the system's file picker is open, when this process can be ended.
+    var pendingExport by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     // The records on this device are backed up to another account than the one signed in.
     var ownershipConflict by remember { mutableStateOf(false) }
     val introPreferences = remember { context.getSharedPreferences("rem_intro", Context.MODE_PRIVATE) }
@@ -355,7 +356,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             status = "JSONを読み込み中…"
-            runCatching {
+            try {
                 val payload = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { readBoundedUtf8(it, MAX_IMPORT_BYTES) }
                         ?: error("ファイルを開けませんでした")
@@ -365,10 +366,14 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                 store.importPlaces(archive.places)
                 store.importCorrections(archive.corrections)
                 archive.entries.maxByOrNull(LogEntry::startedAt)?.let { selectedDate = dayKey(it.startedAt) }
+                // Before the backup, which can take a while and has messages of its own.
+                status = "${archive.entries.size}件の記録を読み込みました"
                 sync()
-                archive.entries.size
-            }.onSuccess { count -> status = "${count}件の記録を読み込みました" }
-                .onFailure { error -> status = error.message ?: "インポートに失敗しました" }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                status = importErrorMessage(error)
+            }
         }
     }
 
@@ -777,7 +782,13 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         }
     }
     selectedPhotos?.let { photos ->
-        PhotoListSheet(photos, libraryPhotos, timeline?.estimatedPhotoIds.orEmpty(), { selectedPhotos = null }) { photo -> selectedPhotos = null; selectedLog = photo }
+        PhotoListSheet(photos, libraryPhotos, timeline?.estimatedPhotoIds.orEmpty(), { selectedPhotos = null }) { photo ->
+            selectedPhotos = null
+            // The timeline shows photos with an estimated position filled in;
+            // editing uses the stored record, so an estimate is never taken for
+            // the position the photo was taken at.
+            scope.launch { selectedLog = ignoringDatabaseError(photo) { store.entry(photo.id) ?: photo } }
+        }
     }
     selectedLog?.let { entry ->
         DetailDialog(entry, nearbyLogs, { selectedLog = null }, ::updateLog) {
@@ -840,9 +851,19 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             onDismiss = { confirmDelete = false },
             onConfirm = {
                 scope.launch {
-                    runCatching { BackupCoordinator.deleteAll(context) }
-                        .onSuccess { autoCapture = false; status = "すべての記録を削除し、位置情報の記録を停止しました" }
-                        .onFailure { error -> status = if (error is TokenUnavailableException) error.message.orEmpty() else "クラウドに接続できないため削除できませんでした" }
+                    try {
+                        BackupCoordinator.deleteAll(context)
+                        autoCapture = false
+                        status = "すべての記録を削除し、位置情報の記録を停止しました"
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (isSessionRejected(error)) {
+                            syncStatus = "再ログインが必要です"
+                            onSessionExpired()
+                        }
+                        status = deletionErrorMessage(error)
+                    }
                 }
             },
             confirmLabel = "すべて削除",
@@ -1262,6 +1283,17 @@ private fun LocationIntroDialog(onStart: () -> Unit, onLater: () -> Unit) {
 private fun isoTimestamp(value: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
     timeZone = TimeZone.getTimeZone("UTC")
 }.format(Date(value))
+
+/** The import explains what is wrong with a file itself; what the system reports is not meant to be shown. */
+internal fun importErrorMessage(error: Throwable): String =
+    error.message?.takeIf { error is IllegalArgumentException || error is IllegalStateException } ?: "インポートに失敗しました"
+
+internal fun deletionErrorMessage(error: Throwable): String = when {
+    error is TokenUnavailableException -> error.message.orEmpty()
+    isSessionRejected(error) -> "ログインの有効期限が切れたため削除できませんでした。もう一度ログインしてからお試しください"
+    error is java.io.IOException || error is ApiException -> "クラウドに接続できないため削除できませんでした"
+    else -> "記録を削除できませんでした"
+}
 
 /** Largest JSON import accepted (25 MiB); larger files are rejected instead of exhausting memory. */
 internal const val MAX_IMPORT_BYTES = 25 * 1024 * 1024

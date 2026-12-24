@@ -81,11 +81,11 @@ object BackupCoordinator {
 
     private fun preferences(context: Context) = context.getSharedPreferences("rem_sync", Context.MODE_PRIVATE)
 
-    fun lastSuccessAt(context: Context, token: String? = SecureTokenStore.get()): Long? {
-        val accountToken = token ?: return null
+    suspend fun lastSuccessAt(context: Context): Long? = withContext(Dispatchers.IO) {
+        val accountToken = SecureTokenStore.get() ?: return@withContext null
         val stableKey = "sync_last_success_${accountKey(accountToken)}"
         val legacyKey = "sync_last_success_${accountToken.hashCode()}"
-        return preferences(context).getLong(stableKey, preferences(context).getLong(legacyKey, -1L))
+        preferences(context).getLong(stableKey, preferences(context).getLong(legacyKey, -1L))
             .takeIf { it > 0L }
     }
 
