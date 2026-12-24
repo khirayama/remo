@@ -13,7 +13,7 @@
   --outline-strong: #c9d2c9;
   --ink: #14291f;
   --ink-2: #55635a;
-  --ink-3: #7e8a82;
+  --ink-3: #647068;
   --green: #2f5a45;
   --green-container: #dfece2;
   --on-green-container: #16352a;
@@ -22,8 +22,8 @@
   --teal-container: #d9f0eb;
   --amber: #9e6a2c;
   --amber-container: #f5eadb;
---indigo: #4a55a2;
---indigo-container: #e3e6f6;
+  --indigo: #4a55a2;
+  --indigo-container: #e3e6f6;
   --danger: #b3261e;
   --danger-container: #fbeae8;
   --night: #10261d;
@@ -346,8 +346,6 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .day-correction-row.outlier small { color: var(--ink-2); }
 .day-correction-list { margin: 0; padding: 0; list-style: none; }
 
-/* Four 52px thumbs fit the desktop row but not a 320px phone's; wrap instead
-   of clipping the last one and its "+N" badge. */
 .week-strip { display: flex; align-items: center; padding: 0 8px 8px; transition: opacity .15s ease; }
 /* Collapsed, the safe area below the summary would show the top half of the week. */
 .timeline-sheet:not(.expanded) .week-strip { opacity: 0; }
@@ -371,6 +369,8 @@ ol, ul { margin: 0; padding: 0; list-style: none; }
 .stay-cover:hover img { filter: brightness(.94); }
 .stay-cover-video { position: absolute; bottom: 8px; left: 8px; color: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .4)); }
 .stay-cover-count { position: absolute; right: 8px; bottom: 8px; padding: 2px 10px; border-radius: 12px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12px; font-weight: 500; line-height: 20px; font-variant-numeric: tabular-nums; }
+/* Four 52px thumbs fit the desktop row but not a 320px phone's; wrap instead
+   of clipping the last one and its "+N" badge. */
 .photo-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .photo-thumb { position: relative; display: grid; width: 52px; height: 52px; flex: 0 0 auto; place-items: center; overflow: hidden; border-radius: var(--shape-s); background: var(--amber-container); color: var(--amber); }
 .photo-thumb.large { width: 100%; height: 100%; }

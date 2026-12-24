@@ -41,7 +41,7 @@ object AppColors {
 
     val ink get() = pick(0xFF14291F, 0xFFE6ECE7)
     val inkSecondary get() = pick(0xFF55635A, 0xFFB6C1B9)
-    val inkTertiary get() = pick(0xFF7E8A82, 0xFF8D9A91)
+    val inkTertiary get() = pick(0xFF647068, 0xFF8D9A91)
 
     val green get() = pick(0xFF2F5A45, 0xFF86D3A9)
     /** Text and icons on a [green] fill. */

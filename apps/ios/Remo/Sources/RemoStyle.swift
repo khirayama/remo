@@ -14,7 +14,7 @@ enum RemoStyle {
 
     static let ink = Color(light: 0x14291F, dark: 0xE6ECE7)
     static let inkSecondary = Color(light: 0x55635A, dark: 0xB6C1B9)
-    static let inkTertiary = Color(light: 0x7E8A82, dark: 0x8D9A91)
+    static let inkTertiary = Color(light: 0x647068, dark: 0x8D9A91)
 
     static let green = Color(light: 0x2F5A45, dark: 0x86D3A9)
     /// Text and icons on a `green` fill.
