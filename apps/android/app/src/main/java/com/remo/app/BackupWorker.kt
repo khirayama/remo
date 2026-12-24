@@ -232,7 +232,7 @@ object BackupCoordinator {
                 if (!withinStorageLimit { refused = ApiClient.pushEvents(batch, token) }) { full = true; break }
                 val rejected = refused
                     .filter { it.kind == "event" }
-                    .mapNotNull { item -> item.id?.let { it to (item.message ?: "送信できませんでした") } }
+                    .mapNotNull { item -> (item.id ?: batch.getOrNull(item.index)?.id)?.let { it to (item.message ?: "送信できませんでした") } }
                     .toMap()
                 store.markSynced(batch, rejected)
             }
@@ -257,11 +257,15 @@ object BackupCoordinator {
                 // The cursor advances on every synced write (events, deletions,
                 // corrections, places and sleep), so an unchanged head means
                 // the places and corrections are unchanged too.
-                val pulled = pull(context, store, token)
-                if (!syncPlaces(store, token, pullRemote = pulled)) full = true
-                if (!syncCorrections(context, store, token, pullRemote = pulled)) full = true
+                val keepPosition = pull(context, store, token)
+                if (!syncPlaces(store, token, pullRemote = keepPosition != null)) full = true
+                if (!syncCorrections(context, store, token, pullRemote = keepPosition != null)) full = true
                 // Never keep an old account's response after sign-out/account change.
                 if (SecureTokenStore.get() != token) return@withLock STATUS_WAITING
+                // The head only says that something moved, not what: keeping
+                // the position before the places and corrections were read
+                // would skip them until another device writes again.
+                keepPosition?.invoke()
                 lastPullAt = SystemClock.elapsedRealtime()
             }
             val photos = try {
@@ -325,13 +329,13 @@ object BackupCoordinator {
         }
     }
 
-    /** Downloads page by page and applies each page, so a restore is never held in memory. Returns whether a download ran. */
-    private suspend fun pull(context: Context, store: LogStore, token: String): Boolean {
+    /** Downloads page by page and applies each page, so a restore is never held in memory. Returns how to keep the position reached, or null when no download ran. */
+    private suspend fun pull(context: Context, store: LogStore, token: String): (() -> Unit)? {
         val preferences = preferences(context)
         val stored = loadCursor(context, token)
         if (stored != null) {
             val head = ApiClient.fetchEventHead(token)
-            if (head == null || ApiClient.compareCursors(head, stored) <= 0) return false
+            if (head == null || ApiClient.compareCursors(head, stored) <= 0) return null
         }
         var page: String? = if (stored == null) preferences.getString(fullPageKey(token), null) else null
         var cursor = stored
@@ -343,7 +347,7 @@ object BackupCoordinator {
         while (true) {
             if (++pages > MAX_PULL_PAGES) throw IOException("sync did not advance")
             val result = ApiClient.fetchEventPage(token, cursor, page)
-            if (SecureTokenStore.get() != token) return false
+            if (SecureTokenStore.get() != token) return null
             store.applyRemote(result.events, result.deletions)
             reached = result.cursor ?: reached
             val next = result.nextPage ?: result.nextCursorToken
@@ -361,11 +365,12 @@ object BackupCoordinator {
         }
         // Only a cursor returned by a read is safe to keep: a write response says
         // nothing about what other devices committed in between.
-        preferences.edit {
-            reached?.takeIf { it.updatedAt >= 0L }?.let { putString(cursorKey(token), it.token()) }
-            remove(fullPageKey(token))
+        return {
+            preferences.edit {
+                reached?.takeIf { it.updatedAt >= 0L }?.let { putString(cursorKey(token), it.token()) }
+                remove(fullPageKey(token))
+            }
         }
-        return true
     }
 
     /** Sends this device's places; the account's are read only when a download ran. False when the account has no room for them. */
