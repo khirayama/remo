@@ -531,25 +531,32 @@ internal fun LocationPicker(value: LatLng?, modifier: Modifier = Modifier, onCha
     val lifecycleOwner = LocalLifecycleOwner.current
     val onChangeState by rememberUpdatedState(onChange)
     var readyMap by remember { mutableStateOf<GoogleMap?>(null) }
+    var shown by remember { mutableStateOf<LatLng?>(null) }
     val mapView = rememberMapView()
     DisposableEffect(mapView, lifecycleOwner) { bindMapLifecycle(mapView, lifecycleOwner.lifecycle) }
     Box(modifier.fillMaxWidth().height(240.dp).clip(MaterialTheme.shapes.large)) {
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize(), update = { view ->
             view.getMapAsync { map ->
                 if (view.tag == DESTROYED_TAG) return@getMapAsync
-                if (readyMap !== map) {
+                val opening = readyMap !== map
+                if (opening) {
                     readyMap = map
                     map.uiSettings.isZoomControlsEnabled = false
                     map.uiSettings.isMyLocationButtonEnabled = false
                     map.uiSettings.isMapToolbarEnabled = false
                     runCatching { map.setMapStyle(MapStyleOptions.loadRawResourceStyle(context, R.raw.map_style)) }
                     map.setOnMapClickListener { coordinate -> onChangeState(coordinate) }
+                    // A photo without a position would open on the whole world.
+                    if (value == null) moveToCurrentLocation(context, map)
                 }
                 map.clear()
                 value?.let { coordinate ->
                     map.addMarker(MarkerOptions().position(coordinate).title("写真"))
-                    map.moveCamera(CameraUpdateFactory.newLatLngZoom(coordinate, 16f))
+                    // Choosing a point keeps the zoom it was chosen at.
+                    if (opening) map.moveCamera(CameraUpdateFactory.newLatLngZoom(coordinate, 16f))
+                    else if (coordinate != shown) map.animateCamera(CameraUpdateFactory.newLatLng(coordinate))
                 }
+                shown = value
             }
         })
         Text(
