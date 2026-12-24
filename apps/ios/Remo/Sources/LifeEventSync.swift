@@ -23,8 +23,10 @@ enum SyncOutcome: Equatable {
 actor BackupCoordinator {
     static let shared = BackupCoordinator()
     private var inFlight: Task<SyncOutcome, Error>?
+    private var removal: Task<Void, Error>?
 
     func synchronize(pull: Bool, database: LogDatabase = .shared) async throws -> SyncOutcome {
+        if let removal { _ = await removal.result }
         if let inFlight { return try await inFlight.value }
         let task = Task { try await LifeEventSync.synchronize(database: database, pull: pull) }
         inFlight = task
@@ -34,6 +36,21 @@ actor BackupCoordinator {
 
     /// Stops the running backup, for a background task that is about to expire.
     func cancel() { inFlight?.cancel() }
+
+    /// Runs [work], which removes the records, with no backup going on. A page
+    /// still being applied, or an upload the server handles after the backup was
+    /// emptied, would otherwise bring removed records back.
+    func whileStopped(_ work: @escaping @Sendable () async throws -> Void) async throws {
+        let running = inFlight
+        running?.cancel()
+        let task = Task {
+            _ = await running?.result
+            try await work()
+        }
+        removal = task
+        defer { removal = nil }
+        try await task.value
+    }
 }
 
 enum LifeEventSync {
@@ -241,12 +258,16 @@ enum LifeEventSync {
         // corrections, places, sleep). When it did not move, nothing else can
         // have changed for this account, so the places and corrections reads
         // are skipped as well; locally dirty ones are still uploaded.
-        let pulled = try await download(database: database, token: token, account: account)
+        let keepPosition = try await download(database: database, token: token, account: account)
         if try await reachesStorageLimit({ try await uploadPlaces(database: database, token: token) }) { storageFull = true }
-        if pulled { try await downloadPlaces(database: database, token: token) }
+        if keepPosition != nil { try await downloadPlaces(database: database, token: token) }
         // Corrections come right after the places they name.
         if try await reachesStorageLimit({ try await uploadCorrections(database: database, token: token) }) { storageFull = true }
-        if pulled { try await downloadCorrections(database: database, token: token, account: account) }
+        if keepPosition != nil { try await downloadCorrections(database: database, token: token, account: account) }
+        // The head only says that something moved, not what: keeping the position
+        // before the places and corrections were read would skip them until
+        // another device writes again.
+        keepPosition?()
         return .synced(storageFull: storageFull)
     }
 
@@ -345,12 +366,13 @@ enum LifeEventSync {
     }
 
     /// Downloads page by page and applies each page, so a restore is never held
-    /// in memory. False when the head showed nothing changed since the stored
-    /// cursor; the caller then skips the other reads.
-    private static func download(database: LogDatabase, token: String, account: String) async throws -> Bool {
+    /// in memory. Nil when the head showed nothing changed since the stored
+    /// cursor; the caller then skips the other reads. Otherwise returns how to
+    /// keep the position that was reached.
+    private static func download(database: LogDatabase, token: String, account: String) async throws -> (() -> Void)? {
         let stored = loadCursor(account: account, token: token)
         if let stored {
-            guard let head = try await fetchHead(token: token, database: database), compareCursors(head, stored) > 0 else { return false }
+            guard let head = try await fetchHead(token: token, database: database), compareCursors(head, stored) > 0 else { return nil }
         }
         var page = stored == nil ? UserDefaults.standard.string(forKey: fullPageKey(account)) : nil
         var cursor = stored
@@ -391,9 +413,10 @@ enum LifeEventSync {
         }
         // Only a cursor returned by a read is safe to keep: a write response
         // says nothing about what other devices committed in between.
-        if let reached { UserDefaults.standard.set(reached.token, forKey: cursorKey(account)) }
-        UserDefaults.standard.removeObject(forKey: fullPageKey(account))
-        return true
+        return { [reached] in
+            if let reached { UserDefaults.standard.set(reached.token, forKey: cursorKey(account)) }
+            UserDefaults.standard.removeObject(forKey: fullPageKey(account))
+        }
     }
 
     private static func uploadPlaces(database: LogDatabase, token: String) async throws {
@@ -519,6 +542,9 @@ enum LifeEventSync {
     // A 2xx response means every item was handled: applied, or rejected by the
     // server as invalid (reported in the body). Either way it is done, so one
     // malformed record cannot block the rest of the queue forever.
+    //
+    // An upload that was started is waited for even when the backup is
+    // cancelled: the server may already have taken it.
     @discardableResult
     static func send(_ path: String, method: String, token: String, body: [String: Any], database: LogDatabase = .shared) async throws -> Data {
         var request = URLRequest(url: AppConfig.apiBaseURL.appendingPathComponent(path))
@@ -526,7 +552,9 @@ enum LifeEventSync {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await AppConfig.data(for: request, database: database)
+        try Task.checkCancellation()
+        let upload = request
+        let (data, response) = try await Task { try await AppConfig.data(for: upload, database: database) }.value
         try validate(response, data: data)
         return data
     }

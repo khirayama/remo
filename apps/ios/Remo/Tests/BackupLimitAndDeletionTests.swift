@@ -148,6 +148,26 @@ final class BackupLimitAndDeletionTests: XCTestCase {
 
     // MARK: Delete everything
 
+    func testABackupWaitsForARemovalInProgress() async throws {
+        let coordinator = BackupCoordinator()
+        let steps = Steps()
+        let started = expectation(description: "removal started")
+        let removal = Task {
+            try await coordinator.whileStopped {
+                started.fulfill()
+                try await Task.sleep(for: .milliseconds(100))
+                await steps.add("removed")
+            }
+        }
+        await fulfillment(of: [started], timeout: 5)
+        // Signed out in tests, so the backup itself ends at once.
+        _ = try await coordinator.synchronize(pull: true, database: LogDatabase(url: nil, defaults: UserDefaults(suiteName: UUID().uuidString)!))
+        await steps.add("backup")
+        try await removal.value
+        let order = await steps.all
+        XCTAssertEqual(order, ["removed", "backup"])
+    }
+
     @MainActor
     func testPhotosTakenByTheDeletionAreNotImportedAgain() {
         let defaults = defaults()
@@ -187,4 +207,9 @@ final class BackupLimitAndDeletionTests: XCTestCase {
         let encoded = try JSONEncoder().encode(try XCTUnwrap(shown["bare"]))
         XCTAssertFalse(try JSONDecoder().decode(LogEntry.self, from: encoded).isAutoPlaced)
     }
+}
+
+private actor Steps {
+    private(set) var all: [String] = []
+    func add(_ step: String) { all.append(step) }
 }
