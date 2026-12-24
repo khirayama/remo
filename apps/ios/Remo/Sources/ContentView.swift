@@ -723,6 +723,7 @@ private struct TrackerHomeView: View {
         scannedLibraryRevision = nil
         PhotoBackup.clearRemoteCache()
         stayIndex.clear()
+        TimelineExportWriter.removeFiles()
     }
 
     private func sync(force: Bool = false) async {
@@ -730,7 +731,6 @@ private struct TrackerHomeView: View {
             if syncStatus != sessionExpiredStatus { syncStatus = "端末に保存済み" }
             return
         }
-        TimelineExportWriter.removeFiles()
         // Location notifications can arrive every 10 seconds while moving.
         // Android and Web already limit backup attempts; keep iOS from issuing
         // a round-trip for every local sample as well. Five minutes is the
@@ -798,6 +798,10 @@ private struct TrackerHomeView: View {
             syncStatus = sessionExpiredStatus
             status = "ログインの有効期限が切れました。設定からもう一度ログインしてください"
             auth.expireSession()
+        } catch is CancellationError {
+            syncStatus = "端末に保存済み"
+        } catch let error as URLError where error.code == .cancelled {
+            syncStatus = "端末に保存済み"
         } catch { syncStatus = "オフライン · 端末に保存済み" }
     }
 
@@ -823,8 +827,9 @@ private struct TrackerHomeView: View {
             if let latest = imported.entries.max(by: { $0.startedAt < $1.startedAt }) {
                 selectedDate = Calendar.current.startOfDay(for: latest.startedAt)
             }
-            await sync(force: true)
+            // Before the backup, which can take a while and has messages of its own.
             status = "\(imported.entries.count)件の記録を読み込みました"
+            await sync(force: true)
         } catch {
             status = (error as? TimelineImportError)?.localizedDescription ?? "インポートに失敗しました"
         }
@@ -896,14 +901,23 @@ private struct TrackerHomeView: View {
     }
 
     private func deleteAllData() async {
+        // Without an account, or with another account's records, only this device is cleared.
+        let cloud = signedIn && !ownershipConflict
         do {
-            // Without an account, or with another account's records, only this device is cleared.
-            if signedIn && !ownershipConflict { try await LifeEventSync.deleteAll() }
-            // Otherwise the next library scan would bring the deleted photos back.
-            PhotoTimelineIndexer.excludePhotos(takenUpTo: Date())
-            clearDevice()
+            try await BackupCoordinator.shared.whileStopped {
+                if cloud { try await LifeEventSync.deleteAll() }
+                await MainActor.run {
+                    // Otherwise the next library scan would bring the deleted photos back.
+                    PhotoTimelineIndexer.excludePhotos(takenUpTo: Date())
+                    clearDevice()
+                }
+            }
             if automaticCapture.isEnabled { automaticCapture.toggle() }
             status = "すべての記録を削除し、位置情報の記録を停止しました"
+        } catch SyncError.unauthorized {
+            syncStatus = sessionExpiredStatus
+            status = "ログインの有効期限が切れたため削除できませんでした。もう一度ログインしてからお試しください"
+            auth.expireSession()
         } catch { status = "クラウドに接続できないため削除できませんでした" }
     }
 }
@@ -976,6 +990,18 @@ private struct IntroView: View {
 
 /// Writes a Remo JSON document for a range of days into a temporary file.
 enum TimelineExportWriter {
+    private static let filePrefix = "remo-timeline-"
+
+    /// Removes earlier exports: each holds a plain copy of the records it was
+    /// made from. The latest one stays while an app it was shared with reads it.
+    static func removeFiles() {
+        let directory = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix(filePrefix) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
     static func write(database: LogDatabase, from: Date, to: Date, sleep: [SleepSession]? = nil, calendar: Calendar = .current) throws -> URL {
         let dayFormatter = DateFormatter()
         dayFormatter.calendar = calendar
@@ -1006,18 +1032,6 @@ enum TimelineExportWriter {
         try put(",\n  \"range\": ")
         try handle.write(contentsOf: try encoder.encode(ExportRange(from: fromKey, to: toKey)))
         try put(",\n  \"events\": [")
-    private static let filePrefix = "remo-timeline-"
-
-    /// Removes earlier exports: each holds a plain copy of the records it was
-    /// made from. The latest one stays while an app it was shared with reads it.
-    static func removeFiles() {
-        let directory = FileManager.default.temporaryDirectory
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names where name.hasPrefix(filePrefix) {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
-        }
-    }
-
         var summary = ExportSummary(eventCount: 0, photoRecordCount: 0, photoCount: 0)
         var day = from
         while day < to {
