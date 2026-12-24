@@ -82,6 +82,14 @@ private data class DisplayPhoto(val entry: LogEntry, val digest: String? = null)
     val key: String get() = "${entry.id}:${digest ?: "local"}"
 }
 
+/**
+ * The backed-up previews are small copies. They stand in for photos this device
+ * no longer has, and show every photo of a record that has several once all of
+ * them are backed up; otherwise the photo on the device is shown.
+ */
+internal fun showsBackedUpPreviews(previewCount: Int, photoCount: Int, onDevice: Boolean): Boolean =
+    previewCount > 0 && (!onDevice || (photoCount > 1 && previewCount >= photoCount))
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PhotoListSheet(entries: List<LogEntry>, photos: List<LibraryPhoto>, estimatedIds: Set<String>, onDismiss: () -> Unit, onEditLocation: (LogEntry) -> Unit) {
@@ -97,8 +105,9 @@ internal fun PhotoListSheet(entries: List<LogEntry>, photos: List<LibraryPhoto>,
         }
     }
     val displayed = sorted.flatMap { entry ->
-        remoteIDs[entry.id]?.takeIf { it.isNotEmpty() }?.map { DisplayPhoto(entry, it) }
-            ?: listOf(DisplayPhoto(entry))
+        val previews = remoteIDs[entry.id].orEmpty()
+        if (showsBackedUpPreviews(previews.size, entry.photoCount, nearestLibraryPhoto(entry, photos) != null)) previews.map { DisplayPhoto(entry, it) }
+        else listOf(DisplayPhoto(entry))
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,

@@ -1,6 +1,7 @@
 package com.remo.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -9,6 +10,17 @@ import java.time.Instant
 import java.util.TimeZone
 
 class PhotoGroupingTest {
+    @Test
+    fun backedUpPreviewsStandInOnlyWhenTheyShowMore() {
+        // The original on the device is better than its small copy.
+        assertFalse(showsBackedUpPreviews(previewCount = 1, photoCount = 1, onDevice = true))
+        assertTrue(showsBackedUpPreviews(previewCount = 1, photoCount = 1, onDevice = false))
+        assertTrue(showsBackedUpPreviews(previewCount = 3, photoCount = 3, onDevice = true))
+        assertFalse(showsBackedUpPreviews(previewCount = 2, photoCount = 3, onDevice = true))
+        assertTrue(showsBackedUpPreviews(previewCount = 2, photoCount = 3, onDevice = false))
+        assertFalse(showsBackedUpPreviews(previewCount = 0, photoCount = 3, onDevice = false))
+    }
+
     private val minute = 60_000L
     private val home = 35.6812 to 139.7671
     private fun at(value: String) = Instant.parse(value).toEpochMilli()
