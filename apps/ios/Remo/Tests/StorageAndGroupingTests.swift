@@ -245,6 +245,23 @@ final class StorageAndGroupingTests: XCTestCase {
         XCTAssertNil(document["sleep"])
     }
 
+    func testExportKeepsMillisecondsAndReplacesTheEarlierFile() throws {
+        let database = LogDatabase(url: nil, defaults: defaults())
+        let start = Calendar.current.startOfDay(for: entry("a").startedAt)
+        // The second one is stored just below the millisecond it stands for.
+        let times = [1_756_684_800.001, 1_756_684_800.123, 1_756_684_800.999]
+        database.upsert(times.enumerated().map { LogEntry(id: "\($0.offset)", startedAt: Date(timeIntervalSince1970: $0.element), latitude: 35, longitude: 139) })
+        let end = Calendar.current.date(byAdding: .day, value: 2, to: start)!
+        let first = try TimelineExportWriter.write(database: database, from: start, to: end)
+        let imported = try TimelineImport.decode(data: Data(contentsOf: first)).sorted { $0.id < $1.id }
+        XCTAssertEqual(imported.map(\.startedAt.millisecondsSince1970), [1_756_684_800_001, 1_756_684_800_123, 1_756_684_800_999])
+
+        let second = try TimelineExportWriter.write(database: database, from: start, to: Calendar.current.date(byAdding: .day, value: 1, to: start)!)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        TimelineExportWriter.removeFiles()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
+    }
+
     func testExportListsSleepOnlyWhenItWasRead() throws {
         let database = LogDatabase(url: nil, defaults: defaults())
         database.upsert([entry("a")])
@@ -255,8 +272,10 @@ final class StorageAndGroupingTests: XCTestCase {
 
         let document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let sleep = try XCTUnwrap(document["sleep"] as? [[String: String]])
-        XCTAssertEqual(sleep.map { $0["startedAt"].flatMap(ISO8601DateFormatter().date) }, [night.startedAt])
-        XCTAssertEqual(sleep.map { $0["endedAt"].flatMap(ISO8601DateFormatter().date) }, [night.endedAt])
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        XCTAssertEqual(sleep.map { $0["startedAt"].flatMap(formatter.date) }, [night.startedAt])
+        XCTAssertEqual(sleep.map { $0["endedAt"].flatMap(formatter.date) }, [night.endedAt])
         // Importers ignore it.
         XCTAssertEqual(try TimelineImport.decode(data: Data(contentsOf: url)).map(\.id), ["a"])
     }

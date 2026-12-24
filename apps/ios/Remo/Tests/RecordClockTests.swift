@@ -282,7 +282,7 @@ final class RecordClockTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         let data = try Data(contentsOf: url)
         let text = try XCTUnwrap(String(data: data, encoding: .utf8))
-        XCTAssertTrue(text.contains(#""deviceStartedAt":"2025-08-31T23:00:00Z""#), text)
+        XCTAssertTrue(text.contains(#""deviceStartedAt":"2025-08-31T23:00:00.000Z""#), text)
         XCTAssertFalse(text.contains("clock"), text)
         let imported = try XCTUnwrap(TimelineImport.decode(data: data).first)
         XCTAssertEqual(imported.deviceStartedAt, date(base - hour))

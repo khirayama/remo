@@ -723,6 +723,7 @@ private struct TrackerHomeView: View {
             if syncStatus != sessionExpiredStatus { syncStatus = "端末に保存済み" }
             return
         }
+        TimelineExportWriter.removeFiles()
         // Location notifications can arrive every 10 seconds while moving.
         // Android and Web already limit backup attempts; keep iOS from issuing
         // a round-trip for every local sample as well. Five minutes is the
@@ -975,12 +976,21 @@ enum TimelineExportWriter {
         dayFormatter.dateFormat = "yyyy-MM-dd"
         let fromKey = dayFormatter.string(from: from)
         let toKey = dayFormatter.string(from: calendar.date(byAdding: .day, value: -1, to: to) ?? from)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("remo-timeline-\(fromKey)-\(toKey).json")
+        removeFiles()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(filePrefix)\(fromKey)-\(toKey).json")
         FileManager.default.createFile(atPath: url.path, contents: nil)
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
+        // With milliseconds, like the web app: a correction covers exact times,
+        // and a record rounded down would fall out of its range.
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            let milliseconds = date.millisecondsSince1970
+            let fraction = ((milliseconds % 1000) + 1000) % 1000
+            let seconds = Date(timeIntervalSince1970: Double((milliseconds - fraction) / 1000)).formatted(.iso8601)
+            try container.encode(seconds.dropLast() + String(format: ".%03dZ", fraction))
+        }
         encoder.outputFormatting = [.sortedKeys]
         func put(_ text: String) throws { try handle.write(contentsOf: Data(text.utf8)) }
 
@@ -989,6 +999,18 @@ enum TimelineExportWriter {
         try put(",\n  \"range\": ")
         try handle.write(contentsOf: try encoder.encode(ExportRange(from: fromKey, to: toKey)))
         try put(",\n  \"events\": [")
+    private static let filePrefix = "remo-timeline-"
+
+    /// Removes earlier exports: each holds a plain copy of the records it was
+    /// made from. The latest one stays while an app it was shared with reads it.
+    static func removeFiles() {
+        let directory = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix(filePrefix) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
         var summary = ExportSummary(eventCount: 0, photoRecordCount: 0, photoCount: 0)
         var day = from
         while day < to {
