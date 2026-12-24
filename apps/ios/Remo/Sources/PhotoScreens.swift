@@ -40,7 +40,10 @@ struct PhotoListSheet: View {
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
                     ForEach(sorted) { entry in
-                        if let ids = remoteIDs[entry.id], !ids.isEmpty {
+                        // The previews are small copies: they stand in for photos this device no longer
+                        // has, and show every photo of a record with several once all are backed up.
+                        let asset = assetIndex.nearest(to: entry)
+                        if let ids = remoteIDs[entry.id], !ids.isEmpty, asset == nil || (entry.photoCount > 1 && ids.count >= entry.photoCount) {
                             ForEach(ids, id: \.self) { digest in
                                 Button { viewing = ViewedPhoto(entry: entry, digest: digest) } label: {
                                     RemotePhotoTile(entry: entry, digest: digest)
@@ -48,7 +51,7 @@ struct PhotoListSheet: View {
                             }
                         } else {
                             Button { viewing = ViewedPhoto(entry: entry, digest: nil) } label: {
-                                PhotoGridTile(entry: entry, asset: assetIndex.nearest(to: entry))
+                                PhotoGridTile(entry: entry, asset: asset)
                             }.buttonStyle(.plain)
                         }
                     }
