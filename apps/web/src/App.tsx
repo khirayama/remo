@@ -70,7 +70,6 @@ function trimPreviewUrls(urls: Map<string, string>, visible: Set<string>, attemp
   return removed;
 }
 
-/** Unassigned photos taken within this gap of each other share one timeline row. */
 const DESKTOP_QUERY = "(min-width: 721px)";
 /** Height of the controls stacked over the top of the map. */
 const MAP_TOP_INSET = 112;
@@ -115,7 +114,6 @@ const CORRECTION_LABELS: Record<TimelineCorrectionKind, string> = {
 
 const timeOf = (milliseconds: number) => formatTime(new Date(milliseconds));
 
-/** A place's name, or its coordinate when it has none. */
 /** 1, 2, 3… for the day's stays in time order: the timeline and the map show the same number. */
 function numberStays(stays: { id: string; startedAt: string }[]) {
   return new Map([...stays].sort((a, b) => a.startedAt.localeCompare(b.startedAt)).map((stay, index) => [stay.id, index + 1]));
@@ -145,6 +143,7 @@ function numberMarker(point: L.LatLngExpression, value: number | string, opacity
 }
 
 function placeLabel(places: Place[], coordinate: { latitude: number; longitude: number }) {
+/** A place's name, or its coordinate when it has none. */
   return namedPlaceAt(places, coordinate)?.name ?? coordinates(coordinate);
 }
 
@@ -1184,9 +1183,9 @@ function PhotoListSheet({ photos, previews, signedIn, onClose, onEditLocation }:
     let cancelled = false;
     const controller = new AbortController();
     const urls: string[] = [];
-    // A record that already has a preview needs no request; only the others
-    // are read from the backup, a few at a time.
-    const missing = sorted.filter((photo) => !previewsRef.current.has(photo.id));
+    // A record of one photo that already has its preview needs no request. The
+    // preview on screen is only the first of several, so those are read too.
+    const missing = sorted.filter((photo) => photo.photoCount > 1 || !previewsRef.current.has(photo.id));
     void (async () => {
       for (let index = 0; index < missing.length && !cancelled; index += REMOTE_PREVIEW_CONCURRENCY) {
         await Promise.all(missing.slice(index, index + REMOTE_PREVIEW_CONCURRENCY).map(async (photo) => {
@@ -1516,12 +1515,12 @@ function DateField({ label, value, onChange }: { label: string; value: string; o
 function ExportRangeDialog({ storageId, range, exporting, onChange, onClose, onExport }: { storageId: string; range: ExportRange; exporting: boolean; onChange: (range: ExportRange) => void; onClose: () => void; onExport: () => void }) {
   const invalid = range.from > range.to;
   // Counted from storage a day at a time; the records are not kept in memory.
-  const [summary, setSummary] = useState<ExportSummary>();
+  const [summary, setSummary] = useState<ExportSummary | "failed">();
   useEffect(() => {
     setSummary(undefined);
     if (invalid) return;
     const controller = new AbortController();
-    void summarizeRange(storageId, range, controller.signal).then((result) => { if (result) setSummary(result); }).catch(() => undefined);
+    void summarizeRange(storageId, range, controller.signal).then((result) => { if (result) setSummary(result); }).catch(() => { if (!controller.signal.aborted) setSummary("failed"); });
     return () => controller.abort();
   }, [invalid, range, storageId]);
   return <Dialog title="JSONをエクスポート" onDismiss={onClose} actions={<>
@@ -1532,7 +1531,7 @@ function ExportRangeDialog({ storageId, range, exporting, onChange, onClose, onE
       <DateField label="開始日" value={range.from} onChange={(from) => onChange({ ...range, from })}/>
       <DateField label="終了日" value={range.to} onChange={(to) => onChange({ ...range, to })}/>
     </div>
-    <p className={`export-summary${invalid ? " invalid" : ""}`}>{invalid ? "終了日は開始日以降にしてください" : summary ? `位置 ${summary.locationCount}件 · 写真と動画 ${summary.photoCount}件` : "件数を確認しています…"}</p>
+    <p className={`export-summary${invalid ? " invalid" : ""}`}>{invalid ? "終了日は開始日以降にしてください" : summary === "failed" ? "件数を確認できませんでした" : summary ? `位置 ${summary.locationCount}件 · 写真と動画 ${summary.photoCount}件` : "件数を確認しています…"}</p>
   </Dialog>;
 }
 
@@ -1608,7 +1607,8 @@ function useStayIndex(storageId: string, revision: number, epoch: number): StayI
           cache.complete = true;
           changed = true;
         }
-        if (changed) void saveStayIndexCache(storageId, JSON.stringify(cache));
+        // A cache dropped meanwhile belongs to records that were removed.
+        if (changed && cacheRef.current === cache) void saveStayIndexCache(storageId, JSON.stringify(cache));
         if (result.aborted || controller.signal.aborted) return;
         // Today (and any record dated later) is detected again on every update,
         // but a sample arrives every 10 s: detecting it at most every 30 s
