@@ -386,7 +386,10 @@ private struct TrackerHomeView: View {
                 isCapturing: capturing,
                 isOnline: connectivity.isOnline,
                 canLocate: canLocate,
-                onEditPhoto: { selectedLog = $0 },
+                // The timeline shows photos with an estimated position filled in;
+                // editing uses the stored record, so an estimate is never taken
+                // for the position the photo was taken at.
+                onEditPhoto: { selectedLog = store.database.entry(id: $0.id) ?? $0 },
                 onOpenSettings: { withAnimation(.easeOut(duration: 0.25)) { showingSettings = true } },
                 onRenamePlace: renamePlace,
                 corrections: corrections.corrections,
@@ -406,6 +409,10 @@ private struct TrackerHomeView: View {
             if let status { Snackbar(message: status).zIndex(2) }
         }
         .animation(.easeOut(duration: 0.2), value: status)
+        // The message is not focused, so VoiceOver has to be told about it.
+        .onChange(of: status) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
         .task(id: status) {
             guard status != nil else { return }
             try? await Task.sleep(for: .seconds(4))
