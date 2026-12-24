@@ -277,10 +277,14 @@ enum StayIndexStorage {
         return stored.usable(for: timeZone)
     }
 
-    static func save(_ cache: StayIndexCache) {
-        guard let data = try? JSONEncoder().encode(cache) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+    static func save(_ cache: StayIndexCache) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(cache).write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     static func delete() {
@@ -297,10 +301,12 @@ private actor StayIndexWorker {
         let timeZone = TimeZone.current.identifier
         var working = cache?.timeZone == timeZone ? cache! : StayIndexStorage.load(timeZone: timeZone)
         var unsaved = false
+        var finished: [DirtyDay] = []
         defer {
             cache = working
-            // Keep the days that were finished, also when the update was superseded.
-            if unsaved { StayIndexStorage.save(working) }
+            // Keep the days that were finished, also when the update was
+            // superseded. A day stays marked until its stays are on disk.
+            if unsaved, StayIndexStorage.save(working) { database.clearDirtyDays(finished) }
         }
         let today = stayDayKey(Date())
         let dirty = database.dirtyDays()
@@ -314,7 +320,7 @@ private actor StayIndexWorker {
             : database.recordedDays().map { stayDayKey($0) }.filter { working.days[$0] == nil } + dirty.map(\.day)
         let load: (String) -> [LogEntry] = { day in stayDay(day).map { database.entries(onDayOf: $0) } ?? [] }
         if try refreshStayIndex(cache: &working, days: days, today: today, corrections: corrections, loadDay: load, onDay: { day in
-            if let token = tokens[day] { database.clearDirtyDays([token]) }
+            if let token = tokens[day] { finished.append(token) }
             unsaved = true
         }, onProgress: onProgress) { unsaved = true }
         if !working.complete {
@@ -326,7 +332,11 @@ private actor StayIndexWorker {
         return allStays(working, open: openDays.flatMap { detectDayStays(load($0), corrections: corrections) })
     }
 
-    func reset() { cache = nil }
+    /// Runs after an update in progress, which would otherwise save the removed stays again.
+    func clear() {
+        cache = nil
+        StayIndexStorage.delete()
+    }
 }
 
 /// Every stay across all days. Past days come from the device-local cache; the
@@ -376,7 +386,6 @@ final class StayIndexStore: ObservableObject {
 
     func clear() {
         task?.cancel()
-        StayIndexStorage.delete()
-        Task { await worker.reset() }
+        Task { await worker.clear() }
     }
 }
