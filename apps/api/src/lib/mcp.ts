@@ -223,7 +223,7 @@ function correctionsOfDay(corrections: Correction[], dayStart: number, dayEnd: n
 const INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 const instantSchema = z
   .string()
-  .refine((value) => INSTANT_PATTERN.test(value) && Number.isFinite(Date.parse(value)), "Use ISO 8601 with an offset, e.g. 2026-11-08T09:15:00+09:00");
+  .refine((value) => INSTANT_PATTERN.test(value) && isValidDate(value.slice(0, 10)) && Number.isFinite(Date.parse(value)), "Use ISO 8601 with an offset, e.g. 2026-11-08T09:15:00+09:00");
 
 const localDate = (at: number, timeZone: string) => formatLocal(at, timeZone).slice(0, 10);
 
@@ -721,6 +721,7 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
           const from = Date.parse(startedAt);
           const to = Date.parse(endedAt);
           if (to < from) throw new ToolError("endedAt must not be before startedAt.");
+          if (from < 0) throw new ToolError("A correction must start in 1970 or later.");
           if (to - from > MAX_CORRECTION_SPAN_MS) throw new ToolError("A correction can cover at most 24 hours.");
           const correction: Correction = {
             id: crypto.randomUUID(),

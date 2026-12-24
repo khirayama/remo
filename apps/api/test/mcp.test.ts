@@ -445,6 +445,17 @@ describe("MCP corrections and places", () => {
     expect((await callTool(token, "get_location_samples", { startedAt: "2026-10-11T23:00:00+09:00", endedAt: "2026-10-12T00:30:00+09:00", timeZone: "Asia/Tokyo" })).isError).toBe(true);
   });
 
+  it("stores no correction outside the years the timeline covers", async () => {
+    const { as, callTool } = setup();
+    const { token } = await as("user-1").issueToken("Claude", "write");
+    for (const day of ["1969-12-30", "2101-01-01", "9999-12-31"]) {
+      const range = { startedAt: `${day}T00:00:00Z`, endedAt: `${day}T00:00:00Z`, timeZone: "Asia/Tokyo" };
+      expect((await callTool(token, "exclude_location_samples", range)).isError).toBe(true);
+    }
+    const listed = await callTool(token, "list_corrections", { from: "1970-01-01", to: "1970-01-02", timeZone: "Asia/Tokyo" });
+    expect(listed.data.corrections).toEqual([]);
+  });
+
   it("names, extends, merges and deletes places", async () => {
     const { as, callTool } = setup();
     const user = as("user-1");
