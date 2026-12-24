@@ -923,6 +923,7 @@ class AutomaticCaptureService : Service(), SensorEventListener {
 
         fun setEnabled(context: Context, enabled: Boolean) {
             preferences(context).edit { putBoolean(KEY_ENABLED, enabled) }
+            cancelReminder(context)
             val intent = Intent(context, AutomaticCaptureService::class.java)
             if (!enabled) {
                 context.stopService(intent)

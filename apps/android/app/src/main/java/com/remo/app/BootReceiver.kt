@@ -67,5 +67,10 @@ internal fun remindToOpen(context: Context) {
     )
 }
 
+/** Recording resumed, or the user turned it off: the reminder no longer applies. */
+internal fun cancelReminder(context: Context) {
+    context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+}
+
 private const val CHANNEL_ID = "rem_capture_resume"
 private const val NOTIFICATION_ID = 43
