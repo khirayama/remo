@@ -30,6 +30,7 @@ import {
   DEFAULT_PLACE_RADIUS_METERS,
   MAX_PLACE_ANCHORS,
   MAX_PLACE_NAME_LENGTH,
+  PlaceConflictError,
   PlaceLimitError,
   readPlaces,
   writePlaces,
@@ -45,6 +46,8 @@ import {
 // are not.
 
 export const MAX_RANGE_DAYS = 31;
+// One parallel edit of a place wins per round, so this many can run at once.
+const MAX_PLACE_EDIT_ATTEMPTS = 20;
 /** The longest window get_location_samples returns. */
 export const MAX_SAMPLE_WINDOW_MS = 3 * 60 * 60 * 1000;
 
@@ -782,10 +785,20 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
     return { place, places };
   };
   // writePlaces with serverClock raises it above the stored copy in SQL, so an
-  // edit wins even when a device clock ran ahead or another edit shares this
-  // millisecond.
+  // edit wins even when a device clock ran ahead.
   const nextUpdatedAt = (place?: Place) => Math.max(Date.now(), (place?.updatedAt ?? 0) + 1);
-  const savePlaces = (places: Place[]) => writePlaces(db, userId, places, { serverClock: true });
+  const savePlaces = (places: Place[], basis: Place[]) => writePlaces(db, userId, places, { serverClock: true, basis });
+  /** Runs a read and the edit computed from it again when a parallel call changed the place in between. */
+  const editPlaces = async <T>(edit: () => Promise<T>): Promise<T> => {
+    for (let attempt = 0; attempt < MAX_PLACE_EDIT_ATTEMPTS; attempt += 1) {
+      try {
+        return await edit();
+      } catch (error) {
+        if (!(error instanceof PlaceConflictError)) throw error;
+      }
+    }
+    throw new ToolError("The place is being changed by other requests. Try again.");
+  };
   const coordinate = { latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) };
   const radius = z.number().min(25).max(500).describe("Radius in meters (25-500). Stays within it are at the place.");
 
@@ -807,10 +820,9 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
     ({ placeId, name, latitude, longitude, radiusMeters }) =>
       runTool("save_place", async () => {
         if ((latitude === undefined) !== (longitude === undefined)) throw new ToolError("Pass latitude and longitude together.");
-        let place: Place;
-        if (placeId !== undefined) {
+        if (placeId !== undefined) return editPlaces(async () => {
           const { place: current } = await livePlace(placeId);
-          place = {
+          const place: Place = {
             ...current,
             ...(name !== undefined ? { name } : {}),
             ...(latitude !== undefined && longitude !== undefined ? { latitude, longitude } : {}),
@@ -818,22 +830,23 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
             anchors: current.anchors ?? [],
             updatedAt: nextUpdatedAt(current),
           };
-        } else {
-          if (name === undefined || latitude === undefined || longitude === undefined) {
-            throw new ToolError("A new place needs name, latitude and longitude.");
-          }
-          place = {
-            id: crypto.randomUUID(),
-            name,
-            latitude,
-            longitude,
-            radiusMeters: clampRadius(radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS),
-            anchors: [],
-            updatedAt: Date.now(),
-            deleted: false,
-          };
+          await savePlaces([place], [current]);
+          return { place: placeOutput(place) };
+        });
+        if (name === undefined || latitude === undefined || longitude === undefined) {
+          throw new ToolError("A new place needs name, latitude and longitude.");
         }
-        await savePlaces([place]);
+        const place: Place = {
+          id: crypto.randomUUID(),
+          name,
+          latitude,
+          longitude,
+          radiusMeters: clampRadius(radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS),
+          anchors: [],
+          updatedAt: Date.now(),
+          deleted: false,
+        };
+        await savePlaces([place], []);
         return { place: placeOutput(place) };
       }),
   );
@@ -848,14 +861,14 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     ({ placeId, latitude, longitude, radiusMeters }) =>
-      runTool("add_place_anchor", async () => {
+      runTool("add_place_anchor", () => editPlaces(async () => {
         const { place } = await livePlace(placeId);
         const anchors = [...(place.anchors ?? []), { latitude, longitude, radiusMeters: clampRadius(radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS) }];
         if (anchors.length > MAX_PLACE_ANCHORS) throw new ToolError(`A place can have at most ${MAX_PLACE_ANCHORS} anchors.`);
         const updated: Place = { ...place, anchors, updatedAt: nextUpdatedAt(place) };
-        await savePlaces([updated]);
+        await savePlaces([updated], [place]);
         return { place: placeOutput(updated) };
-      }),
+      })),
   );
 
   server.registerTool(
@@ -866,15 +879,21 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
       inputSchema: z.object({ placeId: z.string().min(1).max(120), anchorIndex: z.number().int().min(0) }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
-    ({ placeId, anchorIndex }) =>
-      runTool("remove_place_anchor", async () => {
+    ({ placeId, anchorIndex }) => {
+      let removing: string | undefined;
+      return runTool("remove_place_anchor", () => editPlaces(async () => {
         const { place } = await livePlace(placeId);
         const anchors = place.anchors ?? [];
-        if (anchorIndex >= anchors.length) throw new ToolError(`The place has ${anchors.length} further anchor(s).`);
-        const updated: Place = { ...place, anchors: anchors.filter((_, index) => index !== anchorIndex), updatedAt: nextUpdatedAt(place) };
-        await savePlaces([updated]);
+        const index = removing ? anchors.findIndex((anchor) => JSON.stringify(anchor) === removing) : anchorIndex;
+        if (index < 0) throw new ToolError("The anchor was already removed.");
+        if (index >= anchors.length) throw new ToolError(`The place has ${anchors.length} further anchor(s).`);
+        // A repeated edit removes the same anchor, wherever it is by then.
+        removing = JSON.stringify(anchors[index]);
+        const updated: Place = { ...place, anchors: anchors.filter((_, other) => other !== index), updatedAt: nextUpdatedAt(place) };
+        await savePlaces([updated], [place]);
         return { place: placeOutput(updated) };
-      }),
+      }));
+    },
   );
 
   server.registerTool(
@@ -890,7 +909,7 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
     ({ targetPlaceId, sourcePlaceIds }) =>
-      runTool("merge_places", async () => {
+      runTool("merge_places", () => editPlaces(async () => {
         const { place: target, places } = await livePlace(targetPlaceId);
         const sources = [...new Set(sourcePlaceIds)].map((id) => {
           if (id === targetPlaceId) throw new ToolError("A place cannot be merged into itself.");
@@ -904,9 +923,9 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
         await savePlaces([
           merged,
           ...sources.map((source): Place => ({ ...source, name: "", deleted: true, mergedInto: target.id, updatedAt: nextUpdatedAt(source) })),
-        ]);
+        ], [target, ...sources]);
         return { place: placeOutput(merged), merged: sources.map((source) => ({ id: source.id, name: source.name })) };
-      }),
+      })),
   );
 
   server.registerTool(
@@ -918,11 +937,11 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     ({ placeId }) =>
-      runTool("delete_place", async () => {
+      runTool("delete_place", () => editPlaces(async () => {
         const { place } = await livePlace(placeId);
-        await savePlaces([{ ...place, name: "", deleted: true, updatedAt: nextUpdatedAt(place) }]);
+        await savePlaces([{ ...place, name: "", deleted: true, updatedAt: nextUpdatedAt(place) }], [place]);
         return { deleted: { id: place.id, name: place.name } };
-      }),
+      })),
   );
 }
 

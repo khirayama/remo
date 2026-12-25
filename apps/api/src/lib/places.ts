@@ -132,6 +132,17 @@ export async function readPlaces(db: D1Database, userId: string): Promise<Place[
 }
 
 export class PlaceLimitError extends Error {}
+/** A place was changed or deleted since it was read; nothing was written. */
+export class PlaceConflictError extends Error {}
+
+// json() fails on the text "changed", which aborts the batch it runs in.
+const requireUnchanged = (db: D1Database, userId: string, places: Place[]) => db.prepare(
+  `SELECT json(CASE WHEN (
+     SELECT COUNT(*) FROM json_each(?2) AS item JOIN place
+       ON place.user_id = ?1 AND place.id = json_extract(item.value, '$[0]')
+         AND place.updated_at = json_extract(item.value, '$[1]') AND place.deleted = 0
+   ) = ?3 THEN '1' ELSE 'changed' END) AS unchanged`,
+).bind(userId, JSON.stringify(places.map((place) => [place.id, place.updatedAt])), places.length);
 
 /**
  * Writes places, each only when it is newer than the stored copy. Fields a
@@ -140,10 +151,11 @@ export class PlaceLimitError extends Error {}
  *
  * With `serverClock` (edits made on the server, the MCP tools) every write
  * applies and takes an updated_at above the stored one, decided in the same
- * statement: two edits computed from the same read cannot tie, and the one
- * that commits later wins.
+ * statement, so an edit wins over a device whose clock runs ahead. `basis`
+ * holds the places the edit was computed from, as they were read: when one of
+ * them changed meanwhile nothing is written and PlaceConflictError is thrown.
  */
-export async function writePlaces(db: D1Database, userId: string, places: Place[], { serverClock = false } = {}): Promise<void> {
+export async function writePlaces(db: D1Database, userId: string, places: Place[], { serverClock = false, basis = [] }: { serverClock?: boolean; basis?: Place[] } = {}): Promise<void> {
   if (!places.length) return;
   // Capacity follows what the statements below will actually do. Updating a
   // live place and writing a tombstone take no slot; a new place or one that
@@ -187,7 +199,8 @@ export async function writePlaces(db: D1Database, userId: string, places: Place[
       .bind(userId).first<{ count: number }>();
     if ((live?.count ?? 0) - freed.size + added.size > MAX_PLACES) throw new PlaceLimitError("The place limit has been reached");
   }
-  await db.batch([
+  const statements = [
+    ...(basis.length ? [requireUnchanged(db, userId, basis)] : []),
     // Places have no updated_at from the sequence (the client clock decides
     // last-writer-wins), but a write still moves the sync cursor so other
     // devices notice that they have to read the list again.
@@ -221,7 +234,15 @@ export async function writePlaces(db: D1Database, userId: string, places: Place[
          SELECT id FROM place WHERE user_id = ?1 AND deleted = 1 ORDER BY updated_at DESC, id LIMIT -1 OFFSET ?2
        )`,
     ).bind(userId, MAX_PLACE_TOMBSTONES)] : []),
-  ]);
+  ];
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (basis.length && error instanceof Error && error.message.includes("malformed JSON")) {
+      throw new PlaceConflictError("The place was changed meanwhile");
+    }
+    throw error;
+  }
 }
 
 // A deleted place only has to stay until every device had a chance to read the

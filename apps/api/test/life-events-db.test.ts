@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { noStoreCache } from "../src/index";
 import type { AppContext } from "../src/lib/auth";
 import { lifeEventRoutes, MAX_BATCH_ITEMS, MAX_CHUNK_BYTES, MAX_CLIENT_CLOCK_SKEW_MS, MAX_PHOTO_EVENTS_PER_USER, TOMBSTONE_RETENTION_MS } from "../src/lib/life-events";
-import { placeRoutes, MAX_PLACES, MAX_PLACE_TOMBSTONES, writePlaces } from "../src/lib/places";
+import { placeRoutes, MAX_PLACES, MAX_PLACE_TOMBSTONES, PlaceConflictError, writePlaces } from "../src/lib/places";
 import { runMaintenance } from "../src/lib/maintenance";
 import { CLEANUP_LOCK_MS, MAX_PREVIEWS_PER_USER, photoRoutes, purgePhotoCleanup, UNRECORDED_GRACE_MS } from "../src/lib/photos";
 import { d1, migrate } from "./support/sqlite-d1";
@@ -1156,6 +1156,10 @@ describe("place storage", () => {
     database.exec("UPDATE place SET updated_at = 9000000000000");
     await writePlaces(env.DB, "user-1", [{ ...place, name: "Third" }], { serverClock: true });
     expect(database.prepare("SELECT name, updated_at FROM place").get()).toEqual({ name: "Third", updated_at: 9000000000001 });
+
+    // An edit computed from an older copy writes nothing.
+    await expect(writePlaces(env.DB, "user-1", [{ ...place, name: "Old basis" }], { serverClock: true, basis: [place] })).rejects.toThrow(PlaceConflictError);
+    expect(database.prepare("SELECT name FROM place").get()).toEqual({ name: "Third" });
 
     // Client writes keep last-writer-wins on the client clock.
     await writePlaces(env.DB, "user-1", [{ ...place, name: "Stale", updatedAt: 9000000000001 }]);

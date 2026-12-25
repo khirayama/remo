@@ -488,6 +488,13 @@ describe("MCP corrections and places", () => {
     const anchored = await callTool(token, "add_place_anchor", { placeId: homeId, latitude: nearby.latitude, longitude: nearby.longitude, radiusMeters: 80 });
     expect(anchored.data.place.anchors).toHaveLength(1);
 
+    // Tool calls sent together each keep their own anchor.
+    const parallel = await Promise.all([1, 2, 3, 4, 5].map((step) =>
+      callTool(token, "add_place_anchor", { placeId: homeId, latitude: 35 + step, longitude: 139, radiusMeters: 80 })));
+    expect(parallel.every((result) => !result.isError)).toBe(true);
+    const stored = (await callTool(token, "list_places")).data.places[0].anchors as Array<{ latitude: number }>;
+    expect(stored.map((anchor) => anchor.latitude).sort()).toEqual([nearby.latitude, 36, 37, 38, 39, 40].sort());
+
     await callTool(token, "delete_place", { placeId: homeId });
     expect((await callTool(token, "list_places")).data.places).toEqual([]);
     expect(stays((await callTool(token, "get_timeline", { date: "2026-10-11", timeZone: "Asia/Tokyo" })).data).every((stay: any) => stay.place === null)).toBe(true);
