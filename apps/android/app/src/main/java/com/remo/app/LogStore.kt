@@ -235,10 +235,6 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
 
     suspend fun count(): Int = access { db -> db.rawQuery("SELECT COUNT(*) FROM entries", null).use { it.moveToFirst(); it.getInt(0) } }
 
-    suspend fun hasEntriesBetween(startInclusive: Long, endExclusive: Long): Boolean = access { db ->
-        db.rawQuery("SELECT 1 FROM entries WHERE started_at >= ? AND started_at < ? LIMIT 1", arrayOf(startInclusive.toString(), endExclusive.toString())).use { it.moveToFirst() }
-    }
-
     suspend fun summarize(startInclusive: Long, endExclusive: Long): RangeSummary = access { db ->
         db.rawQuery(
             "SELECT COALESCE(SUM(source != 'photo'), 0), COALESCE(SUM(CASE WHEN source = 'photo' THEN photo_count ELSE 0 END), 0) FROM entries WHERE started_at >= ? AND started_at < ?",

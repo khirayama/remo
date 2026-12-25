@@ -351,8 +351,6 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         photoIndexing = true
         val generation = store.generation
         try {
-            val selectedDay = parseDate(selectedDate)
-            val hadSelectedDay = store.hasEntriesBetween(selectedDay.timeInMillis, (selectedDay.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis)
             val photoRecords = store.photoEntries()
             val result = PhotoLibrary.indexAll(context, photoRecords.mapTo(HashSet()) { it.id })
             store.upsertAll(inheritPhotoCorrections(result.entries, result.inheritedCorrections, photoRecords), generation)
@@ -363,9 +361,6 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                 photoIndexQueued = true
             } else {
                 PhotoLibrary.markScanned(result)
-                if (result.entries.isNotEmpty() && !hadSelectedDay) {
-                    result.entries.maxByOrNull(LogEntry::startedAt)?.let { selectedDate = dayKey(it.startedAt) }
-                }
                 if (syncAfter && result.entries.isNotEmpty()) sync()
             }
         } catch (cancelled: CancellationException) {
