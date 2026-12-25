@@ -399,7 +399,7 @@ describe("timeline sync against SQLite", () => {
     let interfered = false;
     env.DB.batch = (async (statements: D1PreparedStatement[]) => {
       const results = await batch(statements);
-      if (!interfered && statements.length > 1 && (results[1] as any)?.results?.[0]?.payload) {
+      if (!interfered && results.some((result: any) => result?.results?.[0]?.payload)) {
         interfered = true;
         database.exec(`UPDATE location_chunk SET payload = json_insert(payload, '$[#]', json_array('b', ${T0 + 5}, 1.0, 2.0, NULL, 10, updated_at + 1)), sample_count = 2, updated_at = updated_at + 1`);
         database.exec("UPDATE user_sync_state SET seq = seq + 1");
@@ -410,6 +410,27 @@ describe("timeline sync against SQLite", () => {
     expect((await user.batch({ events: [event("c", 10, { startedAt: T0 + 9 })] })).body.data.changed).toBe(1);
     expect(interfered).toBe(true);
     expect((await user.sync()).ids.sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("does not bring back a sample deleted while an older upload of it is retried", async () => {
+    const { as, env } = setup();
+    const user = as("user-1");
+    await user.batch({ events: [event("a", 10), event("b", 10)] });
+    const batch = env.DB.batch.bind(env.DB);
+    let interfered = false;
+    env.DB.batch = (async (statements: D1PreparedStatement[]) => {
+      const results = await batch(statements);
+      if (!interfered && results.some((result: any) => result?.results?.[0]?.payload)) {
+        interfered = true;
+        await user.batch({ deletions: [{ id: "a", deletedAt: 30, startedAt: T0 }] });
+      }
+      return results;
+    }) as typeof env.DB.batch;
+
+    const { body } = await user.batch({ events: [event("a", 20), event("c", 20)] });
+    expect(interfered).toBe(true);
+    expect(body.data).toMatchObject({ accepted: 1, changed: 1 });
+    expect((await user.sync()).ids.sort()).toEqual(["b", "c"]);
   });
 
   it("erases the payload of deleted records", async () => {
