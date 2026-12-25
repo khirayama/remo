@@ -1,16 +1,30 @@
 import { Hono, type Context } from "hono";
 import type { AppContext } from "./auth";
+import { DB_NOW_MS } from "./db-clock";
 
 export const photoRoutes = new Hono<AppContext>();
 // Record ids are client-generated and may contain any character except the
 // R2 key separator, which would let one record's prefix cover another's.
 const idPattern = /^[^/]{1,120}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
+// How far R2's upload time may be from the Worker's clock.
+const MAX_CLOCK_DIFFERENCE_MS = 5 * 60 * 1000;
 const maxBytes = 160_000;
 // Previews one record can hold, and previews one account can hold in total
 // (about 16 GB at the size limit).
 const MAX_PREVIEWS_PER_EVENT = 1_000;
 export const MAX_PREVIEWS_PER_USER = 100_000;
+// How long uploads under a prefix wait after the cleanup job started removing
+// images there. It has to outlast one R2 deletion and the time an upload takes
+// from storing its image to recording it.
+export const CLEANUP_LOCK_MS = 2 * 60 * 1000;
+// An image is recorded within the request that stored it. One that is still
+// unrecorded after this belongs to nothing, whatever the clocks said.
+export const UNRECORDED_GRACE_MS = 10 * 60 * 1000;
+
+/** SQL: the cleanup job is removing images under this record. ?1 user, ?2 record, `digest` an expression. */
+const cleanupLocked = (digest: string) => `EXISTS (SELECT 1 FROM photo_cleanup_lock WHERE locked_until > ${DB_NOW_MS}
+  AND prefix IN (?1 || '/', ?1 || '/' || ?2 || '/', ?1 || '/' || ?2 || '/' || ${digest} || '.jpg'))`;
 
 function key(userId: string, eventId: string, digest: string) {
   return `${userId}/${eventId}/${digest}.jpg`;
@@ -37,13 +51,15 @@ export function queuePhotoCleanup(db: D1Database, prefix: string, before: number
 // exists and the account and the record are under their limits, and the second
 // adds what the first inserted (changes()) to the counter, so concurrent
 // uploads cannot both pass a check made before either was counted, and an
-// upload that a deletion overtook does not list its image again.
+// upload that a deletion overtook does not list its image again. Nothing is
+// recorded while the cleanup job removes images there.
 function recordPreviews(db: D1Database, userId: string, eventId: string, digests: string[]): D1PreparedStatement[] {
   return [
     db.prepare(
       `INSERT OR IGNORE INTO photo_preview (user_id, event_id, digest)
        SELECT ?1, ?2, value FROM json_each(?3)
        WHERE EXISTS (SELECT 1 FROM life_event WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NULL)
+         AND NOT ${cleanupLocked("value")}
        LIMIT MAX(0, MIN(
          ?4 - COALESCE((SELECT preview_count FROM user_sync_state WHERE user_id = ?1), 0),
          ?5 - (SELECT COUNT(*) FROM photo_preview WHERE user_id = ?1 AND event_id = ?2)))`,
@@ -80,7 +96,7 @@ photoRoutes.get("/photos/:eventId", async (c) => {
      WHERE before_ms IS NOT NULL AND (prefix IN (?1, ?2) OR (prefix > ?2 AND prefix < ?3))`,
   ).bind(`${userId}/`, prefix, `${userId}/${eventId}0`).all<{ prefix: string; before_ms: number }>();
   const queued = (object: R2Object) => cleanup.some((row) =>
-    object.key.startsWith(row.prefix) && object.uploaded.getTime() < row.before_ms);
+    object.key.startsWith(row.prefix) && object.uploaded.getTime() < row.before_ms + MAX_CLOCK_DIFFERENCE_MS);
   const photos: string[] = [];
   let cursor: string | undefined;
   do {
@@ -169,10 +185,16 @@ photoRoutes.put("/photos/:eventId/:digest", async (c) => {
     ).bind(userId, eventId, digest, objectKey, uploadedAt + 1),
   ]);
   if (inserted?.meta.changes) return c.body(null, 204);
-  const stored = await c.env.DB.prepare(`SELECT ${notRecorded} AS missing`).bind(userId, eventId, digest).first<{ missing: number }>();
+  const stored = await c.env.DB.prepare(`SELECT ${notRecorded} AS missing, ${cleanupLocked("?3")} AS locked`)
+    .bind(userId, eventId, digest).first<{ missing: number; locked: number }>();
   if (!stored?.missing) return c.body(null, 204);
   // The record was deleted while its image was being stored.
   if (!await photoEvent(c, eventId)) return c.json({ error: { code: "not_found" } }, 404);
+  if (stored.locked) {
+    return c.json({ error: { code: "cleanup_running", message: "Older images of this record are being removed. Try again." } }, 503, {
+      "Retry-After": String(CLEANUP_LOCK_MS / 1000),
+    });
+  }
   return c.json({ error: { code: "storage_limit", message: "The photo preview limit has been reached" } }, 507);
 });
 
@@ -249,6 +271,7 @@ async function recordedKeys(db: D1Database, keys: string[]): Promise<Set<string>
 }
 
 export async function purgePhotoCleanup(db: D1Database, bucket: R2Bucket): Promise<number> {
+  await db.prepare(`DELETE FROM photo_cleanup_lock WHERE locked_until <= ${DB_NOW_MS}`).run();
   const { results } = await db.prepare("SELECT prefix, before_ms, start_after FROM photo_cleanup LIMIT ?1")
     .bind(CLEANUP_PREFIXES_PER_RUN).all<CleanupRow>();
   for (const { prefix, before_ms: before, start_after: startAfter } of results) {
@@ -265,7 +288,10 @@ export async function purgePhotoCleanup(db: D1Database, bucket: R2Bucket): Promi
       }
     }
     let cursor: string | undefined;
-    let lastKey: string | undefined;
+    let lastKey = startAfter;
+    // The key before the first image that may still be recorded: the next run
+    // looks at it again.
+    let resumeAt: string | null | undefined;
     let done = false;
     for (let pageNumber = 0; pageNumber < CLEANUP_PAGES_PER_PREFIX; pageNumber += 1) {
       const page = await bucket.list({
@@ -273,21 +299,37 @@ export async function purgePhotoCleanup(db: D1Database, bucket: R2Bucket): Promi
         limit: 1000,
         ...(cursor ? { cursor } : startAfter ? { startAfter } : {}),
       });
-      const expired = page.objects.filter((object) => before === null || object.uploaded.getTime() < before);
-      const recorded = await recordedKeys(db, expired.map((object) => object.key));
-      const removable = expired.map((object) => object.key).filter((objectKey) => !recorded.has(objectKey));
-      if (removable.length) await bucket.delete(removable);
-      lastKey = page.objects.at(-1)?.key ?? lastKey;
+      const recorded = await recordedKeys(db, page.objects.map((object) => object.key));
+      const orphanedBefore = Date.now() - UNRECORDED_GRACE_MS;
+      const removable: string[] = [];
+      for (const object of page.objects) {
+        if (!recorded.has(object.key)) {
+          const uploaded = object.uploaded.getTime();
+          if (before === null || uploaded < before || uploaded < orphanedBefore) removable.push(object.key);
+          else if (resumeAt === undefined) resumeAt = lastKey;
+        }
+        lastKey = object.key;
+      }
+      if (removable.length) {
+        await db.prepare(
+          `INSERT INTO photo_cleanup_lock (prefix, locked_until) VALUES (?1, ${DB_NOW_MS} + ?2)
+           ON CONFLICT(prefix) DO UPDATE SET locked_until = excluded.locked_until`,
+        ).bind(prefix, CLEANUP_LOCK_MS).run();
+        // Recorded before the lock: read again. After it nothing can be.
+        const kept = await recordedKeys(db, removable);
+        const orphans = removable.filter((objectKey) => !kept.has(objectKey));
+        if (orphans.length) await bucket.delete(orphans);
+      }
       if (!page.truncated) {
         done = true;
         break;
       }
       cursor = page.cursor;
     }
-    if (done) await finish();
-    else if (lastKey) {
+    if (done && resumeAt === undefined) await finish();
+    else {
       await db.prepare("UPDATE photo_cleanup SET start_after = ?3 WHERE prefix = ?1 AND before_ms IS ?2")
-        .bind(prefix, before, lastKey).run();
+        .bind(prefix, before, resumeAt === undefined ? lastKey : resumeAt).run();
     }
   }
   return results.length;

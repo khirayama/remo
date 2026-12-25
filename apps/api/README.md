@@ -29,7 +29,7 @@ npm run dev
 - `POST /api/v1/sleep/batch`（`sessions` を最大500件まで一括upsert。新しい`updatedAt`が勝つ。不正な項目は他の項目を止めず `data.rejected` で返す）
 - `GET /api/v1/photos/:eventId`（写真イベントのサムネイルID一覧。D1の `photo_preview` から読む）
 - `GET /api/v1/photos/:eventId/:digest`（認証済みユーザーのJPEGを取得）
-- `PUT /api/v1/photos/:eventId/:digest`（160 KB以下のJPEGを保存。digestはSHA-256）
+- `PUT /api/v1/photos/:eventId/:digest`（160 KB以下のJPEGを保存。digestはSHA-256。同じ範囲の不要な画像を削除している間は `503 cleanup_running` と `Retry-After` を返す）
 - `PUT /api/v1/photos/:eventId`（`{ digests }`: その記録に今も含まれるプレビューの一覧。一覧にないプレビューを削除する）
 - `/api/auth/*`（Better AuthのEmail/Password認証）
 

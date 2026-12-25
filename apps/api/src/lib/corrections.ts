@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./auth";
-import { advanceSequenceStatement, type BatchRejection, DB_NOW_MS, groupsOf, MAX_CLIENT_CLOCK_SKEW_MS, rejectedId, seqAt, TOMBSTONE_RETENTION_MS } from "./life-events";
+import { DB_NOW_MS } from "./db-clock";
+import { advanceSequenceStatement, type BatchRejection, groupsOf, MAX_CLIENT_CLOCK_SKEW_MS, rejectedId, seqAt, TOMBSTONE_RETENTION_MS } from "./life-events";
 
 // Corrections laid over the timeline (docs/CORRECTIONS.md): exclude location
 // samples, join a range into one stay, or turn the stays in a range into

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { AppContext } from "./auth";
+import { DB_NOW_MS } from "./db-clock";
 import { queuePhotoCleanup } from "./photos";
 
 export const EVENT_SOURCES = ["location", "photo"] as const;
@@ -50,11 +51,6 @@ export const MAX_PHOTO_EVENTS_PER_USER = 20_000;
 const MAX_WRITE_ATTEMPTS = 5;
 // D1 allows 100 bound parameters per statement.
 const ID_LOOKUP_SIZE = 90;
-
-// Server timestamps are taken inside SQLite rather than from the Worker clock.
-// D1 executes writes serially on one primary, so the sync cursor order follows
-// commit order instead of the order in which Workers happened to read clocks.
-export const DB_NOW_MS = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)";
 
 // Every row written takes its updated_at from the user's sync sequence
 // (user_sync_state.seq), inside the transaction that writes it. A request

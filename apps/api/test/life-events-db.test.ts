@@ -7,7 +7,7 @@ import type { AppContext } from "../src/lib/auth";
 import { lifeEventRoutes, MAX_BATCH_ITEMS, MAX_CHUNK_BYTES, MAX_CLIENT_CLOCK_SKEW_MS, MAX_PHOTO_EVENTS_PER_USER, TOMBSTONE_RETENTION_MS } from "../src/lib/life-events";
 import { placeRoutes, MAX_PLACES, MAX_PLACE_TOMBSTONES, writePlaces } from "../src/lib/places";
 import { runMaintenance } from "../src/lib/maintenance";
-import { MAX_PREVIEWS_PER_USER, photoRoutes, purgePhotoCleanup } from "../src/lib/photos";
+import { CLEANUP_LOCK_MS, MAX_PREVIEWS_PER_USER, photoRoutes, purgePhotoCleanup, UNRECORDED_GRACE_MS } from "../src/lib/photos";
 import { d1, migrate } from "./support/sqlite-d1";
 
 function setup(onStatement?: (sql: string) => void) {
@@ -888,6 +888,11 @@ describe("photo preview storage", () => {
 
     await runMaintenance(env.DB, Date.now(), bucket);
     expect([...objects.keys()].sort()).toEqual([later, `user-2/other/${"b".repeat(64)}.jpg`]);
+    // Its upload may still be about to record it, so the request stays queued.
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 1 });
+    objects.set(later, Date.now() - UNRECORDED_GRACE_MS - 1);
+    await runMaintenance(env.DB, Date.now(), bucket);
+    expect([...objects.keys()]).toEqual([`user-2/other/${"b".repeat(64)}.jpg`]);
     expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
   });
 
@@ -958,6 +963,51 @@ describe("photo preview storage", () => {
     await user.batch({ deletions: [{ id: "pic", deletedAt: 20 }] });
     await purgePhotoCleanup(env.DB, bucket);
     expect([...objects.keys()]).toEqual([]);
+  });
+
+  it("does not record an upload while the cleanup job removes the same image", async () => {
+    const { as, database, env } = setup();
+    await as("user-1").batch({ events: [photo("pic", 10)] });
+    const { objects, state, bucket } = fakeBucket();
+    const photos = photoApp(env, bucket);
+    state.clock = Date.now() - 60_000;
+    const { digest } = await photos.upload(1);
+    await photos.manifest([]);
+    // The same image arrives between the job's last check and its deletion.
+    const remove = bucket.delete.bind(bucket);
+    let during: number | undefined;
+    (bucket as any).delete = async (keys: string[]) => {
+      during ??= (await photos.upload(1)).status;
+      return remove(keys);
+    };
+    await purgePhotoCleanup(env.DB, bucket);
+    expect(during).toBe(503);
+    expect(objects.size).toBe(0);
+    expect(await photos.list()).toEqual([]);
+
+    // Once the lock has expired the retry is stored and listed again.
+    database.exec(`UPDATE photo_cleanup_lock SET locked_until = locked_until - ${CLEANUP_LOCK_MS}`);
+    expect((await photos.upload(1)).status).toBe(204);
+    expect(await photos.list()).toEqual([digest]);
+    await purgePhotoCleanup(env.DB, bucket);
+    expect([...objects.keys()]).toEqual([`user-1/pic/${digest}.jpg`]);
+  });
+
+  it("removes a dropped image even when R2's clock ran ahead of the request", async () => {
+    const { as, database, env } = setup();
+    await as("user-1").batch({ events: [photo("pic", 10)] });
+    const { objects, state, bucket } = fakeBucket();
+    const photos = photoApp(env, bucket);
+    state.clock = Date.now() + 60_000;
+    const { digest } = await photos.upload(1);
+    await photos.manifest([]);
+    expect(await photos.list()).toEqual([]);
+    await purgePhotoCleanup(env.DB, bucket);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 1 });
+    objects.set(`user-1/pic/${digest}.jpg`, Date.now() - UNRECORDED_GRACE_MS - 1);
+    await purgePhotoCleanup(env.DB, bucket);
+    expect(objects.size).toBe(0);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
   });
 
   it("does not list an image whose record was deleted while it was being stored", async () => {
