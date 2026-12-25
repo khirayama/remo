@@ -111,6 +111,7 @@ function photoApp(env: { DB: D1Database }, bucket: R2Bucket) {
     manifest: async (digests: string[]) => (await app.request("/photos/pic", {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ digests }),
     }, bindings)).json() as Promise<any>,
+    image: async (digest: string) => (await app.request(`/photos/pic/${digest}`, {}, bindings)).status,
     list: async () => ((await (await app.request("/photos/pic", {}, bindings)).json()) as any).data as string[],
   };
 }
@@ -1008,6 +1009,19 @@ describe("photo preview storage", () => {
     await purgePhotoCleanup(env.DB, bucket);
     expect(objects.size).toBe(0);
     expect(database.prepare("SELECT COUNT(*) AS count FROM photo_cleanup").get()).toEqual({ count: 0 });
+  });
+
+  it("stops serving a dropped preview before its image is removed", async () => {
+    const { as, env } = setup();
+    await as("user-1").batch({ events: [photo("pic", 10)] });
+    const { objects, bucket } = fakeBucket();
+    (bucket as any).get = async (key: string) => objects.has(key) ? { body: "image" } : null;
+    const photos = photoApp(env, bucket);
+    const { digest } = await photos.upload(1);
+    expect(await photos.image(digest)).toBe(200);
+    await photos.manifest([]);
+    expect(objects.size).toBe(1);
+    expect(await photos.image(digest)).toBe(404);
   });
 
   it("does not list an image whose record was deleted while it was being stored", async () => {

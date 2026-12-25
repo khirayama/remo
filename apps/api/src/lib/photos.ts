@@ -117,7 +117,11 @@ photoRoutes.get("/photos/:eventId", async (c) => {
 
 photoRoutes.get("/photos/:eventId/:digest", async (c) => {
   const { eventId, digest } = c.req.param();
-  if (!digestPattern.test(digest) || !await photoEvent(c, eventId)) return c.json({ error: { code: "not_found" } }, 404);
+  // A preview dropped from its record is no longer served, even while its image waits for the cleanup job.
+  const listed = digestPattern.test(digest) && await photoEvent(c, eventId) && await c.env.DB.prepare(
+    "SELECT 1 FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 AND digest = ?3",
+  ).bind(c.get("user").id, eventId, digest).first();
+  if (!listed) return c.json({ error: { code: "not_found" } }, 404);
   const object = await c.env.PHOTO_PREVIEWS.get(key(c.get("user").id, eventId, digest));
   if (!object) return c.json({ error: { code: "not_found" } }, 404);
   return new Response(object.body, { headers: {
