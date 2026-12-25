@@ -421,13 +421,33 @@ export function advanceSequenceStatement(db: D1Database, userId: string, rows: n
   ).bind(userId, rows, newChunks);
 }
 
-// ?9 is the nullable auto-placement flag: null keeps the stored value.
-// ?15 is the statement's offset below the top of the sequence.
-function upsertStatement(db: D1Database, userId: string, event: TimelineEvent, offset: number) {
+/** Consecutive events that all send the auto-placement flag, or all leave the stored one alone. */
+function photoRuns(events: TimelineEvent[]): TimelineEvent[][] {
+  const runs: TimelineEvent[][] = [];
+  for (const event of events) {
+    const run = runs.at(-1);
+    if (run && (run[0]!.photoLocationAutoPlacementDisabled === null) === (event.photoLocationAutoPlacementDisabled === null)) run.push(event);
+    else runs.push([event]);
+  }
+  return runs;
+}
+
+// Writes a run of photoRuns in one statement: a first backup sends hundreds of
+// records per request, and D1 limits the statements of one. ?2 is the run as
+// JSON rows; each takes its own sequence value, the last one [offset] below
+// the top. The caller tells a written row from an unchanged one by that value.
+function upsertStatement(db: D1Database, userId: string, events: TimelineEvent[], offset: number) {
+  const field = (index: number) => `json_extract(item.value, '$[${index}]')`;
+  const flag = events[0]!.photoLocationAutoPlacementDisabled === null
+    ? "life_event.photo_location_auto_placement_disabled"
+    : "excluded.photo_location_auto_placement_disabled";
   return db.prepare(
     `INSERT INTO life_event
       (user_id, id, started_at, latitude, longitude, original_latitude, original_longitude, location_source, photo_location_auto_placement_disabled, accuracy_meters, media_type, photo_count, source, updated_at, client_updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(?9, 0), ?10, ?11, ?12, ?13, ${seqAt("?15")}, ?14)
+     SELECT ?1, ${[0, 1, 2, 3, 4, 5, 6].map(field).join(", ")}, COALESCE(${field(7)}, 0), ${[8, 9, 10, 11].map(field).join(", ")},
+       ${seqAt("(?3 - item.key)")}, ${field(12)}
+     FROM json_each(?2) AS item WHERE 1
+     ORDER BY item.key
      ON CONFLICT(user_id, id) DO UPDATE SET
        started_at = excluded.started_at,
        latitude = excluded.latitude,
@@ -435,7 +455,7 @@ function upsertStatement(db: D1Database, userId: string, event: TimelineEvent, o
        original_latitude = COALESCE(excluded.original_latitude, life_event.original_latitude),
        original_longitude = COALESCE(excluded.original_longitude, life_event.original_longitude),
        location_source = COALESCE(excluded.location_source, life_event.location_source),
-       photo_location_auto_placement_disabled = COALESCE(?9, life_event.photo_location_auto_placement_disabled),
+       photo_location_auto_placement_disabled = ${flag},
        accuracy_meters = excluded.accuracy_meters,
        media_type = excluded.media_type,
        photo_count = excluded.photo_count,
@@ -453,7 +473,7 @@ function upsertStatement(db: D1Database, userId: string, event: TimelineEvent, o
          OR COALESCE(excluded.original_latitude, life_event.original_latitude) IS NOT life_event.original_latitude
          OR COALESCE(excluded.original_longitude, life_event.original_longitude) IS NOT life_event.original_longitude
          OR COALESCE(excluded.location_source, life_event.location_source) IS NOT life_event.location_source
-         OR COALESCE(?9, life_event.photo_location_auto_placement_disabled) IS NOT life_event.photo_location_auto_placement_disabled
+         OR ${flag} IS NOT life_event.photo_location_auto_placement_disabled
          OR excluded.accuracy_meters IS NOT life_event.accuracy_meters
          OR excluded.media_type IS NOT life_event.media_type
          OR excluded.photo_count IS NOT life_event.photo_count
@@ -462,20 +482,22 @@ function upsertStatement(db: D1Database, userId: string, event: TimelineEvent, o
        )`,
   ).bind(
     userId,
-    event.id,
-    event.startedAt,
-    event.latitude,
-    event.longitude,
-    event.originalLatitude,
-    event.originalLongitude,
-    event.locationSource,
-    event.photoLocationAutoPlacementDisabled,
-    event.accuracyMeters,
-    event.mediaType,
-    event.photoCount,
-    event.source,
-    event.updatedAt,
-    offset,
+    JSON.stringify(events.map((event) => [
+      event.id,
+      event.startedAt,
+      event.latitude,
+      event.longitude,
+      event.originalLatitude,
+      event.originalLongitude,
+      event.locationSource,
+      event.photoLocationAutoPlacementDisabled === null ? null : Number(event.photoLocationAutoPlacementDisabled),
+      event.accuracyMeters,
+      event.mediaType,
+      event.photoCount,
+      event.source,
+      event.updatedAt,
+    ])),
+    offset + events.length - 1,
   );
 }
 
@@ -541,10 +563,10 @@ function chunkWriteStatement(db: D1Database, userId: string, bucket: number, pay
 // Kept in the same batch as the chunk write and conditional on that write
 // having committed. An optimistic version conflict therefore cannot leave an
 // index entry for a chunk change that did not happen.
-function indexedSampleStatement(
+function indexedSamplesStatement(
   db: D1Database,
   userId: string,
-  eventId: string,
+  eventIds: string[],
   bucket: number,
   offset: number,
   remove: boolean,
@@ -553,13 +575,13 @@ function indexedSampleStatement(
   return remove
     ? db.prepare(
       `DELETE FROM location_sample_index
-       WHERE user_id = ?1 AND event_id = ?2 AND bucket = ?3 AND ${written}`,
-    ).bind(userId, eventId, bucket, offset)
+       WHERE user_id = ?1 AND event_id IN (SELECT value FROM json_each(?2)) AND bucket = ?3 AND ${written}`,
+    ).bind(userId, JSON.stringify(eventIds), bucket, offset)
     : db.prepare(
       `INSERT INTO location_sample_index (user_id, event_id, bucket)
-       SELECT ?1, ?2, ?3 WHERE ${written}
+       SELECT ?1, value, ?3 FROM json_each(?2) WHERE ${written}
        ON CONFLICT(user_id, event_id, bucket) DO NOTHING`,
-    ).bind(userId, eventId, bucket, offset);
+    ).bind(userId, JSON.stringify(eventIds), bucket, offset);
 }
 
 // Removes tombstones past the retention window in bounded batches. A device
@@ -1037,63 +1059,80 @@ lifeEventRoutes.post("/events/batch", async (c) => {
     }
 
     // Statements that take a sequence value, in the order they run.
-    const sequenced: Array<(offset: number) => D1PreparedStatement> = [];
-    const planSequenceIndex = new Map<number, number>();
+    const sequenced: Array<{ rows: number; build: (offset: number) => D1PreparedStatement }> = [];
+    let sequenceRows = 0;
+    const addSequenced = (rows: number, build: (offset: number) => D1PreparedStatement) => {
+      sequenced.push({ rows, build });
+      sequenceRows += rows;
+    };
+    const planSequenceEnd = new Map<number, number>();
     const trailing: D1PreparedStatement[] = [];
-    const photoCount = recordStatementsPending ? photoEvents.length : 0;
+    const writtenPhotos = recordStatementsPending && photoEvents.length > 0;
     const eventDeletionCount = recordStatementsPending ? eventDeletions.length : 0;
+    const photoStatements = recordStatementsPending ? photoRuns(photoEvents) : [];
     if (recordStatementsPending) {
-      photoEvents.forEach((event) => sequenced.push((offset) => upsertStatement(db, user.id, event, offset)));
-      eventDeletions.forEach((deletion) => sequenced.push((offset) => deleteStatement(db, user.id, deletion, offset)));
-      // Only photo records own preview images. The cleanup job checks again
-      // that the record is still deleted before removing anything from R2.
-      for (const deletion of eventDeletions) {
-        const isDeleted = "EXISTS (SELECT 1 FROM life_event WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NOT NULL)";
+      photoStatements.forEach((run) => addSequenced(run.length, (offset) => upsertStatement(db, user.id, run, offset)));
+      eventDeletions.forEach((deletion) => addSequenced(1, (offset) => deleteStatement(db, user.id, deletion, offset)));
+      if (eventDeletions.length) {
+        // Only photo records own preview images. The cleanup job checks again
+        // that the record is still deleted before removing anything from R2.
+        const deletedPhotos = `SELECT id FROM life_event
+          WHERE user_id = ?1 AND id IN (SELECT value FROM json_each(?2)) AND source = 'photo' AND deleted_at IS NOT NULL`;
+        const ids = JSON.stringify([...new Set(eventDeletions.map((deletion) => deletion.id))]);
         trailing.push(
           // A request already queued for the record may only cover images up to
           // some time; the whole record goes now.
           db.prepare(
-            `INSERT INTO photo_cleanup(prefix) SELECT ?1 || '/' || ?2 || '/' WHERE ${isDeleted}
+            `INSERT INTO photo_cleanup(prefix) SELECT ?1 || '/' || id || '/' FROM (${deletedPhotos}) WHERE 1
              ON CONFLICT(prefix) DO UPDATE SET before_ms = NULL, start_after = NULL`,
-          ).bind(user.id, deletion.id),
+          ).bind(user.id, ids),
           db.prepare(
             `UPDATE user_sync_state SET preview_count = MAX(0, preview_count
-               - (SELECT COUNT(*) FROM photo_preview WHERE user_id = ?1 AND event_id = ?2))
-             WHERE user_id = ?1 AND ${isDeleted}`,
-          ).bind(user.id, deletion.id),
-          db.prepare(`DELETE FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 AND ${isDeleted}`).bind(user.id, deletion.id),
+               - (SELECT COUNT(*) FROM photo_preview WHERE user_id = ?1 AND event_id IN (${deletedPhotos})))
+             WHERE user_id = ?1`,
+          ).bind(user.id, ids),
+          db.prepare(`DELETE FROM photo_preview WHERE user_id = ?1 AND event_id IN (${deletedPhotos})`).bind(user.id, ids),
         );
       }
     }
     for (const plan of plans) {
-      planSequenceIndex.set(plan.bucket, sequenced.length);
-      sequenced.push((offset) => chunkWriteStatement(db, user.id, plan.bucket, plan.payload, plan.count, plan.readVersion, offset));
-      plan.removed.forEach((removal) => sequenced.push((offset) => sampleTombstoneStatement(db, user.id, removal, offset)));
+      addSequenced(1, (offset) => chunkWriteStatement(db, user.id, plan.bucket, plan.payload, plan.count, plan.readVersion, offset));
+      planSequenceEnd.set(plan.bucket, sequenceRows);
+      plan.removed.forEach((removal) => addSequenced(1, (offset) => sampleTombstoneStatement(db, user.id, removal, offset)));
     }
     if (!sequenced.length) break;
 
     const indexStatements: D1PreparedStatement[] = [];
     for (const plan of plans) {
-      const offset = sequenced.length - 1 - planSequenceIndex.get(plan.bucket)!;
+      const offset = sequenceRows - planSequenceEnd.get(plan.bucket)!;
+      if (plan.indexed.length) indexStatements.push(indexedSamplesStatement(db, user.id, plan.indexed, plan.bucket, offset, false));
       for (const eventId of plan.indexed) {
-        indexStatements.push(indexedSampleStatement(db, user.id, eventId, plan.bucket, offset, false));
         const revivedAt = revivedSamples.get(eventId);
         if (revivedAt !== undefined) {
           indexStatements.push(clearRevivedSampleTombstoneStatement(db, user.id, eventId, revivedAt, plan.bucket, offset));
         }
       }
-      for (const removal of plan.removed) {
-        indexStatements.push(indexedSampleStatement(db, user.id, removal.id, plan.bucket, offset, true));
+      if (plan.removed.length) {
+        indexStatements.push(indexedSamplesStatement(db, user.id, plan.removed.map((removal) => removal.id), plan.bucket, offset, true));
       }
     }
 
     let results;
+    let remainingRows = sequenceRows;
     try {
-      results = await db.batch([
-        advanceSequenceStatement(db, user.id, sequenced.length, newChunks),
-        ...sequenced.map((build, index) => build(sequenced.length - 1 - index)),
+      results = await db.batch<Record<string, unknown>>([
+        advanceSequenceStatement(db, user.id, sequenceRows, newChunks),
+        ...sequenced.map(({ rows, build }) => {
+          remainingRows -= rows;
+          return build(remainingRows);
+        }),
         ...indexStatements,
         ...trailing,
+        // The photo rows took the lowest sequence values of this request.
+        ...(writtenPhotos ? [db.prepare(
+          `SELECT COUNT(*) AS count FROM life_event WHERE user_id = ?1
+             AND updated_at > ${seqAt("?2")} AND updated_at <= ${seqAt("?3")}`,
+        ).bind(user.id, sequenceRows, sequenceRows - photoEvents.length)] : []),
       ]);
     } catch (error) {
       if (error instanceof Error && error.message.includes("photo_event_limit")) {
@@ -1103,11 +1142,11 @@ lifeEventRoutes.post("/events/batch", async (c) => {
     }
     const changedAt = (index: number) => (results[index + 1]?.meta.changes ?? 0) > 0;
     if (recordStatementsPending) {
-      for (let index = 0; index < photoCount; index += 1) if (changedAt(index)) changed += 1;
-      for (let index = 0; index < eventDeletionCount; index += 1) if (changedAt(photoCount + index)) deleted += 1;
+      if (writtenPhotos) changed += finiteNumber(results.at(-1)?.results[0]?.count) ?? 0;
+      for (let index = 0; index < eventDeletionCount; index += 1) if (changedAt(photoStatements.length + index)) deleted += 1;
       recordStatementsPending = false;
     }
-    let statementIndex = photoCount + eventDeletionCount;
+    let statementIndex = photoStatements.length + eventDeletionCount;
     for (const plan of plans) {
       if (changedAt(statementIndex)) {
         changed += plan.changed;

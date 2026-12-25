@@ -433,6 +433,20 @@ describe("timeline sync against SQLite", () => {
     expect((await user.sync()).ids.sort()).toEqual(["b", "c"]);
   });
 
+  it("writes a full batch of photo records with few statements and counts each change", async () => {
+    let statements = 0;
+    const { as, database } = setup(() => { statements += 1; });
+    const user = as("user-1");
+    const photos = Array.from({ length: MAX_BATCH_ITEMS }, (_, index) => photo(`p${index}`, 10));
+    expect((await user.batch({ events: photos })).body.data).toMatchObject({ accepted: MAX_BATCH_ITEMS, changed: MAX_BATCH_ITEMS });
+    expect(statements).toBeLessThan(20);
+    expect(database.prepare("SELECT COUNT(DISTINCT updated_at) AS count FROM life_event").get()).toEqual({ count: MAX_BATCH_ITEMS });
+
+    // Only the records that differ are written and counted.
+    const again = photos.map((item, index) => index < 3 ? { ...item, updatedAt: 20, latitude: 1 } : item);
+    expect((await user.batch({ events: again.slice(0, -1), deletions: [{ id: "p9", deletedAt: 30 }] })).body.data).toMatchObject({ changed: 3, deleted: 1 });
+  });
+
   it("erases the payload of deleted records", async () => {
     const { as, database } = setup();
     const user = as("user-1");
