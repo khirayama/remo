@@ -279,12 +279,14 @@ object BackupCoordinator {
             // Records the download wrote do not need another backup round.
             syncedRevision = if (store.hasPendingChanges) revisionAfterPush else store.revision
             lastSuccessAt = SystemClock.elapsedRealtime()
-            preferences(context).edit { putLong("sync_last_success_${accountKey(token)}", System.currentTimeMillis()) }
+            val storageFull = full || photos == PhotoBackup.Outcome.STORAGE_LIMIT
+            // What did not fit is not backed up, so the time shown to the user stays.
+            if (!storageFull) preferences(context).edit { putLong("sync_last_success_${accountKey(token)}", System.currentTimeMillis()) }
             // A record the server refused is not in the backup, so everything
             // else being uploaded must not be reported as a complete backup.
             val rejectedCount = store.rejectedCount()
             status = when {
-                full || photos == PhotoBackup.Outcome.STORAGE_LIMIT -> STATUS_STORAGE_LIMIT
+                storageFull -> STATUS_STORAGE_LIMIT
                 photos == PhotoBackup.Outcome.PENDING -> STATUS_PHOTOS_WAITING
                 rejectedCount > 0 -> "$STATUS_DONE（${rejectedCount}件は送信できません）"
                 else -> STATUS_DONE

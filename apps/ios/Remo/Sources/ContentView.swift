@@ -790,8 +790,11 @@ private struct TrackerHomeView: View {
                     await sync()
                 }
             }
-            lastBackupAt = Date()
-            UserDefaults.standard.set(lastBackupAt, forKey: "remo.last-backup-at")
+            // What did not fit is not backed up, so the time shown stays.
+            if !storageFull && !photoBackup.storageFull {
+                lastBackupAt = Date()
+                UserDefaults.standard.set(lastBackupAt, forKey: "remo.last-backup-at")
+            }
         } catch SyncError.unauthorized {
             // The session ended (expired, or signed out everywhere): say so
             // instead of looking offline, and offer to sign in again.
