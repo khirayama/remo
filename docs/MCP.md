@@ -22,7 +22,7 @@ AI ツールから、クラウドにバックアップした記録を読み取�
 ## トークンの発行と失効
 
 - Web / Android / iOS の設定 →「バックアップ」→「AI ツールとの接続（MCP）」から開く（ログイン中のみ。Web と Android はダイアログ、iOS はシート）。
-- 発行・一覧・削除は `/api/v1/api-tokens`（`GET` / `POST {name, scope}` / `DELETE /:id`）。`scope` は `read`（既定）か `write`。一覧は各トークンの `scope` を返す。書き込みできるトークンは Web の「場所と補正の編集を許可」から発行し、Android / iOS は一覧に「編集可」と表示する（発行は読み取りのみ）。セッション（Cookie またはネイティブの Bearer セッション）で認証し、API トークン自身ではトークンを管理できない。
+- 発行・一覧・削除は `/api/v1/api-tokens`（`GET` / `POST {name, scope}` / `DELETE /:id`）。`scope` は `read`（既定）か `write`。一覧は各トークンの `scope` を返す。書き込みできるトークンは、発行のときに「場所と補正の編集を許可」をオンにすると作れる（Web・Android・iOS 共通。既定はオフ）。一覧には「編集可」と表示する。セッション（Cookie またはネイティブの Bearer セッション）で認証し、API トークン自身ではトークンを管理できない。
 - 名前は任意で、前後の空白を除いて 50 文字以内。1 ユーザー 20 個まで（期限切れを除く。超えると `409 token_limit`）。上限の確認と挿入は 1 文で行い、同時発行でも超えない。一覧の `expiresAt` は Unix ミリ秒。
 - 平文は発行時の応答で 1 回だけ返す。画面は平文・接続先 URL・AI ツールの設定例（Claude Code / Codex / Cursor / VS Code / Gemini CLI。Web `mcp-clients.ts` / Android `McpClientExamples.kt` / iOS `McpClientExamples.swift`）をコピーできる形で表示し、閉じると再表示できない。
 - 表示する接続先は、Web が `apiOrigin` + `/api/mcp`、Android / iOS がビルドの API の URL + `/api/mcp`（Android の Debug ビルドはエミュレーター用の `10.0.2.2` を `localhost` に置き換える）。

@@ -387,8 +387,8 @@ object ApiClient {
         List(values.length()) { decodeApiToken(values.getJSONObject(it)) }
     }
 
-    suspend fun createApiToken(name: String): CreatedApiToken = withContext(Dispatchers.IO) {
-        val response = request("POST", "/api/v1/api-tokens", JSONObject().put("name", name).toString(), requireToken())
+    suspend fun createApiToken(name: String, canWrite: Boolean): CreatedApiToken = withContext(Dispatchers.IO) {
+        val response = request("POST", "/api/v1/api-tokens", JSONObject().put("name", name).put("scope", if (canWrite) "write" else "read").toString(), requireToken())
         requireSuccess(response)
         val data = JSONObject(response.body).getJSONObject("data")
         CreatedApiToken(decodeApiToken(data), data.getString("token"))

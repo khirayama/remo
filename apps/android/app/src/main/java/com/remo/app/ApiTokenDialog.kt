@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +77,7 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
     val scope = rememberCoroutineScope()
     var tokens by remember { mutableStateOf<List<ApiToken>?>(null) }
     var name by remember { mutableStateOf("") }
+    var canWrite by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var created by remember { mutableStateOf<CreatedApiToken?>(null) }
@@ -106,16 +111,17 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名を読み取れるようにします。このアプリでは読み取り専用のトークンだけを発行します。トークンを知っている人は記録を読めるため、他人に共有しないでください。不要になったら削除してください。",
+                    "Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名を読み取れるようにします。トークンを知っている人は記録を読めるため、他人に共有しないでください。不要になったら削除してください。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppColors.inkSecondary,
                 )
                 fun issue() {
                     scope.launch {
                         perform("発行") {
-                            val result = ApiClient.createApiToken(name.trim())
+                            val result = ApiClient.createApiToken(name.trim(), canWrite)
                             tokens = listOf(result.token) + tokens.orEmpty()
                             name = ""
+                            canWrite = false
                             created = result
                         }
                     }
@@ -132,6 +138,26 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
                         modifier = Modifier.weight(1f),
                     )
                     Button(onClick = ::issue, enabled = !busy && tokens != null) { Text("発行") }
+                }
+                Row(
+                    Modifier.fillMaxWidth().toggleable(canWrite, enabled = !busy, role = Role.Switch) { canWrite = it },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("場所と補正の編集を許可", style = MaterialTheme.typography.titleSmall, color = AppColors.ink)
+                        Text(
+                            "AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.inkSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = canWrite,
+                        onCheckedChange = null,
+                        enabled = !busy,
+                        colors = SwitchDefaults.colors(checkedTrackColor = AppColors.green, uncheckedTrackColor = AppColors.surfaceMuted),
+                    )
                 }
                 error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.danger) }
                 val current = tokens

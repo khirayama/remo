@@ -47,8 +47,8 @@ extension AuthStore {
         return try JSONDecoder().decode(DataEnvelope<[ApiToken]>.self, from: data).data
     }
 
-    fileprivate func createApiToken(name: String) async throws -> IssuedApiToken {
-        let (data, http) = try await sessionRequest("api/v1/api-tokens", method: "POST", json: ["name": name])
+    fileprivate func createApiToken(name: String, canWrite: Bool) async throws -> IssuedApiToken {
+        let (data, http) = try await sessionRequest("api/v1/api-tokens", method: "POST", json: ["name": name, "scope": canWrite ? "write" : "read"])
         if http.statusCode == 409 { throw ApiTokenError.limit }
         guard (200..<300).contains(http.statusCode) else { throw ApiTokenError.failed }
         return try JSONDecoder().decode(DataEnvelope<IssuedApiToken>.self, from: data).data
@@ -72,6 +72,7 @@ struct ApiTokenSheet: View {
 
     @State private var tokens: [ApiToken]?
     @State private var name = ""
+    @State private var canWrite = false
     @State private var busy = false
     @State private var error: String?
     @State private var issued: IssuedApiToken?
@@ -111,7 +112,7 @@ struct ApiTokenSheet: View {
     private var listContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             header(title: "AIツールとの接続（MCP）")
-            Text("Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名を読み取れるようにします（読み取りのみ）。トークンを知っている人は記録を読めるため、他人に共有しないでください。不要になったら削除してください。")
+            Text("Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名を読み取れるようにします。トークンを知っている人は記録を読めるため、他人に共有しないでください。不要になったら削除してください。")
                 .font(RemoFont.bodyMedium)
                 .foregroundStyle(RemoStyle.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -132,6 +133,16 @@ struct ApiTokenSheet: View {
                     .frame(width: 88)
                     .disabled(busy || tokens == nil)
             }
+            Toggle(isOn: $canWrite) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("場所と補正の編集を許可").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
+                    Text("AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。")
+                        .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .tint(RemoStyle.green)
+            .disabled(busy)
             if let error {
                 Text(error).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.danger)
             }
@@ -237,9 +248,10 @@ struct ApiTokenSheet: View {
         guard !busy, tokens != nil else { return }
         Task {
             await perform("発行") {
-                let created = try await auth.createApiToken(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
+                let created = try await auth.createApiToken(name: name.trimmingCharacters(in: .whitespacesAndNewlines), canWrite: canWrite)
                 tokens = [created.summary] + (tokens ?? [])
                 name = ""
+                canWrite = false
                 issued = created
             }
         }
