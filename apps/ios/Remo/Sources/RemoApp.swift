@@ -22,10 +22,13 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
             }
         }
         Self.scheduleBackup()
+        // A SwiftUI app lives in scenes, and then `applicationDidEnterBackground`
+        // is never called on the delegate; the notification still arrives.
+        NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         return true
     }
 
-    func applicationDidEnterBackground(_ application: UIApplication) {
+    @objc private func didEnterBackground() {
         // Capture writes are queued; let the last fix reach SQLite before the
         // process can be suspended.
         LogDatabase.shared.flush()
