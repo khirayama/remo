@@ -1237,7 +1237,7 @@ private fun OwnershipDialog(email: String, onMerge: () -> Unit, onReplace: () ->
     if (confirmReplace) {
         ConfirmDeleteDialog(
             title = "この端末の記録を削除しますか？",
-            message = "別のアカウントで使っていた記録をこの端末から削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。",
+            message = "別のアカウントで使っていた記録をこの端末から削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。削除前に撮った写真は、再び取り込まれません。",
             onDismiss = { confirmReplace = false },
             onConfirm = onReplace,
             confirmLabel = "削除して切り替える",

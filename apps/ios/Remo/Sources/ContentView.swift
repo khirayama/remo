@@ -566,7 +566,7 @@ private struct TrackerHomeView: View {
             Button("削除して切り替える", role: .destructive) { resolveOwnership(replace: true) }
             Button("キャンセル", role: .cancel) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ownershipConflict = true } }
         } message: {
-            Text("別のアカウントで使っていた記録をこの端末から削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。")
+            Text("別のアカウントで使っていた記録をこの端末から削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。削除前に撮った写真は、再び取り込まれません。")
         }
     }
 
@@ -709,6 +709,8 @@ private struct TrackerHomeView: View {
     private func resolveOwnership(replace: Bool) {
         guard let account = AuthStore.storedUserID() else { return }
         if replace {
+            // As with deleting everything, the photos taken until now belong to the removed records.
+            PhotoTimelineIndexer.excludePhotos(takenUpTo: Date())
             clearDevice()
             LifeEventSync.forgetDownloadPosition(account: account)
         }

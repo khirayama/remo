@@ -163,9 +163,14 @@ object BackupCoordinator {
         resetSession()
     }
 
-    /** The user decided to remove the other account's records from this device. */
+    /**
+     * The user decided to remove the other account's records from this device.
+     * As with deleting everything, the photos taken until now are not imported
+     * again: they belong to the records that were removed.
+     */
     suspend fun replaceRecords(context: Context) = mutex.withLock {
         val account = SecureTokenStore.accountId() ?: return@withLock
+        PhotoLibrary.setDeletionCutoff(context, System.currentTimeMillis())
         clearDevice(context)
         LogStore.get(context).claim(account)
         SecureTokenStore.get()?.let { token -> preferences(context).edit { remove(cursorKey(token)); remove(fullPageKey(token)); remove(correctionCursorKey(token)) } }
