@@ -392,9 +392,6 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     DisposableEffect(context) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                // The library changed while the app was running: the next read
-                // must scan it even where MediaStore cannot tell it (old APIs).
-                PhotoLibrary.noteLibraryChange()
                 photoRefreshJob?.cancel()
                 photoRefreshJob = scope.launch { delay(750); refreshPhotos() }
             }

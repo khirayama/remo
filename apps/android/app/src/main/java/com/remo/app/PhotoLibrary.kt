@@ -112,8 +112,6 @@ object PhotoLibrary {
     @Volatile private var scannedLibrary: String? = null
     /** A library that cannot be asked never matches an earlier one, so it is scanned. */
     private const val UNKNOWN_LIBRARY = "unknown-"
-    /** Changes reported by the content observer while the app was running. */
-    private val reportedChanges = java.util.concurrent.atomic.AtomicLong()
     /** Times the photo index was dropped; a scan finished before a drop does not count. */
     private val cacheClears = java.util.concurrent.atomic.AtomicLong()
 
@@ -124,35 +122,28 @@ object PhotoLibrary {
     suspend fun librarySignature(context: Context): String = withContext(Dispatchers.IO) { currentSignature(context) }
 
     private fun currentSignature(context: Context): String =
-        "${permissionSignature(context)}|${reportedChanges.get()}|${cacheClears.get()}|" + if (hasAnyAccess(context)) runCatching { mediaState(context) }.getOrElse { UNKNOWN_LIBRARY + System.nanoTime() } else "none"
+        "${permissionSignature(context)}|${cacheClears.get()}|" + if (hasAnyAccess(context)) runCatching { mediaState(context) }.getOrElse { UNKNOWN_LIBRARY + System.nanoTime() } else "none"
 
     private fun mediaState(context: Context): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         MediaStore.getExternalVolumeNames(context).sorted().joinToString(",") { "$it=${MediaStore.getGeneration(context, it)}" }
     } else {
-        // No generation before Android 11: the number of assets and the newest
-        // of them are enough to notice additions, deletions and edits.
+        // No generation before Android 11: a hash over every asset notices
+        // additions, deletions and edits.
         context.contentResolver.query(
             MediaStore.Files.getContentUri("external"),
-            arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATE_MODIFIED),
+            arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATE_MODIFIED, MediaStore.Files.FileColumns.SIZE),
             "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)",
             arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()),
-            null,
+            MediaStore.Files.FileColumns._ID,
         )?.use { cursor ->
-            var newestId = 0L
-            var newestChange = 0L
-            while (cursor.moveToNext()) {
-                newestId = maxOf(newestId, cursor.getLong(0))
-                newestChange = maxOf(newestChange, cursor.getLong(1))
-            }
-            "${cursor.count}:$newestId:$newestChange"
+            var hash = 0L
+            while (cursor.moveToNext()) for (column in 0..2) hash = hash * 31 + cursor.getLong(column)
+            "${cursor.count}:$hash"
         } ?: error("MediaStore did not answer")
     }
 
     /** True when the library or the access to it changed since the last completed scan. */
     suspend fun needsScan(context: Context): Boolean = hasAnyAccess(context) && scannedLibrary != librarySignature(context)
-
-    /** A MediaStore change was reported while the app was running. */
-    fun noteLibraryChange() { reportedChanges.incrementAndGet() }
 
     /**
      * Called once a scan's records are stored. Without this, a scan that was
