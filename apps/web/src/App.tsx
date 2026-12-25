@@ -2367,7 +2367,9 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
   }
 
   async function savePlaces(places: Place[]) {
-    if (await commit(async () => { for (const place of places) await putLocalPlace(storageId, place); })) void syncNow(true);
+    const saved = await commit(async () => { for (const place of places) await putLocalPlace(storageId, place); });
+    if (saved) void syncNow(true);
+    return saved;
   }
 
   async function renamePlace(coordinate: MapCoordinate, current: Place | undefined, name: string) {
@@ -2386,11 +2388,13 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     const added = candidate.place
       ? placeAnchors(candidate.place)
       : [{ latitude: candidate.latitude, longitude: candidate.longitude, radiusMeters: DEFAULT_PLACE_RADIUS_METERS }];
-    const anchors = [...(target.anchors ?? []), ...added].slice(0, MAX_PLACE_ANCHORS);
-    await savePlaces([
-      { ...target, anchors, updatedAt: now },
+    const anchors = [...(target.anchors ?? []), ...added];
+    const dropped = anchors.length - MAX_PLACE_ANCHORS;
+    const saved = await savePlaces([
+      { ...target, anchors: anchors.slice(0, MAX_PLACE_ANCHORS), updatedAt: now },
       ...(candidate.place ? [{ id: candidate.place.id, name: "", latitude: candidate.place.latitude, longitude: candidate.place.longitude, mergedInto: target.id, updatedAt: now, deleted: true }] : []),
     ]);
+    if (saved && dropped > 0) setPhotoStatus(`地点は${MAX_PLACE_ANCHORS}か所までのため、${dropped}か所をまとめられませんでした`);
   }
 
   async function addCorrections(added: Correction[]) {

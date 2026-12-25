@@ -198,4 +198,14 @@ final class CorrectionsStorageTests: XCTestCase {
         XCTAssertTrue(isNear(35.6818, 139.7596))
         XCTAssertFalse(isNear(35.6847, 139.7690))
     }
+
+    func testMergingKeepsTheAnchorLimitAndCountsWhatDidNotFit() {
+        let anchor = PlaceAnchor(latitude: 35, longitude: 139, radiusMeters: 100)
+        let fits = mergedAnchors(Array(repeating: anchor, count: maxPlaceAnchors - 1), adding: [anchor])
+        XCTAssertEqual(fits.anchors.count, maxPlaceAnchors)
+        XCTAssertEqual(fits.dropped, 0)
+        let full = mergedAnchors(fits.anchors, adding: [anchor, anchor])
+        XCTAssertEqual(full.anchors.count, maxPlaceAnchors)
+        XCTAssertEqual(full.dropped, 2)
+    }
 }

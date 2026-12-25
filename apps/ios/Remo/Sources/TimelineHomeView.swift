@@ -1486,7 +1486,11 @@ private struct PlaceHistorySheet: View {
     @State private var naming = false
     @State private var draftName = ""
     @State private var merging = false
+    /// Anchors the last merge had no room for.
+    @State private var droppedAnchors = 0
     @ObservedObject private var namedPlaces = NamedPlaces.shared
+
+    private var droppedAnchorsMessage: String { "追加できる基準点は\(maxPlaceAnchors)か所までのため、\(droppedAnchors)か所をまとめられませんでした" }
 
     var body: some View {
         let named = namedPlaces.place(at: target.coordinate)
@@ -1605,6 +1609,9 @@ private struct PlaceHistorySheet: View {
                 }
                 Spacer(minLength: 0)
             }
+            if droppedAnchors > 0 {
+                Text(droppedAnchorsMessage).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.danger).fixedSize(horizontal: false, vertical: true)
+            }
             if anchors.count > 1 {
                 Text("追加の基準点 \(anchors.count - 1)か所").font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkSecondary)
                 ForEach(Array(anchors.dropFirst().enumerated()), id: \.offset) { index, anchor in
@@ -1638,11 +1645,12 @@ private struct PlaceHistorySheet: View {
     }
 
     private func mergeCandidates(_ named: NamedPlace) -> some View {
-        let candidates = nearbyPlaces(named)
+        let full = (named.anchors ?? []).count >= maxPlaceAnchors
+        let candidates = full ? [] : nearbyPlaces(named)
         return VStack(alignment: .leading, spacing: 0) {
             Text("1km以内の、近い順").font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary).padding(.horizontal, 20).padding(.bottom, 4)
             if candidates.isEmpty {
-                Text("まとめられる場所はありません").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).padding(.horizontal, 20)
+                Text(full ? "これ以上基準点を追加できません（\(maxPlaceAnchors)か所まで）" : "まとめられる場所はありません").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).padding(.horizontal, 20)
             }
             ForEach(candidates) { candidate in
                 Button { merge(candidate, into: named) } label: {
@@ -1702,6 +1710,7 @@ private struct PlaceHistorySheet: View {
     private func updateRadius(_ radius: Double, _ named: NamedPlace) {
         var updated = named
         updated.radiusMeters = normalizedPlaceRadius(radius)
+        droppedAnchors = 0
         updated.updatedAt = Self.now
         onSavePlaces([updated])
     }
@@ -1709,6 +1718,7 @@ private struct PlaceHistorySheet: View {
     private func removeAnchor(at index: Int, _ named: NamedPlace) {
         guard var anchors = named.anchors, anchors.indices.contains(index) else { return }
         anchors.remove(at: index)
+        droppedAnchors = 0
         var updated = named
         updated.anchors = anchors
         updated.updatedAt = Self.now
@@ -1720,9 +1730,9 @@ private struct PlaceHistorySheet: View {
     private func merge(_ candidate: MergeCandidate, into named: NamedPlace) {
         var updated = named
         let added = candidate.place.map(placeAnchors) ?? [PlaceAnchor(latitude: candidate.coordinate.latitude, longitude: candidate.coordinate.longitude, radiusMeters: defaultPlaceRadiusMeters)]
-        var anchors = (updated.anchors ?? []) + added
-        anchors = Array(anchors.prefix(maxPlaceAnchors))
-        updated.anchors = anchors
+        let merged = mergedAnchors(updated.anchors ?? [], adding: added)
+        droppedAnchors = merged.dropped
+        updated.anchors = merged.anchors
         updated.updatedAt = Self.now
         var places = [updated]
         if var other = candidate.place {
@@ -1732,6 +1742,7 @@ private struct PlaceHistorySheet: View {
             places.append(other)
         }
         withAnimation(.easeOut(duration: 0.2)) { merging = false }
+        if merged.dropped > 0 { AccessibilityNotification.Announcement(droppedAnchorsMessage).post() }
         onSavePlaces(places)
     }
 }

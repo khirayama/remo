@@ -35,4 +35,11 @@ class StayPlaceLabelTest {
         assertFalse(isHouseNumber("見本荘"))
         assertFalse(isHouseNumber("丸の内1丁目"))
     }
+
+    @Test fun mergingKeepsTheAnchorLimitAndCountsWhatDidNotFit() {
+        val anchor = PlaceAnchor(35.0, 139.0, 100.0)
+        val place = NamedPlace("p", "Home", 35.0, 139.0, anchors = List(MAX_PLACE_ANCHORS - 1) { anchor })
+        assertEquals(MergedAnchors(List(MAX_PLACE_ANCHORS) { anchor }, 0), mergedAnchors(place, listOf(anchor)))
+        assertEquals(MergedAnchors(List(MAX_PLACE_ANCHORS) { anchor }, 2), mergedAnchors(place, List(3) { anchor }))
+    }
 }

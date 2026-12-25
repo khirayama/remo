@@ -57,6 +57,12 @@ let defaultPlaceRadiusMeters = 100.0
 let minPlaceRadiusMeters = 25.0
 let maxPlaceRadiusMeters = 500.0
 let maxPlaceAnchors = 20
+
+/// The anchors of a place with `added` after them, up to the limit, and how many did not fit.
+func mergedAnchors(_ anchors: [PlaceAnchor], adding added: [PlaceAnchor]) -> (anchors: [PlaceAnchor], dropped: Int) {
+    let all = anchors + added
+    return (Array(all.prefix(maxPlaceAnchors)), max(0, all.count - maxPlaceAnchors))
+}
 /// The radii the app offers for a named place.
 let placeRadiusChoices: [Double] = [50, 100, 200, 300]
 

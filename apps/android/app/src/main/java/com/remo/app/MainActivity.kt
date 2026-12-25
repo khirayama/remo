@@ -638,10 +638,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         if (target.id == other.id) return
         launchStoreWrite {
             val now = System.currentTimeMillis()
-            store.putPlace(target.copy(
-                anchors = (target.anchors + placeAnchors(other)).take(MAX_PLACE_ANCHORS),
-                updatedAt = now,
-            ))
+            store.putPlace(target.copy(anchors = mergedAnchors(target, placeAnchors(other)).anchors, updatedAt = now))
             store.putPlace(other.copy(deleted = true, mergedInto = target.id, updatedAt = now))
             sync(force = true)
         }

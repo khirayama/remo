@@ -93,7 +93,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -898,14 +900,25 @@ internal fun PlaceHistorySheet(
     val named = NamedPlaces.at(target.coordinate)
     var naming by remember { mutableStateOf(false) }
     var merging by remember { mutableStateOf(false) }
+    // Anchors the last merge had no room for.
+    var droppedAnchors by remember { mutableIntStateOf(0) }
     if (naming) PlaceNameDialog(named, onDismiss = { naming = false }) { name -> naming = false; onRename(named, name) }
     if (merging && named != null) {
         MergePlacesDialog(
             target = named,
             allPlaces = allPlaces,
             onDismiss = { merging = false },
-            onAddAnchor = { anchor -> merging = false; onUpdatePlace(named.copy(anchors = (named.anchors + anchor).take(MAX_PLACE_ANCHORS), updatedAt = System.currentTimeMillis())) },
-            onMergeNamed = { other -> merging = false; onMergePlaces(named, other) },
+            onAddAnchor = { anchor ->
+                merging = false
+                val merged = mergedAnchors(named, listOf(anchor))
+                droppedAnchors = merged.dropped
+                onUpdatePlace(named.copy(anchors = merged.anchors, updatedAt = System.currentTimeMillis()))
+            },
+            onMergeNamed = { other ->
+                merging = false
+                droppedAnchors = mergedAnchors(named, placeAnchors(other)).dropped
+                onMergePlaces(named, other)
+            },
         )
     }
     val maxListHeight = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.6f).toDp() }
@@ -948,7 +961,7 @@ internal fun PlaceHistorySheet(
         ) {
             if (named != null) {
                 item(key = "place-settings") {
-                    PlaceSettings(named, onUpdate = onUpdatePlace, onMerge = { merging = true })
+                    PlaceSettings(named, droppedAnchors, onUpdate = { droppedAnchors = 0; onUpdatePlace(it) }, onMerge = { merging = true })
                 }
             }
             loaded.visits.lastOrNull()?.let { first ->
@@ -981,7 +994,7 @@ internal fun PlaceHistorySheet(
 
 /** The radius of a named place and the anchors added to it. */
 @Composable
-private fun PlaceSettings(place: NamedPlace, onUpdate: (NamedPlace) -> Unit, onMerge: () -> Unit) {
+private fun PlaceSettings(place: NamedPlace, droppedAnchors: Int, onUpdate: (NamedPlace) -> Unit, onMerge: () -> Unit) {
     val radius = place.radiusMeters ?: DEFAULT_PLACE_RADIUS_METERS
     val anchors = placeAnchors(place)
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1007,6 +1020,14 @@ private fun PlaceSettings(place: NamedPlace, onUpdate: (NamedPlace) -> Unit, onM
             Text("基準点 ${anchors.size}か所", style = MaterialTheme.typography.labelLarge, color = AppColors.inkSecondary, modifier = Modifier.weight(1f))
             TextButton(onClick = onMerge) { Text("近くの場所をまとめる") }
         }
+        if (droppedAnchors > 0) {
+            Text(
+                "追加できる基準点は${MAX_PLACE_ANCHORS}か所までのため、${droppedAnchors}か所をまとめられませんでした",
+                style = MaterialTheme.typography.bodySmall,
+                color = AppColors.danger,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         anchors.drop(1).forEach { anchor ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1023,6 +1044,14 @@ private fun PlaceSettings(place: NamedPlace, onUpdate: (NamedPlace) -> Unit, onM
             }
         }
     }
+}
+
+internal data class MergedAnchors(val anchors: List<PlaceAnchor>, /** How many did not fit. */ val dropped: Int)
+
+/** The anchors of [target] with [added] after them, up to the limit. */
+internal fun mergedAnchors(target: NamedPlace, added: List<PlaceAnchor>): MergedAnchors {
+    val all = target.anchors + added
+    return MergedAnchors(all.take(MAX_PLACE_ANCHORS), maxOf(0, all.size - MAX_PLACE_ANCHORS))
 }
 
 private data class MergeCandidate(
@@ -1082,6 +1111,10 @@ private fun MergePlacesDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppColors.inkSecondary,
                 )
+                if (target.anchors.size >= MAX_PLACE_ANCHORS) {
+                    Text("これ以上基準点を追加できません（${MAX_PLACE_ANCHORS}か所まで）", style = MaterialTheme.typography.titleSmall, color = AppColors.ink)
+                    return@Column
+                }
                 if (candidates.isEmpty()) {
                     Text("1km以内にまとめられる場所はありません", style = MaterialTheme.typography.bodyMedium, color = AppColors.inkTertiary)
                 }
