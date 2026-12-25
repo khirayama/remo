@@ -94,8 +94,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -357,17 +355,12 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         scope.launch {
             status = "JSONを読み込み中…"
             try {
-                val payload = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { readBoundedUtf8(it, MAX_IMPORT_BYTES) }
-                        ?: error("ファイルを開けませんでした")
+                val imported = withContext(Dispatchers.IO) {
+                    importTimeline(store) { context.contentResolver.openInputStream(uri) ?: error("ファイルを開けませんでした") }
                 }
-                val archive = withContext(Dispatchers.Default) { decodeTimelineArchive(payload) }
-                store.importAll(archive.entries)
-                store.importPlaces(archive.places)
-                store.importCorrections(archive.corrections)
-                archive.entries.maxByOrNull(LogEntry::startedAt)?.let { selectedDate = dayKey(it.startedAt) }
+                imported.latestAt?.let { selectedDate = dayKey(it) }
                 // Before the backup, which can take a while and has messages of its own.
-                status = "${archive.entries.size}件の記録を読み込みました"
+                status = "${imported.count}件の記録を読み込みました"
                 sync()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1290,22 +1283,4 @@ internal fun deletionErrorMessage(error: Throwable): String = when {
     isSessionRejected(error) -> "ログインの有効期限が切れたため削除できませんでした。もう一度ログインしてからお試しください"
     error is java.io.IOException || error is ApiException -> "クラウドに接続できないため削除できませんでした"
     else -> "記録を削除できませんでした"
-}
-
-/** Largest JSON import accepted (25 MiB); larger files are rejected instead of exhausting memory. */
-internal const val MAX_IMPORT_BYTES = 25 * 1024 * 1024
-
-/** Reads at most [limit] bytes as UTF-8 and fails with a clear message when the stream is larger. */
-internal fun readBoundedUtf8(input: java.io.InputStream, limit: Int): String {
-    val out = java.io.ByteArrayOutputStream()
-    val buffer = ByteArray(8192)
-    var total = 0
-    while (true) {
-        val n = input.read(buffer)
-        if (n < 0) break
-        total += n
-        if (total > limit) error("ファイルが大きすぎます（上限 ${limit / (1024 * 1024)} MiB）")
-        out.write(buffer, 0, n)
-    }
-    return out.toString(Charsets.UTF_8.name())
 }

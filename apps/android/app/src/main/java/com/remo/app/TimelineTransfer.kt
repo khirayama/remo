@@ -1,6 +1,14 @@
 package com.remo.app
 
+import android.util.JsonReader
+import android.util.JsonToken
+import android.util.MalformedJsonException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.EOFException
+import java.io.InputStream
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -8,7 +16,9 @@ import java.util.TimeZone
 import kotlin.math.abs
 
 private const val TIMELINE_SCHEMA_VERSION = 1
-internal const val MAX_IMPORT_EVENTS = 200_000
+private const val NOT_REMO_JSON = "RemoのJSONファイルではありません"
+private const val UNSUPPORTED_VERSION = "RemoのJSONバージョンが対応していません"
+private const val IMPORT_BATCH = 2_000
 
 /** Everything a Remo JSON document carries. */
 data class TimelineArchive(
@@ -17,43 +27,114 @@ data class TimelineArchive(
     val corrections: List<TimelineCorrection> = emptyList(),
 )
 
+internal data class ImportedTimeline(val count: Int, val latestAt: Long?)
+
 /**
- * Decode a Remo timeline export from any client, including its named places
- * and corrections. Invalid records are skipped.
+ * Stores a Remo timeline export from any client, including its named places and
+ * corrections. Read record by record, so a document of any length fits in memory.
  */
-fun decodeTimelineArchive(payload: String, importedAt: Long = System.currentTimeMillis()): TimelineArchive {
-    val document = runCatching { JSONObject(payload) }
-        .getOrElse { throw IllegalArgumentException("RemoのJSONファイルではありません") }
-    if (document.optInt("schemaVersion", -1) != TIMELINE_SCHEMA_VERSION) {
-        throw IllegalArgumentException("RemoのJSONバージョンが対応していません")
-    }
-    val events = document.optJSONArray("events")
-        ?: throw IllegalArgumentException("RemoのJSONファイルではありません")
-    validateImportEventCount(events.length())
-    val imported = buildList {
-        for (index in 0 until events.length()) {
-            decodeTimelineEvent(events.optJSONObject(index), importedAt)?.let(::add)
+internal suspend fun importTimeline(store: LogStore, importedAt: Long = System.currentTimeMillis(), open: () -> InputStream): ImportedTimeline {
+    // Read to its end first: a damaged document must not leave half of its records here.
+    open().use { input -> TimelineArchiveReader(input, importedAt).entries().forEach { currentCoroutineContext().ensureActive() } }
+    return open().use { input ->
+        val reader = TimelineArchiveReader(input, importedAt)
+        var count = 0
+        var latestAt: Long? = null
+        for (batch in reader.entries().chunked(IMPORT_BATCH)) {
+            store.importAll(batch)
+            count += batch.size
+            latestAt = maxOf(latestAt ?: Long.MIN_VALUE, batch.maxOf(LogEntry::startedAt))
         }
+        store.importPlaces(reader.places)
+        store.importCorrections(reader.corrections)
+        ImportedTimeline(count, latestAt)
     }
-    if (imported.isEmpty() && events.length() > 0) {
-        throw IllegalArgumentException("読み込めるタイムライン記録がありません")
+}
+
+/** Reads one Remo JSON document. Invalid records are skipped. */
+internal class TimelineArchiveReader(private val input: InputStream, private val importedAt: Long) {
+    /** Complete once [entries] has been read to its end. */
+    val places = mutableListOf<NamedPlace>()
+    val corrections = mutableListOf<TimelineCorrection>()
+
+    /** Can be iterated once. Fails with a message for the user when the document is not a Remo export. */
+    fun entries(): Sequence<LogEntry> = sequence {
+        var hasVersion = false
+        var hasEvents = false
+        var read = 0
+        var decoded = 0
+        try {
+            val reader = JsonReader(input.bufferedReader())
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "schemaVersion" -> {
+                        if ((readValue(reader) as? Number)?.toInt() != TIMELINE_SCHEMA_VERSION) throw IllegalArgumentException(UNSUPPORTED_VERSION)
+                        hasVersion = true
+                    }
+                    "events" -> {
+                        hasEvents = true
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            read += 1
+                            decodeTimelineEvent(readValue(reader) as? JSONObject, importedAt)?.let { decoded += 1; yield(it) }
+                        }
+                        reader.endArray()
+                    }
+                    "places" -> forEachObject(reader) { value -> decodeTimelinePlace(value, importedAt)?.let(places::add) }
+                    "corrections" -> forEachObject(reader) { value -> decodeTimelineCorrection(value)?.let(corrections::add) }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+        } catch (_: MalformedJsonException) {
+            throw IllegalArgumentException(NOT_REMO_JSON)
+        } catch (_: EOFException) {
+            throw IllegalArgumentException(NOT_REMO_JSON)
+        } catch (_: IllegalStateException) {
+            // Another kind of value than the one expected here.
+            throw IllegalArgumentException(NOT_REMO_JSON)
+        }
+        if (!hasVersion) throw IllegalArgumentException(UNSUPPORTED_VERSION)
+        if (!hasEvents) throw IllegalArgumentException(NOT_REMO_JSON)
+        if (read > 0 && decoded == 0) throw IllegalArgumentException("読み込めるタイムライン記録がありません")
     }
-    val places = document.optJSONArray("places")
-    val corrections = document.optJSONArray("corrections")
-    return TimelineArchive(
-        entries = imported.sortedByDescending(LogEntry::startedAt),
-        places = if (places == null) emptyList() else (0 until places.length()).mapNotNull { decodeTimelinePlace(places.optJSONObject(it), importedAt) },
-        corrections = if (corrections == null) emptyList() else (0 until corrections.length()).mapNotNull { decodeTimelineCorrection(corrections.optJSONObject(it)) },
-    )
+
+    private inline fun forEachObject(reader: JsonReader, use: (JSONObject?) -> Unit) {
+        if (reader.peek() != JsonToken.BEGIN_ARRAY) return reader.skipValue()
+        reader.beginArray()
+        while (reader.hasNext()) use(readValue(reader) as? JSONObject)
+        reader.endArray()
+    }
+
+    private fun readValue(reader: JsonReader): Any = when (reader.peek()) {
+        JsonToken.BEGIN_OBJECT -> JSONObject().also { value ->
+            reader.beginObject()
+            while (reader.hasNext()) value.put(reader.nextName(), readValue(reader))
+            reader.endObject()
+        }
+        JsonToken.BEGIN_ARRAY -> JSONArray().also { value ->
+            reader.beginArray()
+            while (reader.hasNext()) value.put(readValue(reader))
+            reader.endArray()
+        }
+        JsonToken.NUMBER -> reader.nextString().let { text -> text.toLongOrNull() ?: text.toDoubleOrNull()?.takeIf(Double::isFinite) ?: JSONObject.NULL }
+        JsonToken.BOOLEAN -> reader.nextBoolean()
+        JsonToken.NULL -> { reader.nextNull(); JSONObject.NULL }
+        else -> reader.nextString()
+    }
+}
+
+/** Decodes a document held in memory. */
+fun decodeTimelineArchive(payload: String, importedAt: Long = System.currentTimeMillis()): TimelineArchive {
+    val reader = TimelineArchiveReader(payload.byteInputStream(), importedAt)
+    val entries = reader.entries().sortedByDescending(LogEntry::startedAt).toList()
+    return TimelineArchive(entries, reader.places, reader.corrections)
 }
 
 /** Decode the records of a Remo timeline export from any client. Invalid records are skipped. */
 fun decodeTimelineImport(payload: String, importedAt: Long = System.currentTimeMillis()): List<LogEntry> =
     decodeTimelineArchive(payload, importedAt).entries
-
-internal fun validateImportEventCount(count: Int) {
-    if (count > MAX_IMPORT_EVENTS) throw IllegalArgumentException("JSON内の記録が多すぎます（上限${MAX_IMPORT_EVENTS}件）")
-}
 
 private fun decodeTimelineEvent(value: JSONObject?, importedAt: Long): LogEntry? {
     if (value == null) return null
@@ -102,20 +183,20 @@ private fun parseTimelineTimestamp(value: Any?): Long? = when (value) {
     else -> null
 }
 
-private fun parseIsoTimestamp(value: String): Long? {
-    val text = value.trim()
-    if (text.isEmpty()) return null
-    val patterns = listOf(
+/** Kept per thread: a long import parses three timestamps per record. */
+private val isoFormats = object : ThreadLocal<List<SimpleDateFormat>>() {
+    override fun initialValue() = listOf(
         "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
         "yyyy-MM-dd'T'HH:mm:ssXXX",
         "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
         "yyyy-MM-dd'T'HH:mm:ss'Z'",
-    )
-    return patterns.firstNotNullOfOrNull { pattern ->
-        val formatter = SimpleDateFormat(pattern, Locale.US).apply {
-            isLenient = false
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
+    ).map { pattern -> SimpleDateFormat(pattern, Locale.US).apply { isLenient = false; timeZone = TimeZone.getTimeZone("UTC") } }
+}
+
+private fun parseIsoTimestamp(value: String): Long? {
+    val text = value.trim()
+    if (text.isEmpty()) return null
+    return checkNotNull(isoFormats.get()).firstNotNullOfOrNull { formatter ->
         val position = ParsePosition(0)
         formatter.parse(text, position)?.takeIf { position.index == text.length }?.time
     }
