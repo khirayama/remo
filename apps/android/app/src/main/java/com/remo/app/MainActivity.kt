@@ -134,7 +134,7 @@ private fun RemoRoot(viewModel: AuthViewModel = viewModel()) {
 }
 
 @Composable
-internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount: suspend (String) -> String?, onSessionExpired: () -> Unit = {}, onOpenAuth: () -> Unit) {
+internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount: suspend (String) -> String?, onSessionExpired: () -> Unit = {}, tasks: TimelineTasks = viewModel(), onOpenAuth: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -153,7 +153,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var placePeriod by rememberSaveable { mutableStateOf(PlacePeriod.ALL) }
     var selectedPlaceId by remember { mutableStateOf<String?>(null) }
     val savedAllPlacesCamera = remember { SavedCamera() }
-    var autoCapture by remember { mutableStateOf(AutomaticCaptureService.isEnabled(context)) }
+    var autoCapture by tasks::autoCapture
     val online = rememberOnlineState()
     var lastOnline by remember { mutableStateOf(online) }
     LaunchedEffect(online) {
@@ -181,7 +181,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var showingStorageError by remember { mutableStateOf(false) }
     // Changes when the system time zone moves, so the selected day's boundaries are read again.
     var timeZoneRevision by remember { mutableIntStateOf(0) }
-    var status by remember { mutableStateOf<String?>(null) }
+    var status by tasks::status
     var confirmDelete by remember { mutableStateOf(false) }
     var showAccountDeletion by remember { mutableStateOf(false) }
     var showApiTokens by remember { mutableStateOf(false) }
@@ -207,23 +207,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val range = pendingExport
         pendingExport = null
-        if (uri != null && range != null) {
-            scope.launch {
-                status = "JSONを書き出し中…"
-                // Written a day at a time, so a year of records is never held in memory.
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        // null without the permission: the export then has no sleep at all, rather than an empty list.
-                        val sleep = if (SleepData.hasAccess(context)) {
-                            SleepData.sessionsEndingIn(context, parseDate(range.first).timeInMillis until parseDate(shiftDay(range.second, 1)).timeInMillis)
-                        } else null
-                        context.contentResolver.openOutputStream(uri)?.use { output -> writeTimelineExport(output, store, range.first, range.second, sleep) { writer, fromMs, toMs -> CaptureDiagnostics.writeExport(context, writer, fromMs, toMs) } }
-                            ?: error("ファイルを開けませんでした")
-                    }
-                }.onSuccess { status = "JSONを書き出しました" }
-                    .onFailure { if (it is CancellationException) throw it; status = "エクスポートに失敗しました" }
-            }
-        }
+        if (uri != null && range != null) tasks.export(uri, range.first, range.second)
     }
 
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -351,23 +335,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            status = "JSONを読み込み中…"
-            try {
-                val imported = withContext(Dispatchers.IO) {
-                    importTimeline(store) { context.contentResolver.openInputStream(uri) ?: error("ファイルを開けませんでした") }
-                }
-                imported.latestAt?.let { selectedDate = dayKey(it) }
-                // Before the backup, which can take a while and has messages of its own.
-                status = "${imported.count}件の記録を読み込みました"
-                sync()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                status = importErrorMessage(error)
-            }
-        }
+        if (uri != null) tasks.import(uri)
     }
 
     suspend fun indexPhotos(syncAfter: Boolean = true) {
@@ -480,6 +448,16 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                 sync()
             }
         }
+    }
+    LaunchedEffect(tasks.importedDay) {
+        tasks.importedDay?.let { selectedDate = it }
+        tasks.importedDay = null
+    }
+    LaunchedEffect(tasks.recordsReplaced) {
+        if (!tasks.recordsReplaced) return@LaunchedEffect
+        tasks.recordsReplaced = false
+        refreshPhotos()
+        scope.launch { sync(force = true) }
     }
     LaunchedEffect(status) {
         val message = status ?: return@LaunchedEffect
@@ -840,21 +818,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                 else "この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。削除前に撮った写真は、再び取り込まれません。この操作は元に戻せません。",
             onDismiss = { confirmDelete = false },
             onConfirm = {
-                scope.launch {
-                    try {
-                        BackupCoordinator.deleteAll(context)
-                        autoCapture = false
-                        status = "すべての記録を削除し、位置情報の記録を停止しました"
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        if (isSessionRejected(error)) {
-                            syncStatus = "再ログインが必要です"
-                            onSessionExpired()
-                        }
-                        status = deletionErrorMessage(error)
-                    }
-                }
+                tasks.deleteAll(onSessionExpired)
             },
             confirmLabel = "すべて削除",
         )
@@ -865,11 +829,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             onMerge = { ownershipConflict = false; launchStoreWrite { BackupCoordinator.adoptRecords(context); sync(force = true) } },
             onReplace = {
                 ownershipConflict = false
-                launchStoreWrite {
-                    BackupCoordinator.replaceRecords(context)
-                    refreshPhotos()
-                    sync(force = true)
-                }
+                tasks.replaceRecords()
             },
             onSignOut = { ownershipConflict = false; onSignOut() },
         )
