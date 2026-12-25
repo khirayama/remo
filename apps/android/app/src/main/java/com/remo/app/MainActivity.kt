@@ -722,9 +722,11 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
     historyTarget?.let { target ->
         // Read from the stay index once it is ready, so the history matches the all-places map.
-        val history by produceState<StayVisitHistory?>(null, target, stayIndex.stays, NamedPlaces.places) {
+        // A place opened from that map shows the visits of the period chosen there.
+        val stays = if (target.visits != null) periodStays else stayIndex.stays
+        val history by produceState<StayVisitHistory?>(null, target, stays, NamedPlaces.places) {
             // Until the index is ready the sheet shows that it is being prepared.
-            value = stayIndex.stays?.let { stayVisitHistoryFromStays(it, target.coordinate, NamedPlaces.places) }
+            value = stays?.let { stayVisitHistoryFromStays(it, target.coordinate, NamedPlaces.places) }
                 ?: target.visits?.let(::historyOf)
         }
         PlaceHistorySheet(

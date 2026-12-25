@@ -878,8 +878,8 @@ private fun EmptyTimeline(autoCapture: Boolean) {
 
 /**
  * A place whose revisits are shown, with its already resolved label if any.
- * [visits] is set when the place comes from the all-places map, so the sheet
- * shows exactly the visits grouped into that place.
+ * [visits] is set when the place comes from the all-places map: the sheet then
+ * covers only the period chosen on that map.
  */
 internal data class PlaceHistoryTarget(val coordinate: LatLng, val label: StayPlaceLabel?, val visits: List<StaySummary>? = null)
 
