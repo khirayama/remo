@@ -376,7 +376,7 @@ private fun PhotoLocationDialog(entry: LogEntry, logs: List<LogEntry>, onDismiss
                     Button(
                         onClick = { save(coordinate, PhotoLocationSource.MANUAL) },
                         enabled = changed,
-                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(48.dp),
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).heightIn(min = 48.dp),
                     ) { Text("この位置で保存") }
                 }
             }

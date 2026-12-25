@@ -172,7 +172,7 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
                             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(token.name.ifBlank { "名前なし" }, style = MaterialTheme.typography.bodyLarge, color = AppColors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(token.name.ifBlank { "名前なし" }, style = MaterialTheme.typography.bodyLarge, color = AppColors.ink, maxLines = textLines(), overflow = TextOverflow.Ellipsis)
                                         if (token.canWrite) {
                                             Text(
                                                 "編集可",
@@ -233,7 +233,7 @@ private fun IssuedTokenDialog(issued: CreatedApiToken, onDone: () -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(example.name, style = MaterialTheme.typography.bodyLarge, color = AppColors.ink)
-                            Text(example.location, style = MaterialTheme.typography.bodySmall, color = AppColors.inkTertiary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(example.location, style = MaterialTheme.typography.bodySmall, color = AppColors.inkTertiary, modifier = Modifier.weight(1f), maxLines = textLines(), overflow = TextOverflow.Ellipsis)
                             Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = AppColors.inkTertiary, modifier = Modifier.size(20.dp))
                         }
                         if (open) {

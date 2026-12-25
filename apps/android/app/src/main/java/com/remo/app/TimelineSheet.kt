@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -103,6 +104,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import com.google.android.gms.maps.model.LatLng
 
 /** Collapsed sheet: handle + day header + summary chips, at the default font size. */
@@ -323,7 +325,7 @@ private fun DayHeader(selectedDate: String, onDateChange: (String) -> Unit, onOp
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text(formatDayTitle(selectedDate), style = MaterialTheme.typography.titleLarge, color = AppColors.ink, maxLines = 1)
+                Text(formatDayTitle(selectedDate), style = MaterialTheme.typography.titleLarge, color = AppColors.ink, maxLines = textLines())
                 Text(formatDaySubtitle(selectedDate), style = MaterialTheme.typography.labelMedium, color = AppColors.inkSecondary)
             }
             Icon(Icons.Outlined.ExpandMore, null, tint = AppColors.inkSecondary, modifier = Modifier.padding(start = 4.dp).size(20.dp))
@@ -423,13 +425,14 @@ internal fun SummaryChip(icon: ImageVector, tint: Color, text: String, descripti
 
 // Row geometry shared by every timeline entry so the rail stays continuous:
 // 44dp time column, 8dp gap, 32dp badge column (rail at its center), 8dp gap.
-private val TimeColumnWidth = 44.dp
-private val RailX = TimeColumnWidth + 8.dp + 16.dp
+private val TimeColumnWidth: Dp
+    // A time is 32dp wide at the usual size and grows with the text.
+    @Composable get() = max(44.dp, 34.dp * LocalDensity.current.fontScale)
 private val RowCenterY = 24.dp
 private val MovementRowCenterY = 18.dp
 
-private fun Modifier.timelineRail(isFirst: Boolean, isLast: Boolean, centerY: Dp): Modifier = drawBehind {
-    val x = RailX.toPx()
+private fun Modifier.timelineRail(isFirst: Boolean, isLast: Boolean, centerY: Dp, timeColumn: Dp): Modifier = drawBehind {
+    val x = (timeColumn + 8.dp + 16.dp).toPx()
     val top = if (isFirst) centerY.toPx() else 0f
     val bottom = if (isLast) centerY.toPx() else size.height
     if (bottom > top) drawLine(AppColors.outline, Offset(x, top), Offset(x, bottom), strokeWidth = 2.dp.toPx())
@@ -448,7 +451,7 @@ private fun TimelineRowFrame(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .timelineRail(isFirst, isLast, RowCenterY),
+            .timelineRail(isFirst, isLast, RowCenterY, TimeColumnWidth),
     ) {
         Column(Modifier.width(TimeColumnWidth).padding(top = 16.dp), horizontalAlignment = Alignment.End) {
             Text(formatTime(startedAt), style = MaterialTheme.typography.labelMedium.tabular, color = AppColors.ink, maxLines = 1)
@@ -476,14 +479,14 @@ private fun RowCard(selected: Boolean, selectedColor: Color, onClick: () -> Unit
 @Composable
 private fun RowTitle(title: String, trailing: String?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(title, style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = textLines(), overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         trailing?.let { Text(it, style = MaterialTheme.typography.labelMedium.tabular, color = AppColors.inkSecondary, modifier = Modifier.padding(start = 8.dp)) }
     }
 }
 
 @Composable
 internal fun RowSubtitle(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = AppColors.inkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+    Text(text, style = MaterialTheme.typography.bodySmall, color = AppColors.inkSecondary, maxLines = textLines(), overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
 }
 
 @Composable
@@ -632,14 +635,14 @@ private fun SleepLine(session: SleepSession) {
             "睡眠 ${activityDurationLabel(session.durationMs)}",
             style = MaterialTheme.typography.labelLarge.tabular,
             color = AppColors.ink,
-            maxLines = 1,
+            maxLines = textLines(),
             modifier = Modifier.padding(start = 6.dp),
         )
         Text(
             "${formatTime(session.startedAt)}–${formatTime(session.endedAt)}",
             style = MaterialTheme.typography.bodySmall.tabular,
             color = AppColors.inkSecondary,
-            maxLines = 1,
+            maxLines = textLines(),
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 8.dp),
         )
@@ -658,7 +661,7 @@ private fun MovementRow(
     onClick: () -> Unit,
     onSelectPhotos: (List<LogEntry>) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).timelineRail(isFirst, isLast, MovementRowCenterY)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).timelineRail(isFirst, isLast, MovementRowCenterY, TimeColumnWidth)) {
         Box(Modifier.width(TimeColumnWidth).padding(top = 10.dp), contentAlignment = Alignment.TopEnd) {
             if (showTime) Text(formatTime(activity.startedAt), style = MaterialTheme.typography.labelSmall.tabular, color = AppColors.inkTertiary, maxLines = 1)
         }
@@ -686,7 +689,7 @@ private fun MovementRow(
                     ).joinToString("・"),
                     style = MaterialTheme.typography.bodySmall.tabular,
                     color = AppColors.inkSecondary,
-                    maxLines = 1,
+                    maxLines = textLines(),
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 8.dp),
                 )
@@ -847,13 +850,13 @@ private fun StayPlaceRow(place: StayPlace, resolvedLabel: StayPlaceLabel?, onLab
     ) {
         IconBadge(Icons.Outlined.Place, AppColors.green, AppColors.greenContainer)
         Column(Modifier.weight(1f)) {
-            Text(label?.primary ?: formatCoordinates(place.coordinate.latitude, place.coordinate.longitude), style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label?.primary ?: formatCoordinates(place.coordinate.latitude, place.coordinate.longitude), style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = textLines(), overflow = TextOverflow.Ellipsis)
             label?.address?.takeIf { it != label.primary }?.let { RowSubtitle(it) }
             Text(
                 "${place.visitCount}回 · 合計${activityDurationLabel(place.totalDurationMs)} · ${place.visits.joinToString(" / ") { formatTime(it.startedAt) }}",
                 style = MaterialTheme.typography.labelMedium.tabular,
                 color = AppColors.inkTertiary,
-                maxLines = 2,
+                maxLines = textLines(2),
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -930,13 +933,13 @@ internal fun PlaceHistorySheet(
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(named?.name ?: "訪問履歴", style = MaterialTheme.typography.headlineSmall, color = AppColors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(named?.name ?: "訪問履歴", style = MaterialTheme.typography.headlineSmall, color = AppColors.ink, maxLines = textLines(), overflow = TextOverflow.Ellipsis)
                 Text(
                     "${(if (named != null) target.label?.address ?: target.label?.placeName else target.label?.primary) ?: formatCoordinates(target.coordinate.latitude, target.coordinate.longitude)}"
                         + if (named != null) " · 基準点${placeAnchors(named).size}か所" else " · 100m以内の滞在",
                     style = MaterialTheme.typography.bodySmall,
                     color = AppColors.inkSecondary,
-                    maxLines = 1,
+                    maxLines = textLines(),
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -950,7 +953,7 @@ internal fun PlaceHistorySheet(
             }
             return@ModalBottomSheet
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SummaryChip(Icons.Outlined.Place, AppColors.green, "${loaded.visits.size}回")
             SummaryChip(Icons.Outlined.CalendarMonth, AppColors.teal, "${loaded.dayCount}日")
             SummaryChip(Icons.Outlined.History, AppColors.amber, "合計${activityDurationLabel(loaded.totalDurationMs)}")
@@ -1034,7 +1037,7 @@ private fun PlaceSettings(place: NamedPlace, droppedAnchors: Int, onUpdate: (Nam
                     "${formatCoordinates(anchor.latitude, anchor.longitude)} · ${anchor.radiusMeters.toInt()}m",
                     style = MaterialTheme.typography.bodySmall.tabular,
                     color = AppColors.inkSecondary,
-                    maxLines = 1,
+                    maxLines = textLines(),
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -1130,7 +1133,7 @@ private fun MergePlacesDialog(
                     ) {
                         IconBadge(Icons.Outlined.Place, AppColors.green, AppColors.greenContainer, size = 36.dp, iconSize = 18.dp)
                         Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                            Text(candidate.label, style = MaterialTheme.typography.bodyLarge, color = AppColors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(candidate.label, style = MaterialTheme.typography.bodyLarge, color = AppColors.ink, maxLines = textLines(), overflow = TextOverflow.Ellipsis)
                             Text(candidate.detail, style = MaterialTheme.typography.bodySmall.tabular, color = AppColors.inkSecondary)
                         }
                     }

@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
@@ -34,6 +35,13 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+
+/** Text this much larger than usual no longer fits rows laid out for one line. */
+internal const val LARGE_FONT_SCALE = 1.3f
+
+/** The lines a text may take: [lines] at the usual sizes, more when the text is large, so it wraps instead of being cut off. */
+@Composable
+internal fun textLines(lines: Int = 1): Int = if (LocalDensity.current.fontScale > LARGE_FONT_SCALE) lines * 4 else lines
 
 /** Circular tinted badge used for timeline kinds, settings and empty states. */
 @Composable

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -76,7 +77,7 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp),
         ) {
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCancel, modifier = Modifier.offset(x = (-12).dp)) {
                     Icon(Icons.Outlined.Close, "閉じる", tint = AppColors.onNight)
                 }
@@ -161,7 +162,7 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
                             Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.danger, modifier = Modifier.padding(top = 1.dp))
                         }
                     }
-                    Button(onClick = viewModel::submit, enabled = !state.isSubmitting, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                    Button(onClick = viewModel::submit, enabled = !state.isSubmitting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         if (state.isSubmitting) CircularProgressIndicator(color = AppColors.surface, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                         else Text(if (state.signUp) "アカウントを作成" else "ログイン")
                     }

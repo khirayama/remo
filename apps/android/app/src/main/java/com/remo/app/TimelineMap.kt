@@ -801,7 +801,7 @@ private fun ReplayStayPop(stay: StayCluster, label: StayPlaceLabel?) {
         Row(Modifier.padding(start = 12.dp, end = 18.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Outlined.Place, null, tint = AppColors.green, modifier = Modifier.size(20.dp))
             Column {
-                Text(label?.primary ?: "滞在", style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = 1)
+                Text(label?.primary ?: "滞在", style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = textLines())
                 Text(
                     "${formatTime(stay.startedAt)} – ${formatTime(stay.endedAt)} · ${elapsedStayLabel(stay.durationMs)}",
                     style = MaterialTheme.typography.bodySmall,

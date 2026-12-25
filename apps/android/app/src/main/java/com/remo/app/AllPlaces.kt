@@ -283,10 +283,11 @@ internal fun AllPlacesSheetContent(
             }
         }
         item(key = "summary") {
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth().onSizeChanged { summaryHeight = it.height }.heightIn(min = 46.dp).padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 when {
                     places == null || stays == null -> {
@@ -367,13 +368,13 @@ private fun AllTimePlaceRow(place: AllTimeStayPlace, resolvedLabel: StayPlaceLab
     ) {
         IconBadge(Icons.Outlined.Place, AppColors.green, AppColors.greenContainer)
         Column(Modifier.weight(1f)) {
-            Text(label?.primary ?: formatCoordinates(place.coordinate.latitude, place.coordinate.longitude), style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label?.primary ?: formatCoordinates(place.coordinate.latitude, place.coordinate.longitude), style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = textLines(), overflow = TextOverflow.Ellipsis)
             label?.address?.takeIf { it != label.primary }?.let { RowSubtitle(it) }
             Text(
                 "${place.visits.size}回 · ${place.dayCount}日 · 合計${activityDurationLabel(place.totalDurationMs)} · 最終 ${formatDate(dayKey(place.lastVisitedAt))}",
                 style = MaterialTheme.typography.labelMedium.tabular,
                 color = AppColors.inkTertiary,
-                maxLines = 2,
+                maxLines = textLines(2),
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
