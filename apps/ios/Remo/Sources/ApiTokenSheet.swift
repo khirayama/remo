@@ -130,7 +130,8 @@ struct ApiTokenSheet: View {
                     }
                 Button("発行", action: issue)
                     .buttonStyle(PrimaryButtonStyle())
-                    .frame(width: 88)
+                    .frame(minWidth: 88)
+                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(busy || tokens == nil)
             }
             Toggle(isOn: $canWrite) {
@@ -155,7 +156,7 @@ struct ApiTokenSheet: View {
                             Rectangle().fill(RemoStyle.outline).frame(height: 1)
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(token.displayName).font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.ink).lineLimit(1)
+                                    Text(token.displayName).font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.ink).textLines(1)
                                     Text(token.issuedAndExpiryText)
                                         .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkTertiary)
                                 }
@@ -207,7 +208,7 @@ struct ApiTokenSheet: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(example.name).font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.ink)
-                            Text(example.location).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkTertiary).lineLimit(1)
+                            Text(example.location).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkTertiary).textLines(1)
                             Spacer()
                             Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .medium)).foregroundStyle(RemoStyle.inkTertiary)
                         }

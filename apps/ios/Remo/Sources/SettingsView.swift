@@ -249,6 +249,7 @@ struct ExportRangeSheet: View {
     let count: (Date, Date) -> (locations: Int, photos: Int)
     let onExport: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editing: Field?
 
     enum Field: Identifiable { case start, end; var id: Self { self } }
@@ -278,7 +279,8 @@ struct ExportRangeSheet: View {
         .padding(.horizontal, 24)
         .padding(.top, 28)
         .padding(.bottom, 12)
-        .presentationDetents([.height(330)])
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.height(330)])
         .presentationCornerRadius(RemoRadius.extraLarge)
         .presentationBackground(RemoStyle.surface)
         .sheet(item: $editing) { field in

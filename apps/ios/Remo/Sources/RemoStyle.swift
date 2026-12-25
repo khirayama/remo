@@ -372,6 +372,8 @@ struct RemoDatePickerSheet: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
         }
+        // The calendar has a fixed size, and so does the sheet around it.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .background(RemoStyle.surface)
         .presentationDetents([.height(560)])
         .presentationCornerRadius(RemoRadius.extraLarge)
@@ -475,4 +477,21 @@ func formatCoordinates(_ log: LogEntry) -> String { formatCoordinates(latitude: 
 func formatCoordinates(latitude: Double?, longitude: Double?) -> String {
     guard hasUsableCoordinates(latitude, longitude), let latitude, let longitude else { return "位置情報なし" }
     return String(format: "%.5f, %.5f", latitude, longitude)
+}
+
+// MARK: - Large text
+
+extension View {
+    /// Keeps a text to `lines` lines at the usual sizes. At the accessibility
+    /// sizes it wraps instead of being cut off.
+    func textLines(_ lines: Int) -> some View { modifier(TextLines(lines: lines)) }
+}
+
+private struct TextLines: ViewModifier {
+    let lines: Int
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        content.lineLimit(dynamicTypeSize.isAccessibilitySize ? lines * 4 : lines)
+    }
 }

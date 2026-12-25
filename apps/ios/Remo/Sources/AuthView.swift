@@ -19,7 +19,7 @@ struct AuthView: View {
                     IconButton(systemName: "xmark", label: "閉じる", tint: RemoStyle.onNight, action: onClose).offset(x: -12)
                     Spacer()
                 }
-                .frame(height: 56)
+                .frame(minHeight: 56)
 
                 HStack(spacing: 8) {
                     Image("AppMark")

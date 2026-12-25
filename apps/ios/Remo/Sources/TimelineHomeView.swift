@@ -2,7 +2,7 @@ import CoreLocation
 import Photos
 import SwiftUI
 
-/// Collapsed sheet: handle + day header + summary chips.
+/// Collapsed sheet: handle + day header + summary chips. Large text makes it taller.
 private let sheetPeekContentHeight: CGFloat = 124
 /// Height of the controls stacked over the top of the map.
 private let mapTopInset: CGFloat = 112
@@ -75,6 +75,8 @@ struct TimelineHomeView: View {
     @State private var replayPhotoImage: (id: String, image: UIImage)?
     @State private var expanded = false
     @State private var dragOffset: CGFloat = 0
+    /// The measured height of what the collapsed sheet shows.
+    @State private var sheetHeaderHeight: CGFloat = 0
     @State private var photoSelection: PhotoSelection?
     @State private var pendingEdit: LogEntry?
     @State private var placesExpanded = false
@@ -111,7 +113,7 @@ struct TimelineHomeView: View {
             let safeTop = proxy.safeAreaInsets.top
             let safeBottom = proxy.safeAreaInsets.bottom
             let fullHeight = proxy.size.height + safeTop + safeBottom
-            let peekHeight = sheetPeekContentHeight + safeBottom
+            let peekHeight = max(sheetPeekContentHeight, sheetHeaderHeight) + safeBottom
             // Cap the open sheet so the focused stay or route stays visible above it.
             let maxHeight = max(peekHeight, fullHeight * 0.62)
             let restingHeight = expanded ? maxHeight : peekHeight
@@ -357,6 +359,8 @@ struct TimelineHomeView: View {
                 }
             }
         }
+        // The controls lie over the map, so they stop growing before they cover it.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     private func sheet(height: CGFloat, peekHeight: CGFloat, maxHeight: CGFloat, safeBottom: CGFloat) -> some View {
@@ -384,7 +388,15 @@ struct TimelineHomeView: View {
                     DaySummaryRow(summary: DaySummary(snapshot: snapshot, sleep: sleep), loaded: loaded)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            // Any larger, the header would leave no room for the list below it.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .background(RemoStyle.surface)
+            .background(GeometryReader { proxy in
+                Color.clear
+                    .onAppear { sheetHeaderHeight = proxy.size.height }
+                    .onChange(of: proxy.size.height) { _, height in sheetHeaderHeight = height }
+            })
             .gesture(drag)
 
             if mode == .all {
@@ -532,7 +544,7 @@ private struct ReplayStayPop: View {
         HStack(spacing: 10) {
             Image(systemName: "mappin.and.ellipse").foregroundStyle(RemoStyle.green)
             VStack(alignment: .leading, spacing: 1) {
-                Text(label?.primary ?? "滞在").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).lineLimit(1)
+                Text(label?.primary ?? "滞在").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
                 Text(stayTimeRange(stay)).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
             }
         }
@@ -581,7 +593,7 @@ private struct RecordingPill: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Circle().fill(recording ? RemoStyle.mint : RemoStyle.outlineStrong).frame(width: 8, height: 8)
-                Text(CaptureStatusText.pill(isRecording: recording, isOnline: online)).font(RemoFont.labelLarge).foregroundStyle(RemoStyle.ink)
+                Text(CaptureStatusText.pill(isRecording: recording, isOnline: online)).font(RemoFont.labelLarge).foregroundStyle(RemoStyle.ink).lineLimit(1).fixedSize()
             }
             .padding(.leading, 12)
             .padding(.trailing, 14)
@@ -606,7 +618,7 @@ private struct DayHeader: View {
             Button { showingPicker = true } label: {
                 HStack(spacing: 4) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(formatDayTitle(date)).font(RemoFont.title).foregroundStyle(RemoStyle.ink).lineLimit(1)
+                        Text(formatDayTitle(date)).font(RemoFont.title).foregroundStyle(RemoStyle.ink).textLines(1)
                         Text(formatDaySubtitle(date)).font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkSecondary)
                     }
                     Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(RemoStyle.inkSecondary).frame(width: 20, height: 20)
@@ -721,6 +733,8 @@ private struct WeekRow: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        // Seven days share the width of the phone.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 12)
         .task(id: recordsRevision) {
             let found = await Task.detached(priority: .userInitiated) { LogDatabase.shared.recordedDays(from: days[0], to: end) }.value
@@ -760,6 +774,7 @@ private struct DaySummaryRow: View {
                 ViewThatFits(in: .horizontal) {
                     chips(compact: false)
                     chips(compact: true)
+                    ScrollView(.horizontal, showsIndicators: false) { chips(compact: false) }
                 }
             }
             Spacer(minLength: 0)
@@ -780,6 +795,18 @@ private struct DaySummaryRow: View {
     }
 }
 
+/// Chips side by side, or below each other when large text leaves no room.
+private struct ChipRow<Chips: View>: View {
+    @ViewBuilder let chips: Chips
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { chips }
+            VStack(alignment: .leading, spacing: 8) { chips }
+        }
+    }
+}
+
 private struct SummaryChip: View {
     let systemName: String
     let tint: Color
@@ -791,7 +818,7 @@ private struct SummaryChip: View {
     var body: some View {
         HStack(spacing: 6) {
             RemoGlyph(name: systemName, size: 16).foregroundStyle(tint)
-            Text(text).font(RemoFont.labelLarge.monospacedDigit()).foregroundStyle(RemoStyle.ink).lineLimit(1).minimumScaleFactor(0.8)
+            Text(text).font(RemoFont.labelLarge.monospacedDigit()).foregroundStyle(RemoStyle.ink).textLines(1).minimumScaleFactor(0.8)
         }
         .padding(.horizontal, compact ? 7 : 10)
         .frame(minHeight: 32)
@@ -996,9 +1023,7 @@ private struct TimelineSheetList: View {
 
 // Row geometry shared by every timeline entry so the rail stays continuous:
 // 44pt time column, 8pt gap, 32pt badge column (rail at its center), 8pt gap.
-private let timeColumnWidth: CGFloat = 44
 private let rowHorizontalPadding: CGFloat = 12
-private let railX: CGFloat = rowHorizontalPadding + timeColumnWidth + 8 + 16
 private let rowCenterY: CGFloat = 24
 
 private struct TimelineRowFrame<Badge: View, Content: View>: View {
@@ -1008,15 +1033,21 @@ private struct TimelineRowFrame<Badge: View, Content: View>: View {
     let isLast: Bool
     @ViewBuilder let badge: Badge
     @ViewBuilder let content: Content
+    /// A time is about 33pt wide at the usual size and grows with the text,
+    /// up to the size where it would leave no room for the record.
+    @ScaledMetric(relativeTo: .caption) private var timeWidth: CGFloat = 36
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
+        let timeColumnWidth = min(max(44, timeWidth), 84)
+        let railX = rowHorizontalPadding + timeColumnWidth + 8 + 16
+        return HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .trailing, spacing: 0) {
                 Text(formatTime(startedAt)).font(RemoFont.labelMedium.monospacedDigit()).foregroundStyle(RemoStyle.ink).lineLimit(1)
                 if let endedAt {
                     Text(formatTime(endedAt)).font(RemoFont.labelSmall.monospacedDigit()).foregroundStyle(RemoStyle.inkTertiary).lineLimit(1)
                 }
             }
+            .minimumScaleFactor(0.5)
             .frame(width: timeColumnWidth, alignment: .trailing)
             .padding(.top, 16)
             badge.padding(.top, 8).padding(.horizontal, 8)
@@ -1065,10 +1096,13 @@ private struct CardPressStyle: ButtonStyle {
 private struct RowTitle: View {
     let title: String
     let trailing: String?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(title).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        // Beside large text the title would be left a character wide.
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            Text(title).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1).frame(maxWidth: .infinity, alignment: .leading)
             if let trailing { Text(trailing).font(RemoFont.labelMedium.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary) }
         }
     }
@@ -1077,7 +1111,7 @@ private struct RowTitle: View {
 private struct RowSubtitle: View {
     let text: String
     var body: some View {
-        Text(text).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).lineLimit(1).padding(.top, 2)
+        Text(text).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).textLines(1).padding(.top, 2)
     }
 }
 
@@ -1170,9 +1204,9 @@ private struct OutlierSection: View {
             HStack(spacing: 12) {
                 IconBadge(systemName: "location.slash", tint: RemoStyle.amber, container: RemoStyle.amberContainer)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("飛んだ測位 \(candidates.count)か所").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).lineLimit(1)
+                    Text("飛んだ測位 \(candidates.count)か所").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
                     Text("遠くへ飛んで戻る測位です。除外すると移動の線がなめらかになります。")
-                        .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).lineLimit(2)
+                        .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).textLines(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button("除外する") {
@@ -1210,7 +1244,7 @@ private struct CorrectionsSection: View {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(correction.kind.label).font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.ink).lineLimit(1)
+                            Text(correction.kind.label).font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.ink).textLines(1)
                             if correction.source == .mcp {
                                 Text("AI")
                                     .font(RemoFont.labelSmall)
@@ -1223,7 +1257,7 @@ private struct CorrectionsSection: View {
                         Text("\(formatTime(correction.startedAt))–\(formatTime(correction.endedAt))")
                             .font(RemoFont.bodySmall.monospacedDigit())
                             .foregroundStyle(RemoStyle.inkSecondary)
-                            .lineLimit(1)
+                            .textLines(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Button("取り消す") { onRemove(correction) }
@@ -1245,8 +1279,8 @@ private struct SleepLine: View {
     var body: some View {
         HStack(spacing: 0) {
             Image(systemName: "moon").font(.system(size: 13, weight: .medium)).foregroundStyle(RemoStyle.indigo).frame(width: 16, height: 16)
-            Text("睡眠 \(activityDurationLabel(session.duration))").font(RemoFont.labelLarge.monospacedDigit()).foregroundStyle(RemoStyle.ink).lineLimit(1).padding(.leading, 6)
-            Text("\(formatTime(session.startedAt))–\(formatTime(session.endedAt))").font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary).lineLimit(1).padding(.leading, 8)
+            Text("睡眠 \(activityDurationLabel(session.duration))").font(RemoFont.labelLarge.monospacedDigit()).foregroundStyle(RemoStyle.ink).textLines(1).padding(.leading, 6)
+            Text("\(formatTime(session.startedAt))–\(formatTime(session.endedAt))").font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary).textLines(1).padding(.leading, 8)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -1430,12 +1464,12 @@ private struct StayPlaceRow: View {
             IconBadge(systemName: RemoGlyphName.place, tint: RemoStyle.green, container: RemoStyle.greenContainer)
             VStack(alignment: .leading, spacing: 0) {
                 Text(label?.primary ?? formatCoordinates(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude))
-                    .font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).lineLimit(1)
+                    .font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
                 if let address = label?.address, address != label?.primary { RowSubtitle(text: address) }
                 Text("\(place.visitCount)回 · 合計\(activityDurationLabel(place.totalDuration)) · \(place.visits.sorted { $0.startedAt < $1.startedAt }.map { formatTime($0.startedAt) }.joined(separator: " / "))")
                     .font(RemoFont.labelMedium.monospacedDigit())
                     .foregroundStyle(RemoStyle.inkTertiary)
-                    .lineLimit(2)
+                    .textLines(2)
                     .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1500,9 +1534,9 @@ private struct PlaceHistorySheet: View {
             SheetHandle()
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(named?.name ?? "訪問履歴").font(RemoFont.headline).foregroundStyle(RemoStyle.ink).lineLimit(1)
+                    Text(named?.name ?? "訪問履歴").font(RemoFont.headline).foregroundStyle(RemoStyle.ink).textLines(1)
                     Text("\(detail) · \(named == nil ? "100m以内の滞在" : "この場所の滞在")")
-                        .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).lineLimit(1)
+                        .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).textLines(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 IconButton(systemName: "pencil", label: named != nil ? "場所の名前を変更" : "場所に名前を付ける") {
@@ -1551,7 +1585,7 @@ private struct PlaceHistorySheet: View {
                     placeControls(named)
                     if merging { mergeCandidates(named) }
                 }
-                HStack(spacing: 8) {
+                ChipRow {
                     SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: "\(history.visits.count)回")
                     SummaryChip(systemName: "calendar", tint: RemoStyle.teal, text: "\(history.dayCount)日")
                     SummaryChip(systemName: "clock.arrow.circlepath", tint: RemoStyle.amber, text: "合計\(activityDurationLabel(history.totalDuration))")
@@ -1618,7 +1652,7 @@ private struct PlaceHistorySheet: View {
                     HStack(spacing: 8) {
                         Image(systemName: "mappin.and.ellipse").font(.system(size: 12)).foregroundStyle(RemoStyle.inkTertiary)
                         Text("\(formatCoordinates(latitude: anchor.latitude, longitude: anchor.longitude)) · \(Int(anchor.radiusMeters))m")
-                            .font(RemoFont.labelMedium.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary).lineLimit(1)
+                            .font(RemoFont.labelMedium.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary).textLines(1)
                         Spacer(minLength: 0)
                         Button("外す") { removeAnchor(at: index, named) }
                             .buttonStyle(TextActionStyle())
@@ -1656,9 +1690,9 @@ private struct PlaceHistorySheet: View {
                 Button { merge(candidate, into: named) } label: {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(candidate.title).font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.ink).lineLimit(1)
+                            Text(candidate.title).font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.ink).textLines(1)
                             Text("\(formatDistance(candidate.distanceMeters)) · \(candidate.place == nil ? "滞在のまとまり" : "名前付きの場所")")
-                                .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).lineLimit(1)
+                                .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).textLines(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         Image(systemName: "plus.circle").font(.system(size: 18)).foregroundStyle(RemoStyle.green)
@@ -1758,6 +1792,8 @@ private struct ModeToggle: View {
                 Button { mode = value } label: {
                     Text(label)
                         .font(RemoFont.labelLarge)
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(mode == value ? RemoStyle.onGreenContainer : RemoStyle.inkSecondary)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 30)
@@ -1778,31 +1814,46 @@ private struct AllPlacesHeader: View {
     @Binding var period: PlacePeriod
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text("滞在した場所").font(RemoFont.title).foregroundStyle(RemoStyle.ink).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 0) {
-                ForEach(PlacePeriod.allCases) { value in
-                    Button { period = value } label: {
-                        Text(value.label)
-                            .font(RemoFont.labelMedium)
-                            .foregroundStyle(period == value ? RemoStyle.onGreenContainer : RemoStyle.inkSecondary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 28)
-                            .background(period == value ? RemoStyle.greenContainer : .clear, in: Capsule())
-                            .contentShape(TapArea())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(period == value ? .isSelected : [])
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                title
+                Spacer(minLength: 0)
+                periods
             }
-            .padding(2)
-            .background(RemoStyle.surfaceMuted, in: Capsule())
+            VStack(alignment: .leading, spacing: 8) {
+                title
+                periods
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 20)
         .padding(.trailing, 16)
         .frame(minHeight: 56)
+    }
+
+    private var title: some View {
+        Text("滞在した場所").font(RemoFont.title).foregroundStyle(RemoStyle.ink).textLines(1)
+    }
+
+    private var periods: some View {
+        HStack(spacing: 0) {
+            ForEach(PlacePeriod.allCases) { value in
+                Button { period = value } label: {
+                    Text(value.label)
+                        .font(RemoFont.labelMedium)
+                        .foregroundStyle(period == value ? RemoStyle.onGreenContainer : RemoStyle.inkSecondary)
+                        .textLines(1)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 28)
+                        .background(period == value ? RemoStyle.greenContainer : .clear, in: Capsule())
+                        .contentShape(TapArea())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(period == value ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(RemoStyle.surfaceMuted, in: Capsule())
     }
 }
 
@@ -1817,9 +1868,11 @@ private struct AllPlacesSummaryRow: View {
                 if places.isEmpty {
                     Text("この期間の滞在はありません").font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkTertiary)
                 } else {
-                    SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: "\(places.count)か所")
-                    SummaryChip(systemName: "calendar", tint: RemoStyle.teal, text: "\(Set(stays.map { stayDayKey($0.startedAt) }).count)日")
-                    SummaryChip(systemName: "clock.arrow.circlepath", tint: RemoStyle.amber, text: "滞在 \(stays.count)回")
+                    ChipRow {
+                        SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: "\(places.count)か所")
+                        SummaryChip(systemName: "calendar", tint: RemoStyle.teal, text: "\(Set(stays.map { stayDayKey($0.startedAt) }).count)日")
+                        SummaryChip(systemName: "clock.arrow.circlepath", tint: RemoStyle.amber, text: "滞在 \(stays.count)回")
+                    }
                 }
             } else {
                 ProgressView().tint(RemoStyle.green)
@@ -1892,12 +1945,12 @@ private struct AllTimePlaceRow: View {
             IconBadge(systemName: RemoGlyphName.place, tint: RemoStyle.green, container: RemoStyle.greenContainer)
             VStack(alignment: .leading, spacing: 0) {
                 Text(label?.primary ?? formatCoordinates(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude))
-                    .font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).lineLimit(1)
+                    .font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
                 if let address = label?.address, address != label?.primary { RowSubtitle(text: address) }
                 Text("\(place.visits.count)回 · \(place.dayCount)日 · 合計\(activityDurationLabel(place.totalDuration)) · 最終 \(formatDate(place.lastVisitedAt))")
                     .font(RemoFont.labelMedium.monospacedDigit())
                     .foregroundStyle(RemoStyle.inkTertiary)
-                    .lineLimit(2)
+                    .textLines(2)
                     .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
