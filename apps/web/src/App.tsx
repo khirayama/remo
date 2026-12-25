@@ -12,6 +12,7 @@ import { buildSheetItems, coverEntry, daySummary, sleepStartedBefore } from "./t
 import { readPhotoMetadata } from "./photo-metadata";
 import { deleteAllPhotoPreviews, deletePhotoPreview, listLocalPhotoPreviewIds, loadPhotoPreview, makePhotoThumbnail, migratePhotoPreviews, savePhotoPreview } from "./photo-storage";
 import { loadRemotePhotoPreview, loadRemotePhotoPreviews, uploadPhotoPreview } from "./photo-api";
+import { blockSync, holdSync } from "./sync-lock";
 import { buildTimelineSnapshot, DEFAULT_PLACE_RADIUS_METERS, distanceMeters, findOutlierCandidates, matchPlace, MAX_PLACE_ANCHORS, OutlierCandidate, placeAnchors, TimelineCorrectionKind, PHOTO_LOCATION_SUGGESTION_WINDOW_MS, PhotoCluster, StayCluster, StayPlace, StayVisit, StayVisitHistory, STAY_PLACE_RADIUS_METERS, isEstimatedPhotoLocation, TimelineActivity, TimelineRenderSnapshot, UNTRACKED_GAP_MS, isMostlyUntracked, stayCircleRadiusMeters, suggestPhotoLocation } from "./timeline-map";
 import { allStays, AllTimeStayPlace, buildAllTimeStayPlaces, detectDayStays, historyOf, parseStayIndexCache, refreshStayIndex, StayIndexCache, StaySummary, stayVisitHistoryFromStays } from "./stay-index";
 import { deleteStayIndexCache, loadStayIndexCache, saveStayIndexCache } from "./stay-index-storage";
@@ -1795,7 +1796,11 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     let channel: BroadcastChannel;
     try { channel = new BroadcastChannel(`remo-timeline:${storageId}`); } catch { return; }
     channelRef.current = channel;
-    channel.onmessage = () => setRevision((value) => value + 1);
+    channel.onmessage = ({ data }) => {
+      // Another tab is about to empty the records or sign out.
+      if (data === "stop-sync") runningSyncRef.current?.controller.abort();
+      else setRevision((value) => value + 1);
+    };
     return () => { channel.close(); channelRef.current = undefined; };
   }, [storageId]);
 
@@ -1998,7 +2003,9 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     let finish = () => {};
     runningSyncRef.current = { controller, done: new Promise((resolve) => { finish = resolve; }) };
     setSyncState("バックアップ中…");
+    let releaseLock = () => {};
     try {
+      releaseLock = await holdSync(storageId, controller.signal);
       const lastPull = lastPullAtRef.current;
       const pull = force
         || lastPull?.accountId !== accountId
@@ -2072,8 +2079,9 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
         sessionEnded();
         return;
       }
-      setSyncState(SYNC_STATUS_TEXT.offline);
+      setSyncState(controller.signal.aborted ? "バックアップ待ち" : SYNC_STATUS_TEXT.offline);
     } finally {
+      releaseLock();
       runningSyncRef.current = undefined;
       finish();
       // Run again for a change that arrived while this pass was uploading.
@@ -2087,16 +2095,22 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
   }, [accountId, ownership, recordsChanged, sessionEnded, storageId]);
 
   /**
-   * Runs [work] with no backup going on. A record still being uploaded would
-   * otherwise reach the cloud after it was emptied and come back from there.
+   * Runs [work] with no backup going on in any tab. A record still being
+   * uploaded would otherwise reach the cloud after it was emptied and come
+   * back from there.
    */
   async function withSyncPaused(work: () => Promise<void>) {
     syncPausedRef.current = true;
+    let releaseLock = () => {};
     try {
       runningSyncRef.current?.controller.abort();
       await runningSyncRef.current?.done;
+      const blocked = blockSync(storageId);
+      try { channelRef.current?.postMessage("stop-sync"); } catch { /* the other tabs finish their pass */ }
+      releaseLock = await blocked;
       await work();
     } finally {
+      releaseLock();
       syncPausedRef.current = false;
       syncAgainRef.current = false;
     }
