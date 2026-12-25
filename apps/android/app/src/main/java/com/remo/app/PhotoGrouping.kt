@@ -144,6 +144,17 @@ internal fun nextArchivedPhotos(
     return result.values.toList()
 }
 
+/**
+ * With access to selected photos only, a photo that is not visible anymore may
+ * still be in the library. It keeps its place in its record, which would
+ * otherwise be counted again from the photos still selected.
+ */
+internal fun unseenPhotos(missing: Collection<GroupablePhoto>, archived: Collection<ArchivedPhoto>, fullAccess: Boolean): List<GroupablePhoto> {
+    if (fullAccess) return emptyList()
+    val archivedIds = archived.mapTo(HashSet()) { it.assetId }
+    return missing.filter { it.id !in archivedIds }
+}
+
 /** Points archived rows at the record the grouping put them in, in case a regrouped session moved them. */
 internal fun reassignArchivedPhotos(archived: Collection<ArchivedPhoto>, groups: Collection<PhotoGroupAssignment>): List<ArchivedPhoto> {
     val eventByAsset = HashMap<Long, String>()

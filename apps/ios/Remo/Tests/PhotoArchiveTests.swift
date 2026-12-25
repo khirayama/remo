@@ -76,6 +76,18 @@ final class PhotoArchiveTests: XCTestCase {
         XCTAssertTrue(update.restored.isEmpty)
     }
 
+    func testAPhotoLeftOutOfTheSelectionStillCountsInItsRecord() {
+        let previous = ["selected": indexed(), "unselected": indexed(), "archived": indexed()]
+        let unseen = unseenPhotos(previous: previous, libraryIDs: ["selected"], archived: ["archived": archived(id: "archived")], fullAccess: false)
+        XCTAssertEqual(unseen.map(\.id), ["unselected"])
+        let selected = GroupablePhoto(id: "selected", takenAt: start.addingTimeInterval(60), mediaType: .photo, coordinate: home, previousEventID: record)
+        let groups = groupLibraryPhotos([selected] + unseen)
+        XCTAssertEqual(groups.map(\.eventID), [record])
+        XCTAssertEqual(groups.first?.count, 2)
+        // The whole library is visible: what is missing was deleted.
+        XCTAssertTrue(unseenPhotos(previous: previous, libraryIDs: ["selected"], archived: [:], fullAccess: true).isEmpty)
+    }
+
     func testARestoredAssetWinsOverItsArchivedRow() {
         let update = updateArchivedPhotos(previous: [:], libraryIDs: ["deleted"], archived: ["deleted": archived()], trustDeletions: true)
         XCTAssertTrue(update.archived.isEmpty)

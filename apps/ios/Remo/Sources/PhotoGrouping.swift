@@ -59,6 +59,17 @@ func updateArchivedPhotos(previous: [String: IndexedPhoto], libraryIDs: Set<Stri
     return PhotoArchiveUpdate(archived: kept, restored: restored, added: added)
 }
 
+/// With access to selected photos only, a photo that is not visible anymore may
+/// still be in the library. It keeps its place in its record, which would
+/// otherwise be counted again from the photos still selected.
+func unseenPhotos(previous: [String: IndexedPhoto], libraryIDs: Set<String>, archived: [String: ArchivedPhoto], fullAccess: Bool) -> [GroupablePhoto] {
+    guard !fullAccess else { return [] }
+    return previous.compactMap { id, photo in
+        guard !libraryIDs.contains(id), archived[id] == nil, let takenAt = photo.takenAt else { return nil }
+        return GroupablePhoto(id: id, takenAt: takenAt, mediaType: photo.mediaType ?? .photo, coordinate: photo.coordinate, previousEventID: photo.eventID)
+    }
+}
+
 struct PhotoGroupAssignment {
     let eventID: String
     let photoIDs: [String]

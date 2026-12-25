@@ -188,4 +188,16 @@ class PhotoGroupingTest {
         assertEquals(current, withLibrary.single().eventId)
         assertEquals(2, withLibrary.single().count)
     }
+
+    @Test fun aPhotoLeftOutOfTheSelectionStillCountsInItsRecord() {
+        val missing = listOf(photo(2, at("2026-09-01T00:01:00Z"), previous = "record"), photo(3, at("2026-09-01T00:02:00Z"), previous = "record"))
+        val archived = listOf(ArchivedPhoto(3, "record", at("2026-09-01T00:02:00Z"), home, MediaType.PHOTO, "digest"))
+        val unseen = unseenPhotos(missing, archived, fullAccess = false)
+        assertEquals(listOf(2L), unseen.map(GroupablePhoto::id))
+        val group = groupLibraryPhotos(listOf(photo(1, at("2026-09-01T00:00:00Z"), previous = "record")) + unseen).single()
+        assertEquals("record", group.eventId)
+        assertEquals(2, group.count)
+        // The whole library is visible: what is missing was deleted.
+        assertEquals(emptyList<GroupablePhoto>(), unseenPhotos(missing, archived, fullAccess = true))
+    }
 }

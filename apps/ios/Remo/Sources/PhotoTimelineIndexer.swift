@@ -143,6 +143,7 @@ final class PhotoTimelineIndexer: ObservableObject {
             let photo = groupable(asset, previousEventID: previous[id]?.eventID ?? archive.restored[id], previousTakenAt: previous[id]?.takenAt)
             if isImportablePhoto(takenAt: photo.takenAt, cutoff: cutoff) { photos.append(photo) }
         }
+        photos += unseenPhotos(previous: previous, libraryIDs: libraryIDs, archived: archive.archived, fullAccess: fullAccess)
         // Archived photos group exactly like library photos, so their record
         // keeps the same id, start time, location and count.
         let archived = archive.archived.values.map { photo in

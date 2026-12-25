@@ -101,7 +101,13 @@ object PhotoBackup {
         var unavailable = false
         var full = false
         fun remaining() = if (full) Outcome.STORAGE_LIMIT else Outcome.PENDING
-        for (photo in PhotoLibrary.queryAll(context)) {
+        val visible = PhotoLibrary.queryAll(context)
+        // A photo assigned to a record but not visible now (access to selected
+        // photos only) still belongs to it; a manifest without its preview
+        // would remove that preview, so the record waits.
+        val visibleIds = visible.mapTo(HashSet()) { it.id }
+        index.load().second.forEach { (id, row) -> if (id !in visibleIds) row.eventId?.let { digests[it] = null } }
+        for (photo in visible) {
             if (uploaded >= 200) return@withContext remaining()
             val eventId = PhotoLibrary.eventIdFor(context, photo) ?: continue
             if (eventId !in active) continue

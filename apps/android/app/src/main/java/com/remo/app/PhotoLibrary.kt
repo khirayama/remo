@@ -226,11 +226,14 @@ object PhotoLibrary {
                 deletionsTrusted = deletionsTrusted,
             )
             groupable += archivedGroupablePhotos(archived)
+            val unseen = unseenPhotos(missing, archived, hasFullLibraryAccess(context))
+            groupable += unseen
             val groups = groupLibraryPhotos(groupable, existingEventIds, legacyEventId = if (sessionGrouping) null else { photo ->
                 legacyPhotoEventId(photo.takenAt, photo.coordinate, photo.mediaType)
             })
             val archivedNext = reassignArchivedPhotos(archived, groups)
             val assigned = scanned.toMutableMap()
+            unseen.forEach { photo -> cache.second[photo.id]?.let { assigned[photo.id] = it } }
             groups.forEach { group -> group.photoIds.forEach { id -> assigned[id]?.let { assigned[id] = it.copy(eventId = group.eventId) } } }
             // Only complete aggregates are returned: partial counts could otherwise
             // overwrite an existing group when a scan is cancelled or interrupted.
