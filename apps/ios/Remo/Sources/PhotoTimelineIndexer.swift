@@ -43,9 +43,6 @@ func isImportablePhoto(takenAt: Date, cutoff: Date?) -> Bool {
 @MainActor
 final class PhotoTimelineIndexer: ObservableObject {
     @Published private(set) var isIndexing = false
-    @Published private(set) var progress = 0
-    @Published private(set) var total = 0
-    @Published private(set) var status = "写真の読み込みはまだ実行されていません"
 
     private let index: PhotoIndexDatabase
     /// PHAsset local identifier to its timeline record, from the last scan.
@@ -77,69 +74,86 @@ final class PhotoTimelineIndexer: ObservableObject {
     }
 
     /// Scans the library into photo records. `existingEventIDs` are the photo
-    /// records already on this device.
+    /// records already on this device. A large library takes a while to read,
+    /// so all of it happens away from the main thread.
     func indexAll(existingEventIDs: Set<String> = []) async -> PhotoImportResult {
         let authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard authorization == .authorized || authorization == .limited else { return PhotoImportResult(entries: []) }
-        let options = PHFetchOptions()
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        let assets = [PHAssetMediaType.image, .video].flatMap { mediaType in
-            let fetched = PHAsset.fetchAssets(with: mediaType, options: options)
-            return (0..<fetched.count).map { fetched.object(at: $0) }
-        }
-        isIndexing = true; progress = 0; total = assets.count
-        status = assets.isEmpty ? "写真・動画がありません" : "写真・動画をタイムラインに追加中…"
+        isIndexing = true
         defer { isIndexing = false }
+        let deletions = Self.deletionGeneration
+        let scan = await Self.scan(
+            index: index,
+            fullAccess: authorization == .authorized,
+            cutoff: Self.photoCutoff(),
+            existingEventIDs: existingEventIDs,
+            deferredStale: Self.deferredStale,
+        )
+        // Everything can be deleted while the scan runs: nothing it found is kept.
+        guard let scan, deletions == Self.deletionGeneration else { return PhotoImportResult(entries: []) }
+        await Self.save(scan, in: index)
+        guard deletions == Self.deletionGeneration else {
+            index.clear()
+            return PhotoImportResult(entries: [])
+        }
+        Self.deferredStale = scan.deferredStale
+        if scan.assignmentsChanged { Self.generation += 1 }
+        Self.assignments = scan.assigned
+        return scan.result
+    }
 
+    /// What a scan found, before any of it is stored.
+    private struct Scan {
+        let result: PhotoImportResult
+        let assigned: [String: String]
+        let assignmentsChanged: Bool
+        /// The photos `assigned` covers.
+        let photos: [GroupablePhoto]
+        let shrunkRecords: Set<String>
+        let archive: PhotoArchiveUpdate
+        let deferredStale: Set<String>
+    }
+
+    private nonisolated static func scan(index: PhotoIndexDatabase, fullAccess: Bool, cutoff: Date?, existingEventIDs: Set<String>, deferredStale: Set<String>) async -> Scan? {
+        let assets = PhotoLibraryStore.fetchAssets()
         let previous = index.assignedPhotos()
         let previousAssignments = previous.mapValues { $0.eventID }
         let sessionGrouping = index.sessionGrouping
         let libraryIDs = Set(assets.map(\.localIdentifier))
+        // Only a full, non-empty library view shows every photo.
+        let complete = fullAccess && !assets.isEmpty
 
         // A photo deleted from the library keeps its record (and cloud
         // preview) when its preview was already uploaded. This is decided
-        // before grouping so the record is not stale in this same scan. Only a
-        // full, non-empty library view is trusted to show real deletions.
+        // before grouping so the record is not stale in this same scan.
         let archive = updateArchivedPhotos(
             previous: previous,
             libraryIDs: libraryIDs,
             archived: index.archivedPhotos(),
-            trustDeletions: authorization == .authorized && !assets.isEmpty && sessionGrouping,
+            trustDeletions: complete && sessionGrouping,
         )
-        if !archive.restored.isEmpty { index.removeArchived(assetIDs: Array(archive.restored.keys)) }
-        index.archive(archive.added)
 
-        let cutoff = Self.photoCutoff()
-        let generation = Self.deletionGeneration
         var photos: [GroupablePhoto] = []
         photos.reserveCapacity(assets.count + archive.archived.count)
         for asset in assets {
-            if Task.isCancelled || generation != Self.deletionGeneration { return PhotoImportResult(entries: []) }
+            if Task.isCancelled { return nil }
             let id = asset.localIdentifier
             // An asset restored from Recently Deleted keeps the record it had
             // while it was archived.
-            let photo = Self.groupable(asset, previousEventID: previous[id]?.eventID ?? archive.restored[id], previousTakenAt: previous[id]?.takenAt)
+            let photo = groupable(asset, previousEventID: previous[id]?.eventID ?? archive.restored[id], previousTakenAt: previous[id]?.takenAt)
             if isImportablePhoto(takenAt: photo.takenAt, cutoff: cutoff) { photos.append(photo) }
-            progress += 1
-            if progress.isMultiple(of: 500) {
-                status = "写真をタイムラインに追加中… (\(progress))/\(total)"
-                await Task.yield()
-            }
         }
-        // The scan yields while it reads the library; a deletion can run then.
-        guard generation == Self.deletionGeneration else { return PhotoImportResult(entries: []) }
-        let importedCount = photos.count
         // Archived photos group exactly like library photos, so their record
         // keeps the same id, start time, location and count.
-        for photo in archive.archived.values {
-            photos.append(GroupablePhoto(id: photo.id, takenAt: photo.takenAt, mediaType: photo.mediaType, coordinate: photo.coordinate, previousEventID: photo.eventID))
+        let archived = archive.archived.values.map { photo in
+            GroupablePhoto(id: photo.id, takenAt: photo.takenAt, mediaType: photo.mediaType, coordinate: photo.coordinate, previousEventID: photo.eventID)
         }
 
-        let groups = groupLibraryPhotos(photos, existingEventIDs: existingEventIDs, legacyEventID: sessionGrouping ? nil : { photo in
+        let groups = groupLibraryPhotos(photos + archived, existingEventIDs: existingEventIDs, legacyEventID: sessionGrouping ? nil : { photo in
             legacyPhotoEventID(takenAt: photo.takenAt, coordinate: photo.coordinate, mediaType: photo.mediaType)
         })
         var assigned: [String: String] = [:]
-        for group in groups { for id in group.photoIDs where libraryIDs.contains(id) { assigned[id] = group.eventID } }
+        for group in groups { for id in group.photoIDs where archive.archived[id] == nil { assigned[id] = group.eventID } }
         let now = Date()
         let entries = groups.map { group in
             LogEntry(id: group.eventID, startedAt: group.startedAt, latitude: group.latitude, longitude: group.longitude, originalLatitude: group.latitude, originalLongitude: group.longitude, locationSource: hasUsableCoordinates(group.latitude, group.longitude) ? .exif : nil, mediaType: group.mediaType, photoCount: group.count, source: .photo, updatedAt: now)
@@ -147,35 +161,38 @@ final class PhotoTimelineIndexer: ObservableObject {
 
         // Records this device created for photos that are no longer in any
         // group (deleted photos, regrouped sessions, migrated day records).
-        // Only full library access shows every photo.
         let current = Set(groups.map(\.eventID))
-        let legacy = sessionGrouping ? Set<String>() : Set(photos.map { legacyPhotoEventID(takenAt: $0.takenAt, coordinate: $0.coordinate, mediaType: $0.mediaType) })
-        let stale = authorization == .authorized && !assets.isEmpty ? Set(previousAssignments.values).union(legacy).subtracting(current) : []
+        let legacy = sessionGrouping ? Set<String>() : Set((photos + archived).map { legacyPhotoEventID(takenAt: $0.takenAt, coordinate: $0.coordinate, mediaType: $0.mediaType) })
+        let stale = complete ? Set(previousAssignments.values).union(legacy).subtracting(current) : []
         let deletion = stalePhotoDeletions(
             candidates: stale,
             current: current,
             previousRecords: Set(previousAssignments.values).count,
-            deferred: Self.deferredStale,
+            deferred: deferredStale,
         )
-        Self.deferredStale = deletion.deferred
-
-        // Records that lost a photo since the last scan. As with stale records,
-        // only full library access shows every photo.
-        let shrunk = authorization == .authorized && !assets.isEmpty
-            ? Set(previousAssignments.filter { assigned[$0.key] != $0.value }.values)
-            : []
-        if assigned != previousAssignments || !sessionGrouping || !index.hasAssetMetadata {
-            index.replaceAssignments(assigned, photos: photos.filter { libraryIDs.contains($0.id) }, changedEvents: shrunk)
-            Self.generation += 1
-        }
-        Self.assignments = assigned
-        status = "\(importedCount)件（写真と動画）をタイムラインに追加しました"
         var inherited: [String: String] = [:]
         for group in groups { if let origin = group.inheritsFrom { inherited[group.eventID] = origin } }
-        return PhotoImportResult(entries: entries, staleEventIDs: deletion.delete, inheritedCorrections: inherited)
+        return Scan(
+            result: PhotoImportResult(entries: entries, staleEventIDs: deletion.delete, inheritedCorrections: inherited),
+            assigned: assigned,
+            assignmentsChanged: assigned != previousAssignments || !sessionGrouping || !index.hasAssetMetadata,
+            photos: photos,
+            // Records that lost a photo since the last scan.
+            shrunkRecords: complete ? Set(previousAssignments.filter { assigned[$0.key] != $0.value }.values) : [],
+            archive: archive,
+            deferredStale: deletion.deferred,
+        )
     }
 
-    private static func groupable(_ asset: PHAsset, previousEventID: String?, previousTakenAt: Date?) -> GroupablePhoto {
+    private nonisolated static func save(_ scan: Scan, in index: PhotoIndexDatabase) async {
+        index.removeArchived(assetIDs: Array(scan.archive.restored.keys))
+        index.archive(scan.archive.added)
+        if scan.assignmentsChanged {
+            index.replaceAssignments(scan.assigned, photos: scan.photos, changedEvents: scan.shrunkRecords)
+        }
+    }
+
+    private nonisolated static func groupable(_ asset: PHAsset, previousEventID: String?, previousTakenAt: Date?) -> GroupablePhoto {
         let date = takenAt(creationDate: asset.creationDate, modificationDate: asset.modificationDate, firstSeen: previousTakenAt)
         let coordinate = asset.location.map { ($0.coordinate.latitude, $0.coordinate.longitude) }.flatMap { hasUsableCoordinates($0.0, $0.1) ? $0 : nil }
         return GroupablePhoto(id: asset.localIdentifier, takenAt: date, mediaType: asset.mediaType == .video ? .video : .photo, coordinate: coordinate, previousEventID: previousEventID)
@@ -184,7 +201,7 @@ final class PhotoTimelineIndexer: ObservableObject {
     /// The time a photo is recorded at. An asset without a date keeps the one
     /// the index stored when it was first seen: a fresh scan time every time
     /// would rewrite the record and upload it again on every scan.
-    static func takenAt(creationDate: Date?, modificationDate: Date?, firstSeen: Date?, now: Date = Date()) -> Date {
+    nonisolated static func takenAt(creationDate: Date?, modificationDate: Date?, firstSeen: Date?, now: Date = Date()) -> Date {
         creationDate ?? modificationDate ?? firstSeen ?? now
     }
 

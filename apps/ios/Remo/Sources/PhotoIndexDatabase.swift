@@ -145,7 +145,7 @@ final class PhotoIndexDatabase: @unchecked Sendable {
     /// kind are kept for archiving later.
     ///
     /// Only rows whose assignment actually changed are written: a scan that
-    /// finds a small change does not rewrite the whole library on the main thread.
+    /// finds a small change does not rewrite the whole library.
     func replaceAssignments(_ assignments: [String: String], photos: [GroupablePhoto], changedEvents: Set<String> = []) {
         queue.sync {
             guard let connection else { return }

@@ -608,7 +608,8 @@ private struct TrackerHomeView: View {
             exportStartDate = sameCalendarDay(exportStartDate, from: dayZone)
             exportEndDate = sameCalendarDay(exportEndDate, from: dayZone)
             dayZone = zone
-            photoLibrary.rebuildIndex()
+            // The photos are organized by local day.
+            photoLibrary.reload()
             scannedLibraryRevision = nil
         }
         timeRevision += 1
@@ -775,6 +776,7 @@ private struct TrackerHomeView: View {
                 storageFull = full
             }
             if shouldPull { lastPullAt = DeviceTime.monotonicMs() }
+            await photoLibrary.waitUntilLoaded()
             let photoBackup = try await PhotoBackup.uploadPending(assets: photoLibrary.assets, database: store.database)
             refreshRejectedCount()
             // A refused record is not backed up: the status says so instead of
@@ -842,6 +844,8 @@ private struct TrackerHomeView: View {
     private func requestPhotoAccess() { if photoLibrary.status == .notDetermined { photoLibrary.requestAccess() } else { openAppSettings() } }
     private func indexPhotos(syncAfter: Bool = true) async {
         guard photoLibrary.hasAccess else { return }
+        // Its revision is what the scan is recorded for.
+        await photoLibrary.waitUntilLoaded()
         // A change during a scan is not lost: one rerun follows it.
         guard !photoIndexer.isIndexing else { photoIndexQueued = true; return }
         photoIndexQueued = false

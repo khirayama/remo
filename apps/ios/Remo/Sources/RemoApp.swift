@@ -45,17 +45,7 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
         // The system may expire the task while the sync is still running, so
         // completion is guarded: `BGTaskScheduler` expects exactly one call.
         let completion = OnceCompletion()
-        let work = Task { @MainActor in
-            let outcome = try await BackupCoordinator.shared.synchronize(pull: true)
-            try Task.checkCancellation()
-            // Previews follow the records, as in the foreground. Without access
-            // to the library there is nothing to read them from. No scan runs
-            // here: only photos the last scan assigned to a record are sent.
-            let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            guard case .synced = outcome, access == .authorized || access == .limited else { return }
-            _ = try await PhotoBackup.uploadPending(assets: PhotoLibraryStore.fetchAssets(), database: .shared)
-            try Task.checkCancellation()
-        }
+        let work = Task { try await backUp() }
         task.expirationHandler = {
             // Stop the network work the task no longer has time for.
             Task { await BackupCoordinator.shared.cancel() }
@@ -76,6 +66,18 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
         } catch {
             completion.run { task.setTaskCompleted(success: false) }
         }
+    }
+
+    private static func backUp() async throws {
+        let outcome = try await BackupCoordinator.shared.synchronize(pull: true)
+        try Task.checkCancellation()
+        // Previews follow the records, as in the foreground. Without access
+        // to the library there is nothing to read them from. No scan runs
+        // here: only photos the last scan assigned to a record are sent.
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard case .synced = outcome, access == .authorized || access == .limited else { return }
+        _ = try await PhotoBackup.uploadPending(assets: PhotoLibraryStore.fetchAssets(), database: .shared)
+        try Task.checkCancellation()
     }
 }
 

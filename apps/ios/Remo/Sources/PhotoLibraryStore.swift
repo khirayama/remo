@@ -91,6 +91,8 @@ final class PhotoLibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeO
 
     private var observing = false
     private var reloadTask: Task<Void, Never>?
+    /// The read of the library going on, if any.
+    private var loading: Task<Void, Never>?
     /// What `assets` was read from; nil before the first read.
     private var loaded: PhotoLibraryMarker?
 
@@ -126,6 +128,8 @@ final class PhotoLibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeO
             observeIfDetermined()
             reload()
         default:
+            loading?.cancel()
+            loading = nil
             assets = []
             assetIndex = PhotoAssetIndex(assets: [])
             loaded = nil
@@ -147,11 +151,18 @@ final class PhotoLibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeO
         return history.contains { _ in true }
     }
 
-    /// Organizes the assets again after the time zone moved their local days.
-    func rebuildIndex() { assetIndex = PhotoAssetIndex(assets: assets) }
+    /// Returns once `assets` shows the library as of the last `reload`.
+    func waitUntilLoaded() async {
+        while let loading { await loading.value }
+    }
 
+    /// Reads the library again. The access is known at once; a large library
+    /// takes a while, so it is read away from the main thread and `assets`
+    /// and `revision` follow.
     func reload() {
         status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        loading?.cancel()
+        loading = nil
         guard hasAccess else {
             assets = []
             assetIndex = PhotoAssetIndex(assets: [])
@@ -161,13 +172,24 @@ final class PhotoLibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeO
         }
         // Taken before the fetch: a change made during it is seen next time.
         loaded = PhotoLibraryMarker(status: status, token: PHPhotoLibrary.shared().currentChangeToken)
-        assets = Self.fetchAssets()
-        assetIndex = PhotoAssetIndex(assets: assets)
-        revision += 1
+        loading = Task { [weak self] in
+            let (assets, assetIndex) = await Self.read()
+            // Another reload took over.
+            guard !Task.isCancelled, let self else { return }
+            self.assets = assets
+            self.assetIndex = assetIndex
+            loading = nil
+            revision += 1
+        }
+    }
+
+    private nonisolated static func read() async -> ([PHAsset], PhotoAssetIndex<PHAsset>) {
+        let assets = fetchAssets()
+        return (assets, PhotoAssetIndex(assets: assets))
     }
 
     /// Every photo and video the app may see, newest first.
-    static func fetchAssets() -> [PHAsset] {
+    nonisolated static func fetchAssets() -> [PHAsset] {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         return [PHAssetMediaType.image, .video].flatMap { mediaType in
