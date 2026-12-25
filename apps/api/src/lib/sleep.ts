@@ -122,13 +122,13 @@ sleepRoutes.post("/sleep/batch", async (c) => {
     // Only a session with a new id counts against the limit; updating a stored
     // one is always allowed.
     const ids = [...new Set(sessions.map((session) => session.id))];
-    const existing = new Set<string>();
+    const existing = new Map<string, Omit<SleepSession, "id">>();
     for (let offset = 0; offset < ids.length; offset += LOOKUP_CHUNK) {
       const chunk = ids.slice(offset, offset + LOOKUP_CHUNK);
       const marks = chunk.map((_, index) => `?${index + 2}`).join(", ");
-      const { results } = await db.prepare(`SELECT id FROM sleep_session WHERE user_id = ?1 AND id IN (${marks})`)
-        .bind(userId, ...chunk).all<{ id: string }>();
-      for (const row of results) existing.add(row.id);
+      const { results } = await db.prepare(`SELECT id, started_at, ended_at, updated_at FROM sleep_session WHERE user_id = ?1 AND id IN (${marks})`)
+        .bind(userId, ...chunk).all<{ id: string; started_at: number; ended_at: number; updated_at: number }>();
+      for (const row of results) existing.set(row.id, { startedAt: row.started_at, endedAt: row.ended_at, updatedAt: row.updated_at });
     }
     const added = ids.length - existing.size;
     if (added > 0) {
@@ -140,7 +140,16 @@ sleepRoutes.post("/sleep/batch", async (c) => {
     // A device resends the nights it read with every sync. An identical copy
     // takes no write; an equal updatedAt with a different span is a real edit
     // (a retry after the clock did not move) and is applied.
-    const results = await db.batch(sessions.map((session) => db.prepare(
+    const newer = sessions.filter((session) => {
+      const stored = existing.get(session.id);
+      return !stored || session.updatedAt > stored.updatedAt || (session.updatedAt === stored.updatedAt
+        && (session.startedAt !== stored.startedAt || session.endedAt !== stored.endedAt));
+    });
+    // Sleep rows carry the client clock, not the sequence, but a write still
+    // moves the sync cursor so other devices read the list again; they skip
+    // that read while the cursor stands still. Both commit together, or the
+    // other devices would not learn of the write.
+    const results = newer.length ? await db.batch([advanceSequenceStatement(db, userId, newer.length, 0), ...newer.map((session) => db.prepare(
       `INSERT INTO sleep_session (user_id, id, started_at, ended_at, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(user_id, id) DO UPDATE SET
@@ -149,14 +158,8 @@ sleepRoutes.post("/sleep/batch", async (c) => {
          OR (excluded.updated_at = sleep_session.updated_at
            AND (excluded.started_at IS NOT sleep_session.started_at
              OR excluded.ended_at IS NOT sleep_session.ended_at))`,
-    ).bind(userId, session.id, session.startedAt, session.endedAt, session.updatedAt)));
-    changed = results.reduce((sum, result) => sum + (result.meta?.changes ?? 0), 0);
-    if (changed) {
-      // Sleep rows carry the client clock, not the sequence, but a write still
-      // moves the sync cursor so other devices read the list again; they skip
-      // that read while the cursor stands still.
-      await advanceSequenceStatement(db, userId, changed, 0).run();
-    }
+    ).bind(userId, session.id, session.startedAt, session.endedAt, session.updatedAt))]) : [];
+    changed = results.slice(1).reduce((sum, result) => sum + (result.meta?.changes ?? 0), 0);
   }
 
   return c.json({

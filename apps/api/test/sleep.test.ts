@@ -166,6 +166,14 @@ describe("sleep API", () => {
     expect((await api.get("/events/head")).body.data.cursor).not.toBe(head);
   });
 
+  it("writes no session when the sync cursor cannot move", async () => {
+    const { as, database } = setup();
+    const api = as("user-1");
+    database.exec(`CREATE TRIGGER fail_cursor BEFORE INSERT ON user_sync_state BEGIN SELECT RAISE(ABORT, 'no cursor'); END`);
+    expect((await api.batch([session("a", BASE)])).status).toBe(500);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM sleep_session").get()).toEqual({ count: 0 });
+  });
+
   it("filters by the day a session ended", async () => {
     const { as } = setup();
     const api = as("user-1");
