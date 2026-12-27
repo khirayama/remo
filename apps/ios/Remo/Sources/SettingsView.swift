@@ -12,6 +12,7 @@ struct SettingsState {
     let lastBackupAt: Date?
     /// Records the server refused; the backup cannot hold them until they are edited.
     let rejectedRecords: Int
+    let videoClipEnabled: Bool
     let email: String?
 }
 
@@ -29,12 +30,14 @@ struct SettingsActions {
     let onSignOut: () -> Void
     let onDeleteAccount: () -> Void
     let onApiTokens: () -> Void
+    let onVideoClip: (Bool) -> Void
 }
 
 /// Settings grouped like Android: 記録 / バックアップ / データ / 削除.
 struct SettingsView: View {
     let state: SettingsState
     let actions: SettingsActions
+    @State private var confirmingVideoClip = false
 
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 
@@ -117,9 +120,17 @@ struct SettingsView: View {
                                 )
                             }
                             GroupDivider()
+                            let toggleVideoClip = { if state.videoClipEnabled { actions.onVideoClip(false) } else { confirmingVideoClip = true } }
+                            ActionRow(systemName: "video", title: "動画も低解像度でバックアップ", subtitle: "Wi-Fi接続時に、先頭60秒までを音声つきでクラウドへ保存します", action: toggleVideoClip) {
+                                Toggle("", isOn: Binding(get: { state.videoClipEnabled }, set: { _ in toggleVideoClip() }))
+                                    .labelsHidden()
+                                    .tint(RemoStyle.green)
+                                    .allowsHitTesting(false)
+                            }
+                            GroupDivider()
                             ActionRow(systemName: "person", title: email, subtitle: "ログイン中", action: nil)
                             GroupDivider()
-                            ActionRow(systemName: "key", title: "AIツールとの接続（MCP）", subtitle: "バックアップした滞在や移動をAIツールから読み取れるようにします", action: actions.onApiTokens) { RowChevron() }
+                            ActionRow(systemName: "key", title: "AIツールとの接続（MCP）", subtitle: "バックアップした滞在・移動・写真をAIツールから読み取れるようにします", action: actions.onApiTokens) { RowChevron() }
                             GroupDivider()
                             ActionRow(systemName: "rectangle.portrait.and.arrow.right", title: "ログアウト", action: actions.onSignOut)
                         }
@@ -141,7 +152,7 @@ struct SettingsView: View {
                         }
                     }
 
-                    Text("Remo \(version)\n記録は端末に保存されます。ログイン中は、記録と写真の縮小画像をバックアップします")
+                    Text("Remo \(version)\n記録は端末に保存されます。ログイン中は、記録と、写真・動画の縮小画像をバックアップします")
                         .font(RemoFont.bodySmall)
                         .foregroundStyle(RemoStyle.inkTertiary)
                         .multilineTextAlignment(.center)
@@ -154,6 +165,12 @@ struct SettingsView: View {
             }
         }
         .background(RemoStyle.background.ignoresSafeArea())
+        .alert("動画をバックアップしますか？", isPresented: $confirmingVideoClip) {
+            Button("オンにする") { actions.onVideoClip(true) }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("動画の先頭60秒までを、低解像度で音声も含めてクラウドへ保存します。周りの会話なども残ります。Wi-Fi接続時だけ送信し、元の動画は送信しません。オフにしても保存済みの動画は残り、タイムラインの記録を削除すると消えます。")
+        }
     }
 
     private var locationAccessSubtitle: String {
@@ -230,7 +247,7 @@ private struct BackupSignInCard: View {
                     Image(systemName: "icloud.and.arrow.up").font(.system(size: 20)).foregroundStyle(RemoStyle.green).frame(width: 24, height: 24)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("クラウドにバックアップ").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
-                        Text("ログインすると記録と写真の縮小画像をバックアップします。元写真と動画本体は含まれません。").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).fixedSize(horizontal: false, vertical: true)
+                        Text("ログインすると記録と、写真・動画の縮小画像をバックアップします。元の写真と動画は送信しません。").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Button("ログイン・新規登録", action: onOpenAuth).buttonStyle(PrimaryButtonStyle())

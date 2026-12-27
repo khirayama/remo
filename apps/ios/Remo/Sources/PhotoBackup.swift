@@ -50,6 +50,7 @@ enum PhotoBackup {
     static func clearRemoteCache() {
         remotePhotoCache.removeAllObjects()
         remoteDigestLists.removeAll()
+        VideoClipCache.shared.removeAll()
     }
 
     /// The previews the backup holds for a record, so a row that appears again
@@ -80,6 +81,11 @@ enum PhotoBackup {
         return .stopPass
     }
 
+    /// Identifies one uploaded preview: account, asset, its modification and record.
+    static func uploadMarker(account: String, asset: PHAsset, eventID: String) -> String {
+        "remo.photo-uploaded.\(account).\(asset.localIdentifier).\(asset.modificationDate?.timeIntervalSince1970 ?? 0).\(eventID)"
+    }
+
     private static func url(_ eventID: String, digest: String? = nil) -> URL {
         var result = AppConfig.apiBaseURL.appendingPathComponent("api/v1/photos").appendingPathComponent(eventID)
         if let digest { result.appendPathComponent(digest) }
@@ -92,11 +98,15 @@ enum PhotoBackup {
         return request
     }
 
-    private static func jpeg(_ image: UIImage) -> Data? {
+    static func jpeg(_ image: UIImage) -> Data? {
         for size in [640.0, 512.0, 384.0] {
             let scale = min(1, size / max(image.size.width, image.size.height))
             let target = CGSize(width: max(1, (image.size.width * scale).rounded()), height: max(1, (image.size.height * scale).rounded()))
-            let renderer = UIGraphicsImageRenderer(size: target)
+            // One point is one pixel. At the screen's scale the image is three
+            // times as large, and a detailed photo never fits the size limit.
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: target, format: format)
             let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
             for quality in [0.76, 0.62, 0.48] {
                 if let data = resized.jpegData(compressionQuality: quality), data.count <= 160_000 { return data }
@@ -133,7 +143,11 @@ enum PhotoBackup {
         let pass = CompletedPass(account: account, indexGeneration: PhotoTimelineIndexer.generation, photoRecords: active, rejectedRecords: rejected, assetCount: assets.count)
         // Walking the whole library on every backup is wasted work when neither
         // the library nor the records changed since everything was uploaded.
-        if completedPass == pass { return (false, false, false) }
+        // Video frames keep their own markers and may still be unfinished.
+        if completedPass == pass {
+            let frames = try await VideoFrameBackup.uploadPending(assets: assets, records: active.subtracting(rejected), account: account, token: token)
+            return (false, frames.more, frames.storageFull)
+        }
         let index = PhotoIndexDatabase.shared
         var markers = index.uploadedMarkers()
         /// Digests already stored with the assignments, so learning one does
@@ -163,7 +177,7 @@ enum PhotoBackup {
         for asset in assets {
             if uploaded >= 200 || Task.isCancelled { return (true, true, storageFull) }
             guard let eventID = PhotoTimelineIndexer.eventID(for: asset), active.contains(eventID), !rejected.contains(eventID) else { continue }
-            let marker = "remo.photo-uploaded.\(account).\(asset.localIdentifier).\(asset.modificationDate?.timeIntervalSince1970 ?? 0).\(eventID)"
+            let marker = uploadMarker(account: account, asset: asset, eventID: eventID)
             // Markers were one UserDefaults key per photo before the photo index kept them.
             if markers[marker] == nil, UserDefaults.standard.bool(forKey: marker) {
                 markers[marker] = ""
@@ -242,7 +256,10 @@ enum PhotoBackup {
             else { manifestsPending = true }
         }
         if !unavailable && !skipped && !manifestsPending { completedPass = pass }
-        return (unavailable || skipped || manifestsPending, false, storageFull)
+        // After the previews. Unfinished frames are retried, but the photos
+        // themselves are backed up, so `pending` does not include them.
+        let frames = try await VideoFrameBackup.uploadPending(assets: assets, records: active.subtracting(rejected), account: account, token: token)
+        return (unavailable || skipped || manifestsPending, frames.more, storageFull || frames.storageFull)
     }
 
     /// Tells the server which previews a record still has; it removes the others.

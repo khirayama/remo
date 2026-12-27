@@ -21,6 +21,16 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
                 await Self.runBackup(refreshTask)
             }
         }
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: VideoClipBackup.taskIdentifier, using: nil) { task in
+            guard let processingTask = task as? BGProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            Task { @MainActor in
+                await Self.runVideoBackup(processingTask)
+            }
+        }
+        VideoClipBackup.removeTemporaryFiles()
         Self.scheduleBackup()
         // A SwiftUI app lives in scenes, and then `applicationDidEnterBackground`
         // is never called on the delegate; the notification still arrives.
@@ -32,6 +42,7 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
         // Capture writes are queued; let the last fix reach SQLite before the
         // process can be suspended.
         LogDatabase.shared.flush()
+        VideoClipBackup.shared.cancelForeground()
         Self.scheduleBackup()
     }
 
@@ -42,6 +53,19 @@ final class RemoAppDelegate: NSObject, UIApplicationDelegate {
         let request = BGAppRefreshTaskRequest(identifier: refreshIdentifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)
+        VideoClipBackup.schedule()
+    }
+
+    private static func runVideoBackup(_ task: BGProcessingTask) async {
+        let completion = OnceCompletion()
+        task.expirationHandler = {
+            Task { @MainActor in VideoClipBackup.shared.cancel() }
+            completion.run { task.setTaskCompleted(success: false) }
+        }
+        await VideoClipBackup.shared.start(processingTask: true)?.value
+        // Asked for again: what is left, or videos taken later.
+        VideoClipBackup.schedule()
+        completion.run { task.setTaskCompleted(success: true) }
     }
 
     private static func runBackup(_ task: BGAppRefreshTask) async {

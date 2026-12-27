@@ -5,6 +5,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.remo.app.backup-refresh</string>
+		<string>com.remo.app.video-backup</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ja</string>
@@ -44,13 +45,14 @@
 	<key>NSMotionUsageDescription</key>
 	<string>静止しているかどうかを判定し、位置情報の記録間隔を広げてバッテリー消費を抑えるために使用します。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>写真ライブラリを読み込み、撮影日時と位置からタイムラインを作ります。ログイン中は縮小した写真をバックアップします。</string>
+	<string>写真ライブラリを読み込み、撮影日時と位置からタイムラインを作ります。ログイン中は縮小した写真と動画の静止画をバックアップし、設定でオンにした場合は動画も低解像度（先頭60秒まで・音声つき）でバックアップします。</string>
 	<key>REMO_API_BASE_URL</key>
 	<string>$(REMO_API_BASE_URL)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
 		<string>location</string>
+		<string>processing</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

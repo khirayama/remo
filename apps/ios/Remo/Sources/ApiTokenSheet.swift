@@ -112,7 +112,7 @@ struct ApiTokenSheet: View {
     private var listContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             header(title: "AIツールとの接続（MCP）")
-            Text("Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名を読み取れるようにします。トークンを知っている人は記録を読めるため、他人に共有しないでください。不要になったら削除してください。")
+            Text("Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名・写真（縮小版）を読み取れるようにします。トークンを知っている人は記録と写真を見られるため、他人に共有しないでください。不要になったら削除してください。")
                 .font(RemoFont.bodyMedium)
                 .foregroundStyle(RemoStyle.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)

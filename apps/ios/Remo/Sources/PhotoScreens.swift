@@ -1,3 +1,4 @@
+import AVKit
 import CoreLocation
 import Photos
 import SwiftUI
@@ -142,6 +143,7 @@ struct PhotoViewer: View {
     let onEditLocation: () -> Void
     @State private var image: UIImage?
     @State private var loading: Bool
+    @StateObject private var video = VideoPlayback()
 
     init(entry: LogEntry, asset: PHAsset?, remoteDigest: String? = nil, onClose: @escaping () -> Void, onEditLocation: @escaping () -> Void) {
         self.entry = entry
@@ -158,9 +160,36 @@ struct PhotoViewer: View {
         let isVideo = entry.mediaType == .video
         ZStack {
             Color.black.ignoresSafeArea()
-            if let image {
+            if let player = video.player {
+                // Kept clear of the bars so its controls can be reached.
+                VideoPlayer(player: player).padding(.top, 72).padding(.bottom, 96)
+            } else if !video.frames.isEmpty {
+                Image(uiImage: video.frames[video.frameIndex]).resizable().scaledToFit().ignoresSafeArea()
+                Button { if video.stepping { video.pauseFrames() } else { video.play(posterImage: image) } } label: {
+                    Color.clear.contentShape(Rectangle())
+                        .overlay { if !video.stepping { playGlyph } }
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 96)
+                .accessibilityLabel(video.stepping ? "一時停止" : "再生")
+            } else if let image {
                 Image(uiImage: image).resizable().scaledToFit().ignoresSafeArea()
-                if isVideo { Image(systemName: "play.circle").font(.system(size: 48, weight: .light)).foregroundStyle(.white.opacity(0.9)) }
+                if video.preparing {
+                    ProgressView().tint(.white).controlSize(.large)
+                } else if isVideo && video.playable {
+                    Button { video.play(posterImage: image) } label: { playGlyph }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("再生")
+                }
+            } else if isVideo && video.playable {
+                // No poster could be loaded, but the video itself may play.
+                if video.preparing {
+                    ProgressView().tint(.white).controlSize(.large)
+                } else {
+                    Button { video.play(posterImage: nil) } label: { playGlyph }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("再生")
+                }
             } else if loading {
                 ProgressView().tint(.white).controlSize(.large)
             } else {
@@ -226,6 +255,14 @@ struct PhotoViewer: View {
             }
             loading = false
         }
+        .task(id: asset?.localIdentifier ?? entry.id) {
+            if entry.mediaType == .video { await video.load(entry: entry, asset: asset, digest: remoteDigest) }
+        }
+        .onDisappear { video.release() }
+    }
+
+    private var playGlyph: some View {
+        Image(systemName: "play.circle").font(.system(size: 48, weight: .light)).foregroundStyle(.white.opacity(0.9))
     }
 }
 

@@ -85,6 +85,7 @@ final class AuthStore: ObservableObject {
     }
 
     func signOut() async {
+        VideoClipBackup.shared.cancel()
         if let token {
             var request = URLRequest(url: endpointURL("api/auth/sign-out"))
             request.httpMethod = "POST"
@@ -120,6 +121,7 @@ final class AuthStore: ObservableObject {
         } catch {
             return "APIに接続できませんでした"
         }
+        VideoClipBackup.shared.cancel()
         LifeEventSync.forgetAccount()
         self.token = nil
         user = nil
@@ -188,6 +190,7 @@ final class AuthStore: ObservableObject {
     /// The server no longer accepts the stored session: sign out locally so
     /// the settings screen offers to log in again.
     func expireSession() {
+        VideoClipBackup.shared.cancel()
         token = nil
         user = nil
         KeychainToken.remove()

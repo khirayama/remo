@@ -336,6 +336,8 @@ private struct TrackerHomeView: View {
     @State private var confirmingDeleteAll = false
     @State private var confirmingAccountDeletion = false
     @State private var showingApiTokens = false
+    /// Mirrors the signed-in account's setting so the switch redraws.
+    @State private var videoClipEnabled = VideoClipSettings.isEnabled()
     @State private var accountDeletionPassword = ""
     @State private var showingExport = false
     @State private var exportRequested = false
@@ -527,6 +529,7 @@ private struct TrackerHomeView: View {
             )
         }
         .onChange(of: auth.phase) { _, phase in
+            videoClipEnabled = VideoClipSettings.isEnabled()
             if phase == .signedIn {
                 showingAuth = false
                 lastSyncAttemptAt = nil
@@ -574,7 +577,7 @@ private struct TrackerHomeView: View {
     private let storageLimitStatus = "保存上限に達しました · 端末に保存済み"
 
     private var settingsState: SettingsState {
-        SettingsState(autoCapture: capturing, isOnline: connectivity.isOnline, locationAccess: locationAccess, photoAccess: photoLibrary.hasAccess, sleepAccess: sleepAccess, syncStatus: syncStatus, lastBackupAt: lastBackupAt, rejectedRecords: rejectedRecords, email: auth.phase == .signedIn ? auth.user.flatMap { $0.email.isEmpty ? nil : $0.email } ?? "ログイン中" : nil)
+        SettingsState(autoCapture: capturing, isOnline: connectivity.isOnline, locationAccess: locationAccess, photoAccess: photoLibrary.hasAccess, sleepAccess: sleepAccess, syncStatus: syncStatus, lastBackupAt: lastBackupAt, rejectedRecords: rejectedRecords, videoClipEnabled: videoClipEnabled, email: auth.phase == .signedIn ? auth.user.flatMap { $0.email.isEmpty ? nil : $0.email } ?? "ログイン中" : nil)
     }
 
     private var settingsActions: SettingsActions {
@@ -596,7 +599,15 @@ private struct TrackerHomeView: View {
             onSignOut: { Task { await auth.signOut() } },
             onDeleteAccount: { accountDeletionPassword = ""; confirmingAccountDeletion = true },
             onApiTokens: { showingApiTokens = true },
+            onVideoClip: setVideoClip,
         )
+    }
+
+    private func setVideoClip(_ enabled: Bool) {
+        VideoClipSettings.setEnabled(enabled)
+        videoClipEnabled = VideoClipSettings.isEnabled()
+        if enabled { VideoClipBackup.shared.start() } else { VideoClipBackup.shared.cancel() }
+        VideoClipBackup.schedule()
     }
 
     /// Day boundaries and labels follow the system clock and time zone.
@@ -721,6 +732,7 @@ private struct TrackerHomeView: View {
 
     /// Removes everything this device holds: records, photo assignments and the derived stay index.
     private func clearDevice() {
+        VideoClipBackup.shared.cancel()
         store.clearAll()
         PhotoTimelineIndexer.forgetAssignments()
         scannedLibraryRevision = nil
@@ -788,6 +800,8 @@ private struct TrackerHomeView: View {
                     : rejectedRecords > 0
                         ? "バックアップ済み（\(rejectedRecords)件は送信できません）"
                         : "バックアップ済み"
+            // The clips follow their posters, on their own task.
+            VideoClipBackup.shared.start()
             if photoBackup.more {
                 Task {
                     do { try await Task.sleep(for: .seconds(65)) } catch { return }
@@ -964,7 +978,7 @@ private struct IntroView: View {
             VStack(alignment: .leading, spacing: 16) {
                 introRow("location.fill", "位置情報", "移動中は10秒、静止中は5分ごとに現在地を記録します。アプリを閉じている間も記録するには、あとで「常に許可」を選んでください。")
                 introRow("figure.walk", "モーションとフィットネス", "静止しているかどうかを判定し、バッテリー消費を抑えるために使います。")
-                introRow("photo.on.rectangle", "写真", "撮影日時と位置をタイムラインに表示します。元の写真は端末から出ません（ログイン中は縮小画像だけをバックアップします）。")
+                introRow("photo.on.rectangle", "写真", "撮影日時と位置をタイムラインに表示します。元の写真は端末から出ません（ログイン中は縮小画像をバックアップします）。")
             }
             Text("記録は端末に保存され、ログインしたときだけバックアップされます。記録は設定からいつでも停止できます。")
                 .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkTertiary)

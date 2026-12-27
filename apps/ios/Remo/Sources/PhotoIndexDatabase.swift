@@ -68,6 +68,7 @@ final class PhotoIndexDatabase: @unchecked Sendable {
                 CREATE TABLE IF NOT EXISTS uploads (marker TEXT PRIMARY KEY NOT NULL);
                 CREATE TABLE IF NOT EXISTS metadata (name TEXT PRIMARY KEY NOT NULL, value TEXT);
                 CREATE TABLE IF NOT EXISTS manifest_pending (event_id TEXT PRIMARY KEY NOT NULL);
+                CREATE TABLE IF NOT EXISTS video_backup (video TEXT NOT NULL, kind TEXT NOT NULL, unprocessable INTEGER NOT NULL, PRIMARY KEY (video, kind));
                 CREATE TABLE IF NOT EXISTS archived (asset_id TEXT PRIMARY KEY NOT NULL, event_id TEXT NOT NULL, taken_at REAL NOT NULL, latitude REAL, longitude REAL, media_type TEXT NOT NULL, digest TEXT NOT NULL);
                 """)
             // The digest of each uploaded preview, kept since version 2.
@@ -224,6 +225,20 @@ final class PhotoIndexDatabase: @unchecked Sendable {
         }
     }
 
+    // MARK: Video backup
+
+    /// Videos that need no more work of this kind: backed up, or impossible to
+    /// make until the video changes.
+    func finishedVideos(_ kind: VideoBackupKind) -> Set<String> {
+        queue.sync { Set((try? connection?.query("SELECT video FROM video_backup WHERE kind = ?", [.text(kind.rawValue)]) { $0.text(0) }) ?? []) }
+    }
+
+    func finishVideo(_ video: String, _ kind: VideoBackupKind, unprocessable: Bool) {
+        queue.sync {
+            try? connection?.run("INSERT OR REPLACE INTO video_backup (video, kind, unprocessable) VALUES (?, ?, ?)", [.text(video), .text(kind.rawValue), .integer(unprocessable ? 1 : 0)])
+        }
+    }
+
     // MARK: Archived photos
 
     func archivedPhotos() -> [String: ArchivedPhoto] {
@@ -313,7 +328,7 @@ final class PhotoIndexDatabase: @unchecked Sendable {
     func clear() {
         queue.sync {
             archivedEvents = nil
-            try? connection?.execute("DELETE FROM assets; DELETE FROM uploads; DELETE FROM metadata; DELETE FROM manifest_pending; DELETE FROM archived;")
+            try? connection?.execute("DELETE FROM assets; DELETE FROM uploads; DELETE FROM metadata; DELETE FROM manifest_pending; DELETE FROM archived; DELETE FROM video_backup;")
         }
     }
 }
