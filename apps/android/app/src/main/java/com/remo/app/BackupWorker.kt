@@ -296,6 +296,7 @@ object BackupCoordinator {
                 rejectedCount > 0 -> "$STATUS_DONE（${rejectedCount}件は送信できません）"
                 else -> STATUS_DONE
             }
+            ClipBackupWorker.enqueue(context)
             status
         } catch (error: ApiException) {
             if (isSessionRejected(error)) throw SessionExpiredException()
@@ -424,7 +425,7 @@ object BackupCoordinator {
         StayIndexStorage.delete(context)
         CaptureDiagnostics.clear(context)
         PhotoLibrary.clearCache(context)
-        PhotoBackup.clearCache()
+        PhotoBackup.clearCache(context)
     }
 
     suspend fun deleteAll(context: Context) = mutex.withLock {
@@ -440,6 +441,7 @@ object BackupCoordinator {
             ApiClient.deleteAllData()
             preferences(context).edit { remove(cursorKey(token)); remove(fullPageKey(token)); remove(correctionCursorKey(token)); remove(sleepCursorKey(token)); remove(sleepSentKey(token)) }
         }
+        ClipBackupWorker.cancel(context)
         AutomaticCaptureService.setEnabled(context, false)
         // Set before the records go, so a scan starting from here on already skips them.
         PhotoLibrary.setDeletionCutoff(context, System.currentTimeMillis())
@@ -483,6 +485,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) : CoroutineWo
         /** Stops the periodic backup while signed out; [schedule] brings it back after signing in. */
         fun cancel(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            ClipBackupWorker.cancel(context)
         }
     }
 }

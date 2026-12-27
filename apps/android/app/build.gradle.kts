@@ -135,6 +135,11 @@ dependencies {
     implementation(libs.play.services.location)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.health.connect)
+    // Only for making the low resolution copy of a video; playback uses the platform player.
+    implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.media3.container)
+    implementation(libs.androidx.media3.effect)
+    implementation(libs.androidx.media3.transformer)
     testImplementation(libs.junit)
     // android.jar only has org.json stubs; the golden test parses the shared fixture.
     testImplementation("org.json:json:20261213")

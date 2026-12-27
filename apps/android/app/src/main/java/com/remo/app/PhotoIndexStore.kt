@@ -24,13 +24,14 @@ internal class PhotoIndexStore(context: Context, name: String = DATABASE_NAME) {
     )
 
     private val appContext = context.applicationContext
-    private val helper = object : SQLiteOpenHelper(appContext, name, null, 3) {
+    private val helper = object : SQLiteOpenHelper(appContext, name, null, 4) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE photos (id INTEGER PRIMARY KEY NOT NULL, taken_at INTEGER NOT NULL, media_type TEXT NOT NULL, modified_at INTEGER NOT NULL, size INTEGER NOT NULL, latitude REAL, longitude REAL, event_id TEXT)")
             db.execSQL("CREATE TABLE metadata (name TEXT PRIMARY KEY NOT NULL, value TEXT)")
             db.execSQL("CREATE TABLE uploads (account TEXT NOT NULL, marker TEXT NOT NULL, digest TEXT, PRIMARY KEY (account, marker))")
             db.execSQL("CREATE TABLE manifest_pending (event_id TEXT PRIMARY KEY NOT NULL)")
             db.execSQL(ARCHIVED_TABLE)
+            db.execSQL(VIDEO_TABLE)
         }
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             if (oldVersion < 2) {
@@ -40,6 +41,7 @@ internal class PhotoIndexStore(context: Context, name: String = DATABASE_NAME) {
             // Existing installs gain the archive without rescanning: the next
             // trusted scan fills it from the photos already indexed.
             if (oldVersion < 3) db.execSQL(ARCHIVED_TABLE)
+            if (oldVersion < 4) db.execSQL(VIDEO_TABLE)
         }
     }.apply { setWriteAheadLoggingEnabled(true) }
 
@@ -139,6 +141,22 @@ internal class PhotoIndexStore(context: Context, name: String = DATABASE_NAME) {
         db.delete("uploads", null, null)
         db.delete("manifest_pending", null, null)
         db.delete("archived", null, null)
+        db.delete("videos", null, null)
+    }
+
+    // ---- Video markers ------------------------------------------------------
+
+    /**
+     * Videos that need no more work of [kind] for this account: uploaded, already
+     * on the server, or not decodable until the asset changes.
+     */
+    @Synchronized fun finishedVideos(account: String, kind: String): Set<String> =
+        helper.readableDatabase.rawQuery("SELECT marker FROM videos WHERE account = ? AND kind = ?", arrayOf(account, kind)).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+
+    @Synchronized fun finishVideo(account: String, kind: String, marker: String) {
+        helper.writableDatabase.insertWithOnConflict("videos", null, ContentValues().apply { put("account", account); put("kind", kind); put("marker", marker) }, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
     // ---- Preview upload markers --------------------------------------------
@@ -227,6 +245,9 @@ internal class PhotoIndexStore(context: Context, name: String = DATABASE_NAME) {
     companion object {
         const val DATABASE_NAME = "rem_photo_index.db"
         private const val ARCHIVED_TABLE = "CREATE TABLE IF NOT EXISTS archived (asset_id INTEGER PRIMARY KEY NOT NULL, event_id TEXT NOT NULL, taken_at INTEGER NOT NULL, latitude REAL, longitude REAL, media_type TEXT NOT NULL, digest TEXT NOT NULL)"
+        const val VIDEO_FRAMES = "frames"
+        const val VIDEO_CLIP = "clip"
+        private const val VIDEO_TABLE = "CREATE TABLE IF NOT EXISTS videos (account TEXT NOT NULL, kind TEXT NOT NULL, marker TEXT NOT NULL, PRIMARY KEY (account, kind, marker))"
         private const val PERMISSION_KEY = "permission_signature"
         private const val GROUPING_KEY = "grouping"
         private const val GROUPING_VERSION = "session-v2"

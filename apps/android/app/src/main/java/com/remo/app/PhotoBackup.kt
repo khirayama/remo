@@ -7,7 +7,6 @@ import android.util.LruCache
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -15,7 +14,7 @@ import org.json.JSONObject
 object PhotoBackup {
     private val baseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
 
-    private fun connection(path: String, token: String): HttpURLConnection =
+    internal fun connection(path: String, token: String): HttpURLConnection =
         (URL("$baseUrl/api/v1/photos/$path").openConnection() as HttpURLConnection).apply {
             setRequestProperty("Authorization", "Bearer $token")
             connectTimeout = 15_000
@@ -24,7 +23,7 @@ object PhotoBackup {
             instanceFollowRedirects = false
         }
 
-    private fun jpeg(bitmap: Bitmap): ByteArray? {
+    internal fun jpeg(bitmap: Bitmap): ByteArray? {
         for (size in listOf(640, 512, 384)) {
             val scale = minOf(1f, size.toFloat() / maxOf(bitmap.width, bitmap.height))
             val image = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true) else bitmap
@@ -49,6 +48,8 @@ object PhotoBackup {
      */
     private data class CompletedPass(val account: String, val indexGeneration: Long, val photoCount: Int, val newestPhotoUpdate: Long, val rejectedCount: Int)
     @Volatile private var completedPass: CompletedPass? = null
+    /** Video frames left over from the last pass; a completed photo pass must not hide them. */
+    @Volatile private var framesPending = false
 
     // A preview never changes for its digest, so it is kept until the cache is
     // full. Images are bounded by memory, not only by count: a decoded preview
@@ -61,7 +62,8 @@ object PhotoBackup {
     private val digestLists = LruCache<String, List<String>>(DIGEST_CACHE_ENTRIES)
 
     /** After the records are deleted the cached previews no longer belong to anything. */
-    fun clearCache() {
+    fun clearCache(context: Context) {
+        VideoCache.clear(context)
         images.evictAll()
         digestLists.evictAll()
     }
@@ -87,8 +89,11 @@ object PhotoBackup {
         val pass = CompletedPass(account, PhotoLibrary.indexGeneration, photos.size, photos.maxOfOrNull(LogEntry::updatedAt) ?: 0L, rejected.size)
         // Walking the whole library on every backup is wasted work when neither
         // the library nor the photo records changed since everything was uploaded.
-        if (completedPass == pass) return@withContext Outcome.COMPLETE
         val active = photos.mapTo(HashSet(), LogEntry::id).apply { removeAll(rejected) }
+        if (completedPass == pass) {
+            if (framesPending) uploadFrames(context, token, account, active, PhotoLibrary.queryAll(context))
+            return@withContext Outcome.COMPLETE
+        }
         val markers = index.uploadedMarkers(account).toMutableMap()
         val manifests = index.pendingManifests()
         /** Digests of the previews each record waiting for a manifest still has; null once one is unknown. */
@@ -122,7 +127,7 @@ object PhotoBackup {
             val bitmap = PhotoLibrary.loadThumbnail(context, photo, 640)
             val bytes = bitmap?.let(::jpeg)
             if (bytes == null) { unavailable = true; digests[eventId] = null; continue }
-            val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val digest = sha256(bytes)
             val request = connection("$eventId/$digest", token)
             try {
                 request.requestMethod = "PUT"
@@ -170,7 +175,23 @@ object PhotoBackup {
             }
         }
         if (!unavailable && !manifestsPending) completedPass = pass
+        uploadFrames(context, token, account, active, visible)
         if (unavailable || manifestsPending) remaining() else Outcome.COMPLETE
+    }
+
+    /** Frames follow the previews, which are their posters. Their failures are retried, not reported. */
+    private suspend fun uploadFrames(context: Context, token: String, account: String, active: Set<String>, library: List<LibraryPhoto>) {
+        // Stays set when the pass is cancelled or the session is rejected.
+        framesPending = true
+        framesPending = try {
+            VideoFrames.uploadPending(context, token, account, active, library.filter { it.mediaType == MediaType.VIDEO })
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: ApiException) {
+            throw error
+        } catch (_: Exception) {
+            true
+        }
     }
 
     private fun isStorageLimit(request: HttpURLConnection): Boolean = runCatching {

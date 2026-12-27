@@ -3,6 +3,7 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="rem_auth.xml" />
     <exclude domain="sharedpref" path="rem_sync.xml" />
+    <exclude domain="sharedpref" path="rem_video_backup.xml" />
     <!-- The legacy JSON copy of the timeline, kept only as a migration recovery copy. -->
     <exclude domain="sharedpref" path="rem_logs.xml" />
     <exclude domain="database" path="rem_photo_index.db" />

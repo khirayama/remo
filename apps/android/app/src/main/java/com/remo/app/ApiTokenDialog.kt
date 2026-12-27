@@ -111,7 +111,7 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名を読み取れるようにします。トークンを知っている人は記録を読めるため、他人に共有しないでください。不要になったら削除してください。",
+                    "Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名・写真（縮小版）を読み取れるようにします。トークンを知っている人は記録と写真を見られるため、他人に共有しないでください。不要になったら削除してください。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppColors.inkSecondary,
                 )

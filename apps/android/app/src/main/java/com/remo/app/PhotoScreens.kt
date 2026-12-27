@@ -138,7 +138,7 @@ internal fun PhotoListSheet(entries: List<LogEntry>, photos: List<LibraryPhoto>,
         }
     }
     selectedPhoto?.let { selected ->
-        PhotoViewerDialog(selected.entry, nearestLibraryPhoto(selected.entry, photos), selected.digest, selected.entry.id in estimatedIds, { selectedPhoto = null }) {
+        PhotoViewerDialog(selected.entry, nearestLibraryPhoto(selected.entry, photos), photos, selected.digest, selected.entry.id in estimatedIds, { selectedPhoto = null }) {
             selectedPhoto = null; onEditLocation(selected.entry)
         }
     }
@@ -175,7 +175,7 @@ private fun PhotoGridTile(entry: LogEntry, libraryPhoto: LibraryPhoto?, digest: 
 }
 
 @Composable
-private fun PhotoViewerDialog(entry: LogEntry, libraryPhoto: LibraryPhoto?, digest: String?, estimatedLocation: Boolean, onDismiss: () -> Unit, onEditLocation: () -> Unit) {
+private fun PhotoViewerDialog(entry: LogEntry, libraryPhoto: LibraryPhoto?, library: List<LibraryPhoto>, digest: String?, estimatedLocation: Boolean, onDismiss: () -> Unit, onEditLocation: () -> Unit) {
     val context = LocalContext.current
     var image by remember(entry.id, digest, libraryPhoto?.id) { mutableStateOf<Bitmap?>(null) }
     var loading by remember(entry.id, digest, libraryPhoto?.id) { mutableStateOf(true) }
@@ -197,7 +197,8 @@ private fun PhotoViewerDialog(entry: LogEntry, libraryPhoto: LibraryPhoto?, dige
                     Text("撮影日時と位置の記録だけが残っています", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f), modifier = Modifier.padding(top = 4.dp))
                 }
             }
-            if (isVideo && image != null) Icon(Icons.Outlined.PlayCircle, "動画", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(56.dp))
+            // Under the bars, so closing and correcting the location stay reachable while playing.
+            if (isVideo) VideoOverlay(entry, digest, libraryPhoto, library, image, Modifier.fillMaxSize())
             Row(
                 Modifier.align(Alignment.TopStart).fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)))

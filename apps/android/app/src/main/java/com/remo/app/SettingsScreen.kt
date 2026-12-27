@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -81,6 +82,8 @@ internal data class SettingsState(
     /** Records the server refused: they are stored here but not in the backup. */
     val rejectedCount: Int,
     val user: RemoUser?,
+    /** The signed-in account backs videos up in low resolution. */
+    val videoClips: Boolean,
 )
 
 internal class SettingsActions(
@@ -97,11 +100,14 @@ internal class SettingsActions(
     val onSignOut: () -> Unit,
     val onDeleteAccount: () -> Unit,
     val onApiTokens: () -> Unit,
+    val onVideoClips: (Boolean) -> Unit,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
+    var confirmVideoClips by remember { mutableStateOf(false) }
+    if (confirmVideoClips) VideoClipConfirmDialog({ confirmVideoClips = false }) { actions.onVideoClips(true) }
     Scaffold(
         containerColor = AppColors.background,
         topBar = {
@@ -213,9 +219,25 @@ internal fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                         onClick = null,
                     )
                     GroupDivider()
+                    // Turning it on records voices too, so it is confirmed first.
+                    val toggleVideoClips = { if (state.videoClips) actions.onVideoClips(false) else confirmVideoClips = true }
+                    ActionRow(
+                        Icons.Outlined.Videocam,
+                        "動画も低解像度でバックアップ",
+                        subtitle = "Wi-Fi接続時に、先頭60秒までを音声つきでクラウドへ保存します",
+                        trailing = {
+                            Switch(
+                                checked = state.videoClips,
+                                onCheckedChange = { toggleVideoClips() },
+                                colors = SwitchDefaults.colors(checkedTrackColor = AppColors.green, uncheckedTrackColor = AppColors.surfaceMuted),
+                            )
+                        },
+                        onClick = { toggleVideoClips() },
+                    )
+                    GroupDivider()
                     ActionRow(Icons.Outlined.Person, state.user.email.ifBlank { "アカウント" }, subtitle = "ログイン中", onClick = null)
                     GroupDivider()
-                    ActionRow(Icons.Outlined.Key, "AIツールとの接続（MCP）", subtitle = "バックアップした滞在や移動をAIツールから読み取れるようにします", trailing = { Chevron() }, onClick = actions.onApiTokens)
+                    ActionRow(Icons.Outlined.Key, "AIツールとの接続（MCP）", subtitle = "バックアップした滞在・移動・写真をAIツールから読み取れるようにします", trailing = { Chevron() }, onClick = actions.onApiTokens)
                     GroupDivider()
                     ActionRow(Icons.AutoMirrored.Outlined.Logout, "ログアウト", onClick = actions.onSignOut)
                 }
@@ -238,7 +260,7 @@ internal fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
             item {
                 Text(
-                    "Remo ${BuildConfig.VERSION_NAME}\n記録は端末に保存されます。ログイン中は、記録と写真の縮小画像をバックアップします",
+                    "Remo ${BuildConfig.VERSION_NAME}\n記録は端末に保存されます。ログイン中は、記録と、写真・動画の縮小画像をバックアップします",
                     style = MaterialTheme.typography.bodySmall,
                     color = AppColors.inkTertiary,
                     textAlign = TextAlign.Center,
@@ -247,6 +269,23 @@ internal fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
     }
+}
+
+@Composable
+private fun VideoClipConfirmDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("動画をバックアップしますか？", style = MaterialTheme.typography.dialogTitle) },
+        text = {
+            Text(
+                "動画の先頭60秒までを、低解像度で音声も含めてクラウドへ保存します。周りの会話なども残ります。Wi-Fi接続時だけ送信し、元の動画は送信しません。オフにしても保存済みの動画は残り、タイムラインの記録を削除すると消えます。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = AppColors.inkSecondary,
+            )
+        },
+        confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text("オンにする") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
+    )
 }
 
 @Composable
@@ -280,7 +319,7 @@ private fun BackupSignInCard(onOpenAuth: () -> Unit) {
                     Icon(Icons.Outlined.CloudUpload, null, tint = AppColors.green, modifier = Modifier.size(24.dp))
                     Column(Modifier.weight(1f)) {
                         Text("クラウドにバックアップ", style = MaterialTheme.typography.titleSmall, color = AppColors.ink)
-                        Text("ログインすると記録と写真の縮小画像をバックアップします。元写真と動画本体は含まれません。", style = MaterialTheme.typography.bodySmall, color = AppColors.inkSecondary, modifier = Modifier.padding(top = 2.dp))
+                        Text("ログインすると記録と、写真・動画の縮小画像をバックアップします。元の写真と動画は送信しません。", style = MaterialTheme.typography.bodySmall, color = AppColors.inkSecondary, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
                 Button(onClick = onOpenAuth, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp)) { Text("ログイン・新規登録") }

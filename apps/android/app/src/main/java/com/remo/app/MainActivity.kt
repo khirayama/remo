@@ -639,6 +639,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         exportLauncher.launch("remo-timeline-$from-$to.json")
     }
 
+    var videoClips by remember(user?.id) { mutableStateOf(VideoClipSetting.isEnabled(context, user?.id)) }
     Box(Modifier.fillMaxSize()) {
         if (showSettings) {
             SettingsScreen(
@@ -653,6 +654,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                     lastBackupAt = lastBackupAt,
                     rejectedCount = rejectedCount,
                     user = user,
+                    videoClips = videoClips,
                 ),
                 SettingsActions(
                     onBack = { showSettings = false },
@@ -668,6 +670,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                     onSignOut = onSignOut,
                     onDeleteAccount = { showAccountDeletion = true },
                     onApiTokens = { showApiTokens = true },
+                    onVideoClips = { videoClips = it; VideoClipSetting.setEnabled(context, it) },
                 ),
             )
         } else {
