@@ -52,16 +52,39 @@ export async function loadRemotePhotoPreview(eventId: string, signal?: AbortSign
   return response.ok ? response.blob() : undefined;
 }
 
-export async function loadRemotePhotoPreviews(eventId: string, signal?: AbortSignal): Promise<Blob[]> {
+/** A backed-up preview. For a video its digest also names the video (docs/VIDEO-BACKUP.md). */
+export type RemotePreview = { digest: string; blob: Blob };
+
+export async function loadRemotePhotoPreviews(eventId: string, signal?: AbortSignal): Promise<RemotePreview[]> {
   const root = `${baseURL}/api/v1/photos/${encodeURIComponent(eventId)}`;
   const list = await fetch(root, { credentials: "include", signal });
   if (!list.ok) return [];
   const ids = (await list.json() as { data?: string[] }).data;
-  const blobs: Blob[] = [];
+  const previews: RemotePreview[] = [];
   for (const id of ids ?? []) {
     if (signal?.aborted) break;
     const response = await fetch(`${root}/${encodeURIComponent(id)}`, { credentials: "include", signal });
-    if (response.ok) blobs.push(await response.blob());
+    if (response.ok) previews.push({ digest: id, blob: await response.blob() });
   }
-  return blobs;
+  return previews;
+}
+
+export type RemoteVideo = { clipUrl?: string; frameUrls: string[] };
+
+type VideoMedia = {
+  poster: string;
+  frames: Array<{ positionMs: number; digest: string }>;
+  clip: { digest: string } | null;
+};
+
+/** Where the backup serves the low-resolution clip and the still frames of one video. */
+export async function loadRemoteVideo(eventId: string, poster: string, signal?: AbortSignal): Promise<RemoteVideo> {
+  const root = `${baseURL}/api/v1/photos/${encodeURIComponent(eventId)}`;
+  const response = await fetch(`${root}/videos`, { credentials: "include", signal });
+  if (!response.ok) return { frameUrls: [] };
+  const video = (await response.json() as { data?: VideoMedia[] }).data?.find((entry) => entry.poster === poster);
+  return {
+    ...(video?.clip ? { clipUrl: `${root}/${poster}/clip/${video.clip.digest}` } : {}),
+    frameUrls: (video?.frames ?? []).map((frame) => `${root}/${poster}/frames/${frame.positionMs}/${frame.digest}`),
+  };
 }

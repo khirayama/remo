@@ -93,7 +93,7 @@ export function ApiTokenDialog({ onDismiss, onUnauthorized }: { onDismiss: () =>
   return <Dialog icon="key" title="AIツールとの接続（MCP）" onDismiss={() => { if (!busy) onDismiss(); }} actions={
     <button type="button" className="text-button" disabled={busy} onClick={onDismiss}>閉じる</button>
   }>
-    <p>Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名を読み取れるようにします。トークンを知っている人は記録を読めるため、他人に共有しないでください。不要になったら削除してください。</p>
+    <p>Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名・写真（縮小版）を読み取れるようにします。トークンを知っている人は記録と写真を見られるため、他人に共有しないでください。不要になったら削除してください。</p>
     <form className="token-form" onSubmit={(event) => { event.preventDefault(); if (!busy) void issue(); }}>
       <TextField label="名前（任意）" value={name} maxLength={MAX_NAME_LENGTH} disabled={busy} onChange={(event) => setName(event.target.value)}/>
       <button type="submit" className="filled-button" disabled={busy || tokens === undefined}>発行</button>

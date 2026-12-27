@@ -11,7 +11,7 @@ import { fetchSleepSessions, SleepSession } from "./sleep-api";
 import { buildSheetItems, coverEntry, daySummary, sleepStartedBefore } from "./timeline-sheet";
 import { readPhotoMetadata } from "./photo-metadata";
 import { deleteAllPhotoPreviews, deletePhotoPreview, listLocalPhotoPreviewIds, loadPhotoPreview, makePhotoThumbnail, migratePhotoPreviews, savePhotoPreview } from "./photo-storage";
-import { loadRemotePhotoPreview, loadRemotePhotoPreviews, uploadPhotoPreview } from "./photo-api";
+import { loadRemotePhotoPreview, loadRemotePhotoPreviews, loadRemoteVideo, uploadPhotoPreview, type RemoteVideo } from "./photo-api";
 import { blockSync, holdSync } from "./sync-lock";
 import { buildTimelineSnapshot, DEFAULT_PLACE_RADIUS_METERS, distanceMeters, findOutlierCandidates, matchPlace, MAX_PLACE_ANCHORS, OutlierCandidate, placeAnchors, TimelineCorrectionKind, PHOTO_LOCATION_SUGGESTION_WINDOW_MS, PhotoCluster, StayCluster, StayPlace, StayVisit, StayVisitHistory, STAY_PLACE_RADIUS_METERS, isEstimatedPhotoLocation, TimelineActivity, TimelineRenderSnapshot, UNTRACKED_GAP_MS, isMostlyUntracked, stayCircleRadiusMeters, suggestPhotoLocation } from "./timeline-map";
 import { allStays, AllTimeStayPlace, buildAllTimeStayPlaces, detectDayStays, historyOf, parseStayIndexCache, refreshStayIndex, StayIndexCache, StaySummary, stayVisitHistoryFromStays } from "./stay-index";
@@ -1172,8 +1172,8 @@ function TimelineHome({ storageId, revision, dayEvents, sleep, loadedDate, loadi
 // ---- Photos ---------------------------------------------------------------
 
 function PhotoListSheet({ photos, previews, signedIn, onClose, onEditLocation }: { photos: LifeEvent[]; previews: Map<string, string>; signedIn: boolean; onClose: () => void; onEditLocation: (photo: LifeEvent) => void }) {
-  const [selectedPhoto, setSelectedPhoto] = useState<{ photo: LifeEvent; url?: string }>();
-  const [remotePhotos, setRemotePhotos] = useState<Map<string, string[]>>(new Map());
+  const [selectedPhoto, setSelectedPhoto] = useState<{ photo: LifeEvent; url?: string; digest?: string }>();
+  const [remotePhotos, setRemotePhotos] = useState<Map<string, Array<{ url: string; digest: string }>>>(new Map());
   const sorted = useMemo(() => [...photos].sort((a, b) => a.startedAt.localeCompare(b.startedAt)), [photos]);
   // The previews on screen arrive while the sheet is open; reading through a
   // ref keeps them from restarting (and revoking) this load.
@@ -1186,16 +1186,17 @@ function PhotoListSheet({ photos, previews, signedIn, onClose, onEditLocation }:
     const controller = new AbortController();
     const urls: string[] = [];
     // A record of one photo that already has its preview needs no request. The
-    // preview on screen is only the first of several, so those are read too.
-    const missing = sorted.filter((photo) => photo.photoCount > 1 || !previewsRef.current.has(photo.id));
+    // preview on screen is only the first of several, so those are read too. A
+    // video needs its digest to find the clip that plays.
+    const missing = sorted.filter((photo) => photo.photoCount > 1 || photo.mediaType === "video" || !previewsRef.current.has(photo.id));
     void (async () => {
       for (let index = 0; index < missing.length && !cancelled; index += REMOTE_PREVIEW_CONCURRENCY) {
         await Promise.all(missing.slice(index, index + REMOTE_PREVIEW_CONCURRENCY).map(async (photo) => {
           // Videos back up their poster-frame preview like photos.
-          const blobs = await loadRemotePhotoPreviews(photo.id, controller.signal).catch(() => []);
+          const remote = await loadRemotePhotoPreviews(photo.id, controller.signal).catch(() => []);
           if (cancelled) return;
-          const images = blobs.map((blob) => URL.createObjectURL(blob));
-          urls.push(...images);
+          const images = remote.map(({ digest, blob }) => ({ digest, url: URL.createObjectURL(blob) }));
+          urls.push(...images.map((image) => image.url));
           setRemotePhotos((current) => new Map(current).set(photo.id, images));
         }));
       }
@@ -1215,28 +1216,58 @@ function PhotoListSheet({ photos, previews, signedIn, onClose, onEditLocation }:
       </header>
       <div className="photo-grid">{sorted.flatMap((photo) => {
         const remote = remotePhotos.get(photo.id);
-        const images = remote?.length ? remote : [previews.get(photo.id)];
-        return images.map((url, index) => <div className="photo-grid-tile" key={`${photo.id}:${index}`}>
-          <PhotoThumb event={photo} preview={url} onClick={() => setSelectedPhoto({ photo, url })} large/>
+        const images: Array<{ url?: string; digest?: string }> = remote?.length ? remote : [{ url: previews.get(photo.id) }];
+        return images.map(({ url, digest }, index) => <div className="photo-grid-tile" key={`${photo.id}:${index}`}>
+          <PhotoThumb event={photo} preview={url} onClick={() => setSelectedPhoto({ photo, url, digest })} large/>
           <span className="photo-grid-meta"><time>{formatTime(photo.startedAt)}</time>{index === 0 && photo.photoCount > 1 && <small>{photo.photoCount}</small>}</span>
         </div>);
       })}</div>
     </section>
-    {selectedPhoto && <PhotoViewer photo={selectedPhoto.photo} imageUrl={selectedPhoto.url} onClose={() => setSelectedPhoto(undefined)} onEdit={() => { setSelectedPhoto(undefined); onEditLocation(selectedPhoto.photo); }}/>}
+    {selectedPhoto && <PhotoViewer photo={selectedPhoto.photo} imageUrl={selectedPhoto.url} digest={selectedPhoto.digest} onClose={() => setSelectedPhoto(undefined)} onEdit={() => { setSelectedPhoto(undefined); onEditLocation(selectedPhoto.photo); }}/>}
   </div>;
 }
 
-function PhotoViewer({ photo, imageUrl, onClose, onEdit }: { photo: LifeEvent; imageUrl?: string; onClose: () => void; onEdit: () => void }) {
+/** How long each still frame of a video without a clip stays on screen. */
+const VIDEO_FRAME_MS = 1_200;
+
+/** The still frames of a video that has no clip in the backup, one after another once started. */
+function VideoFrames({ posterUrl, frameUrls, onFail }: { posterUrl: string; frameUrls: string[]; onFail: () => void }) {
+  const [index, setIndex] = useState<number>();
+  useEffect(() => {
+    if (index === undefined) return;
+    const timer = window.setTimeout(() => setIndex(index + 1 < frameUrls.length ? index + 1 : undefined), VIDEO_FRAME_MS);
+    return () => window.clearTimeout(timer);
+  }, [index, frameUrls.length]);
+  return <button type="button" className="photo-viewer-frames" aria-label={index === undefined ? "動画のコマを順に表示" : "コマの表示を止める"} onClick={() => setIndex(index === undefined ? 0 : undefined)}>
+    <img src={index === undefined ? posterUrl : frameUrls[index]} crossOrigin={index === undefined ? undefined : "use-credentials"} alt="選択した動画のコマ" onError={() => index === undefined ? onFail() : setIndex(undefined)}/>
+    {index === undefined && <Icon name="playCircle" size={56} className="photo-viewer-play"/>}
+  </button>;
+}
+
+function PhotoViewer({ photo, imageUrl, digest, onClose, onEdit }: { photo: LifeEvent; imageUrl?: string; digest?: string; onClose: () => void; onEdit: () => void }) {
   const isVideo = photo.mediaType === "video";
+  const [video, setVideo] = useState<RemoteVideo>();
+  useEffect(() => {
+    setVideo(undefined);
+    if (!isVideo || !digest) return;
+    const controller = new AbortController();
+    loadRemoteVideo(photo.id, digest, controller.signal).then(setVideo, () => undefined);
+    return () => controller.abort();
+  }, [isVideo, photo.id, digest]);
+  const clipUrl = video?.clipUrl;
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [imageUrl]);
   const modalRef = useModalFocus<HTMLDivElement>();
   useEscape(onClose);
   return <div ref={modalRef} data-modal tabIndex={-1} className="photo-viewer" role="dialog" aria-modal="true" aria-label="メディアを拡大表示">
-    {imageUrl && !failed
+    {clipUrl
+      ? <video className="photo-viewer-video" src={clipUrl} poster={imageUrl} crossOrigin="use-credentials" controls playsInline preload="metadata" onError={() => setVideo((current) => current && { ...current, clipUrl: undefined })}/>
+      : imageUrl && !failed && video?.frameUrls.length
+      ? <VideoFrames posterUrl={imageUrl} frameUrls={video.frameUrls} onFail={() => setFailed(true)}/>
+      : imageUrl && !failed
       ? <img src={imageUrl} alt={isVideo ? "選択した動画のサムネイル" : "選択した写真"} onError={() => setFailed(true)}/>
       : <div className="photo-viewer-missing"><Icon name="imageNotSupported" size={40}/><strong>{failed ? "画像を表示できませんでした" : "この端末に画像がありません"}</strong><span>{failed ? "通信環境を確認して、もう一度開いてください" : "撮影日時と位置の記録だけが残っています"}</span></div>}
-    {isVideo && imageUrl && !failed && <Icon name="playCircle" size={56} className="photo-viewer-play"/>}
+    {isVideo && imageUrl && !failed && !clipUrl && !video?.frameUrls.length && <span className="photo-viewer-kind"><Icon name="videocam" size={18}/>最初のコマだけがバックアップされています</span>}
     <div className="photo-viewer-top">
       <IconButton icon="close" label="閉じる" onClick={onClose}/>
       <div><strong>{formatDayTime(photo.startedAt)}</strong><span>{eventMediaSummary(photo)}</span></div>
@@ -1461,10 +1492,10 @@ function SettingsScreen({ user, captureEnabled, captureIssue, syncState, rejecte
         <ActionRow icon={lastBackupAt ? "cloudDone" : "cloudUpload"} title={syncState} subtitle={lastBackupAt ? `最終バックアップ ${formatBackupTime(lastBackupAt)}` : "まだバックアップされていません"} trailing={<button type="button" className="text-button" onClick={onBackup}>今すぐ</button>}/>
         {rejectedCount > 0 && <ActionRow icon="errorOutline" title={`バックアップできない記録 ${rejectedCount}件`} subtitle="サーバーが受け付けなかった記録です。編集すると再送します" as="div"/>}
         <ActionRow icon="person" title={user.email} subtitle="ログイン中"/>
-        <ActionRow icon="key" title="AIツールとの接続（MCP）" subtitle="バックアップした滞在や移動をAIツールから読み取れるようにします" trailing={<Chevron/>} onClick={onOpenApiTokens}/>
+        <ActionRow icon="key" title="AIツールとの接続（MCP）" subtitle="バックアップした滞在・移動・写真をAIツールから読み取れるようにします" trailing={<Chevron/>} onClick={onOpenApiTokens}/>
         <ActionRow icon="logout" title="ログアウト" onClick={onSignOut}/>
       </SettingsGroup> : <section className="settings-group"><h3>バックアップ</h3><div className="grouped-surface backup-card">
-        <div><Icon name="cloudUpload" className="tint-green"/><span><strong>クラウドにバックアップ</strong><small>ログインすると記録と写真の縮小画像をバックアップします。元写真と動画本体は含まれません。</small></span></div>
+        <div><Icon name="cloudUpload" className="tint-green"/><span><strong>クラウドにバックアップ</strong><small>ログインすると記録と、写真・動画の縮小画像をバックアップします。元の写真と動画は送信しません。</small></span></div>
         <button type="button" className="filled-button wide" onClick={onOpenAuth}>ログイン・新規登録</button>
       </div></section>}
       <SettingsGroup title="データ">
@@ -1476,7 +1507,7 @@ function SettingsScreen({ user, captureEnabled, captureIssue, syncState, rejecte
         <ActionRow icon="deleteOutline" title="すべての記録を削除" danger onClick={onDeleteAll}/>
         {user && <ActionRow icon="personRemove" title="アカウントを削除" danger onClick={onDeleteAccount}/>}
       </SettingsGroup>
-      <p className="settings-footnote">Remo Web<br/>記録はこのブラウザに保存されます。ログイン中は、記録と写真の縮小画像をバックアップします</p>
+      <p className="settings-footnote">Remo Web<br/>記録はこのブラウザに保存されます。ログイン中は、記録と、写真・動画の縮小画像をバックアップします</p>
     </div>
   </div>;
 }
