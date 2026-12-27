@@ -2,7 +2,7 @@
 
 Cloudflare Workers + D1で認証とTimeline recordの同期を提供します。recordはユーザーIDで分離され、クライアント生成IDによるlocal-first同期に対応します。
 
-APIは時刻・緯度経度・写真枚数・取得元と、写真位置の補正メタデータをD1へ保存します。ログインした端末から160 KB以下の再圧縮JPEGを受け取り、非公開R2バケットへ保存します。元写真と動画本体は受信しません。補正時は元のEXIF座標も保持し、元のEXIFへ戻した写真の自動表示配置を無効化する状態も同期します。
+APIは時刻・緯度経度・写真枚数・取得元と、写真位置の補正メタデータをD1へ保存します。ログインした端末から160 KB以下の再圧縮JPEGを受け取り、非公開R2バケットへ保存します。動画は、途中のコマ（JPEG）と、設定をオンにした端末からの低解像度のMP4も受け取ります。元の写真と動画は受信しません。補正時は元のEXIF座標も保持し、元のEXIFへ戻した写真の自動表示配置を無効化する状態も同期します。
 
 ## Setup
 
@@ -31,6 +31,7 @@ npm run dev
 - `GET /api/v1/photos/:eventId/:digest`（認証済みユーザーのJPEGを取得）
 - `PUT /api/v1/photos/:eventId/:digest`（160 KB以下のJPEGを保存。digestはSHA-256。同じ範囲の不要な画像を削除している間は `503 cleanup_running` と `Retry-After` を返す）
 - `PUT /api/v1/photos/:eventId`（`{ digests }`: その記録に今も含まれるプレビューの一覧。一覧にないプレビューを削除する）
+- `GET /api/v1/photos/:eventId/videos`、`PUT`・`GET /api/v1/photos/:eventId/:poster/frames/:positionMs/:digest`、`PUT`・`GET /api/v1/photos/:eventId/:poster/clip/:digest`（動画のコマと低解像度の動画。[docs/VIDEO-BACKUP.md](../../docs/VIDEO-BACKUP.md)）
 - `/api/auth/*`（Better AuthのEmail/Password認証）
 
 同期時はrecordの`updatedAt`（端末時計）で競合を解決し、古い更新で新しい内容を上書きしません。削除の`deletedAt`も同じ端末時計で比較するため、削除と他端末の編集は新しい方が勝ちます。時計が進んだ端末が以後の競合で勝ち続けないよう、`updatedAt`・`deletedAt`はサーバー時刻+5分を上限にします。`startedAt`は1900年以降かつサーバー時刻+1日以内だけ受け付けます。
@@ -67,11 +68,13 @@ R2には`remo-photo-previews-dev`と`remo-photo-previews`のプライベート�
 | ログイン後の書き込み（アカウントごと） | 60秒600回 |
 | ログイン後の読み取り（GET、アカウントごと。同期のページ・写真プレビューなど） | 60秒3,000回 |
 | MCP の認証前（IPごと） | 60秒3,000回 |
-| API・認証リクエスト本文 | 2 MiB（超えると `413 payload_too_large`） |
+| API・認証リクエスト本文 | 2 MiB、低解像度の動画は12 MB（超えると `413 payload_too_large`） |
 | 位置チャンク1行 | 1.5 MB（超える分のサンプルは `rejected`） |
 | 位置チャンク数（アカウントごと） | 40,000（約27年分） |
 | 写真記録（アカウントごと） | 20,000件 |
 | プレビュー | 1記録1,000枚、1アカウント100,000枚 |
+| 動画のコマ | 1本6枚 |
+| 低解像度の動画 | 1アカウント合計10 GB |
 | 場所名 | 2,000件（削除された場所名は別に2,000件まで保持し、超えると古いものから消す） |
 | 睡眠 | 20,000セッション |
 | MCP APIトークン | 1ユーザー20個、発行から180日で失効 |

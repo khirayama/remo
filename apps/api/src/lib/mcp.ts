@@ -25,6 +25,8 @@ import {
   type CorrectionKind,
 } from "./corrections";
 import { CHUNK_MS, EVENT_COLUMNS, mapEvent, parseChunk, sampleEvent, type TimelineEvent } from "./life-events";
+import { frameKey, idPattern, listPreviews, readPreview } from "./photos";
+import { listVideoMedia } from "./videos";
 import {
   clampRadius,
   DEFAULT_PLACE_RADIUS_METERS,
@@ -40,16 +42,23 @@ import {
 // The external API: an MCP server (Streamable HTTP, stateless) over the
 // user's cloud backup. It answers with the same stays and movements the app's
 // Timeline shows, computed by the web app's timeline algorithm with the user's
-// corrections and named places laid over the records. A token with the write
-// scope may also change those corrections and places, never the records. Only
-// what was backed up is visible: records kept on a device without signing in
-// are not.
+// corrections and named places laid over the records, and with the reduced
+// photo previews of the backup. A token with the write scope may also change
+// those corrections and places, never the records. Only what was backed up is
+// visible: records kept on a device without signing in are not.
 
 export const MAX_RANGE_DAYS = 31;
 // One parallel edit of a place wins per round, so this many can run at once.
 const MAX_PLACE_EDIT_ATTEMPTS = 20;
 /** The longest window get_location_samples returns. */
 export const MAX_SAMPLE_WINDOW_MS = 3 * 60 * 60 * 1000;
+/** The most photo records one list_photos call returns. */
+export const MAX_PHOTO_RECORDS = 200;
+/**
+ * The most images one get_photo_images or get_video_frames call returns. One is at most
+ * 160 kB, so four stay under the 1 MB some clients accept once base64-encoded.
+ */
+export const MAX_IMAGES_PER_CALL = 4;
 
 class ToolError extends Error {}
 
@@ -305,6 +314,27 @@ function daySummary(events: LifeEvent[]) {
   return { locationSamples, photoRecords: events.length - locationSamples };
 }
 
+function photoOutput(photo: TimelineEvent, timeZone: string) {
+  return {
+    photoId: photo.id,
+    at: formatLocal(photo.startedAt, timeZone),
+    mediaType: photo.mediaType ?? "photo",
+    count: photo.photoCount,
+    latitude: photo.latitude === null ? null : round(photo.latitude, 5),
+    longitude: photo.longitude === null ? null : round(photo.longitude, 5),
+  };
+}
+
+function base64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  // In parts: one call cannot take as many arguments as an image has bytes.
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(binary);
+}
+
 // ---- Reading days ------------------------------------------------------------
 
 type Day = {
@@ -496,9 +526,15 @@ function placeSuggestions(stays: Array<{ stay: Stay; date: string }>, places: Pl
 
 // ---- Server ------------------------------------------------------------------
 
-const runTool = async (tool: string, run: () => Promise<unknown>) => {
+type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+const jsonContent = (value: unknown): ToolContent => ({ type: "text", text: JSON.stringify(value) });
+
+const runTool = (tool: string, run: () => Promise<unknown>) => runContentTool(tool, async () => [jsonContent(await run())]);
+
+const runContentTool = async (tool: string, run: () => Promise<ToolContent[]>) => {
   try {
-    return { content: [{ type: "text" as const, text: JSON.stringify(await run()) }] };
+    return { content: await run() };
   } catch (error) {
     if (error instanceof ToolError) {
       return { content: [{ type: "text" as const, text: error.message }], isError: true };
@@ -520,7 +556,8 @@ const READ_INSTRUCTIONS = [
   "Remo is the user's own location and photo timeline (a life log). Use these tools whenever the user asks where they were, where they went, how long they stayed somewhere, when they last visited a place, how they spent a day, or where they took photos, even if Remo is not mentioned.",
   "Requests in other languages count too, for example Japanese どこにいた, どこへ行った, 行った場所, 滞在, 移動, 何時に家を出た, 最後に行ったのはいつ.",
   "Resolve relative dates such as today, yesterday or last week to the user's local calendar dates (yyyy-MM-dd) yourself, and always pass the user's IANA time zone.",
-  "Only data the user has backed up to the cloud from a signed-in device is available. Coordinates are precise personal location data: do not share them beyond what the user asks for.",
+  "To see what the user photographed (写真, 何を撮った, 何を食べた), find the photo records with list_photos and look at the images with get_photo_images; get_video_frames shows what happens in a video. They are reduced previews; the original photos and videos are not available here.",
+  "Only data the user has backed up to the cloud from a signed-in device is available. Coordinates are precise personal location data and photos are private: do not share them beyond what the user asks for.",
   "The timeline already includes the corrections the user made (list_corrections) and stays at named places carry the place.",
 ];
 
@@ -529,9 +566,9 @@ const WRITE_INSTRUCTIONS = [
   "To tidy up a period, call suggest_corrections, check doubtful candidates with get_location_samples or get_timeline, apply the ones that are clearly right, and tell the user what you changed. Ask before broad or uncertain changes, and before merging or deleting places.",
 ];
 
-export function createServer(db: D1Database, userId: string, scope: ApiTokenScope = "read"): McpServer {
+export function createServer(db: D1Database, previews: R2Bucket, userId: string, scope: ApiTokenScope = "read"): McpServer {
   const server = new McpServer(
-    { name: "remo", title: "Remo", version: "1.1.0" },
+    { name: "remo", title: "Remo", version: "1.2.0" },
     { instructions: [...READ_INSTRUCTIONS, ...(scope === "write" ? WRITE_INSTRUCTIONS : [])].join(" ") },
   );
 
@@ -692,6 +729,129 @@ export function createServer(db: D1Database, userId: string, scope: ApiTokenScop
             };
           });
         return { startedAt, endedAt, timeZone, samples };
+      }),
+  );
+
+  const photoRecord = async (photoId: string): Promise<TimelineEvent> => {
+    const row = await db.prepare(
+      `SELECT ${EVENT_COLUMNS} FROM life_event WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NULL`,
+    ).bind(userId, photoId).first<Record<string, unknown>>();
+    if (!row) throw new ToolError(`Photo record not found: ${photoId}`);
+    return mapEvent(row);
+  };
+  /** The image, or nothing when R2 no longer has it. */
+  const imageContent = async (object: R2ObjectBody | null): Promise<ToolContent[]> =>
+    object ? [{ type: "image", data: base64(await object.arrayBuffer()), mimeType: "image/jpeg" }] : [];
+
+  server.registerTool(
+    "list_photos",
+    {
+      title: "List photo records",
+      description:
+        `List the user's photo and video records in a date range (at most ${MAX_RANGE_DAYS} days, both ends included), in time order. A record groups count photos taken close together; at is its time, and latitude/longitude are null when the location is unknown. imageCount is how many previews are backed up; for records from an early version of the app it can be 0 until get_photo_images is first called. frameCount, on video records, is how many still frames get_video_frames can return. To find the photos of a stay, match at against the stay's times from get_timeline. At most ${MAX_PHOTO_RECORDS} records are returned; pass nextOffset as offset for the rest.`,
+      inputSchema: z.object({
+        from: dateSchema.describe("First local calendar date (yyyy-MM-dd)"),
+        to: dateSchema.describe("Last local calendar date (yyyy-MM-dd), included"),
+        timeZone: timeZoneSchema,
+        offset: z.number().int().min(0).default(0),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    ({ from, to, timeZone, offset }) =>
+      runTool("list_photos", async () => {
+        checkRange(from, to);
+        const { results } = await db.prepare(
+          `SELECT ${EVENT_COLUMNS},
+             (SELECT COUNT(*) FROM photo_preview WHERE photo_preview.user_id = ?1 AND event_id = life_event.id) AS image_count,
+             (SELECT COUNT(*) FROM video_frame WHERE video_frame.user_id = ?1 AND event_id = life_event.id) AS frame_count
+           FROM life_event
+           WHERE user_id = ?1 AND source = 'photo' AND deleted_at IS NULL AND started_at >= ?2 AND started_at < ?3
+           ORDER BY started_at, id LIMIT ?4 OFFSET ?5`,
+        ).bind(userId, localDayStart(from, timeZone), localDayStart(addDays(to, 1), timeZone), MAX_PHOTO_RECORDS + 1, offset)
+          .all<Record<string, unknown>>();
+        return {
+          from,
+          to,
+          timeZone,
+          photos: results.slice(0, MAX_PHOTO_RECORDS)
+            .map((row) => {
+              const photo = photoOutput(mapEvent(row), timeZone);
+              return {
+                ...photo,
+                imageCount: Number(row.image_count),
+                ...(photo.mediaType === "video" ? { frameCount: Number(row.frame_count) } : {}),
+              };
+            }),
+          ...(results.length > MAX_PHOTO_RECORDS ? { nextOffset: offset + MAX_PHOTO_RECORDS } : {}),
+        };
+      }),
+  );
+
+  server.registerTool(
+    "get_photo_images",
+    {
+      title: "Look at photos",
+      description:
+        `Get the images of one photo record (photoId from list_photos): reduced JPEG previews, at most 640 px on the long side, and one frame for a video. The images of a record are in no particular order and have no time of their own. At most ${MAX_IMAGES_PER_CALL} images are returned per call; pass nextOffset as offset for the rest. imageCount 0 means no preview has been backed up.`,
+      inputSchema: z.object({
+        photoId: z.string().regex(idPattern, "Use a photoId from list_photos"),
+        timeZone: timeZoneSchema,
+        offset: z.number().int().min(0).default(0),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    ({ photoId, timeZone, offset }) =>
+      runContentTool("get_photo_images", async () => {
+        const photo = await photoRecord(photoId);
+        const digests = await listPreviews(db, previews, userId, photoId);
+        const end = offset + MAX_IMAGES_PER_CALL;
+        const images = (await Promise.all(digests.slice(offset, end)
+          .map(async (digest) => imageContent(await readPreview(previews, userId, photoId, digest))))).flat();
+        return [
+          jsonContent({
+            ...photoOutput(photo, timeZone),
+            imageCount: digests.length,
+            returnedImages: images.length,
+            ...(digests.length > end ? { nextOffset: end } : {}),
+          }),
+          ...images,
+        ];
+      }),
+  );
+
+  server.registerTool(
+    "get_video_frames",
+    {
+      title: "Look into videos",
+      description:
+        `Get still frames spread over the length of the videos in one video record (photoId from list_photos), to see what happens in them; sound and the video itself are not available. The images follow in the order of frames, which gives for each the video it belongs to (video counts from 0, in the order of get_photo_images) and atSeconds, its position in that video. At most ${MAX_IMAGES_PER_CALL} images are returned per call; pass nextOffset as offset for the rest. frameCount 0 means no frames have been backed up; get_photo_images may still have the opening frame.`,
+      inputSchema: z.object({
+        photoId: z.string().regex(idPattern, "Use a photoId from list_photos"),
+        timeZone: timeZoneSchema,
+        offset: z.number().int().min(0).default(0),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    ({ photoId, timeZone, offset }) =>
+      runContentTool("get_video_frames", async () => {
+        const photo = await photoRecord(photoId);
+        const [posters, videos] = await Promise.all([listPreviews(db, previews, userId, photoId), listVideoMedia(db, userId, photoId)]);
+        const all = videos.flatMap(({ poster, frames }) => frames.map((frame) => ({ poster, ...frame })));
+        const end = offset + MAX_IMAGES_PER_CALL;
+        const loaded = await Promise.all(all.slice(offset, end).map(async (frame) => ({
+          frame,
+          content: await imageContent(await previews.get(frameKey(userId, photoId, frame.poster, frame.positionMs, frame.digest))),
+        })));
+        const found = loaded.filter(({ content }) => content.length > 0);
+        return [
+          jsonContent({
+            ...photoOutput(photo, timeZone),
+            frameCount: all.length,
+            frames: found.map(({ frame }) => ({ video: posters.indexOf(frame.poster), atSeconds: round(frame.positionMs / 1000, 1) })),
+            ...(all.length > end ? { nextOffset: end } : {}),
+          }),
+          ...found.flatMap(({ content }) => content),
+        ];
       }),
   );
 
@@ -945,12 +1105,12 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
   );
 }
 
-type McpAuthExtra = { userId: string; scope: ApiTokenScope; db: D1Database };
+type McpAuthExtra = { userId: string; scope: ApiTokenScope; db: D1Database; previews: R2Bucket };
 
 const mcpHandler = createMcpHandler(({ authInfo }) => {
   const extra = authInfo?.extra as Partial<McpAuthExtra> | undefined;
   if (typeof extra?.userId !== "string" || !extra.db) throw new Error("Missing authenticated user");
-  return createServer(extra.db, extra.userId, extra.scope === "write" ? "write" : "read");
+  return createServer(extra.db, extra.previews as R2Bucket, extra.userId, extra.scope === "write" ? "write" : "read");
 });
 
 /** /api/mcp: authenticates the API token, then serves the MCP request. */
@@ -980,7 +1140,7 @@ export async function handleMcp(c: Context<{ Bindings: Env }>): Promise<Response
     const { success } = await limiter.limit({ key: `mcp:${token.userId}` });
     if (!success) return c.json({ error: "rate_limited" }, 429);
   }
-  const extra: McpAuthExtra = { userId: token.userId, scope: token.scope, db: c.env.DB };
+  const extra: McpAuthExtra = { userId: token.userId, scope: token.scope, db: c.env.DB, previews: c.env.PHOTO_PREVIEWS };
   const response = await mcpHandler.fetch(c.req.raw, {
     authInfo: { token: "", clientId: token.userId, scopes: [token.scope], extra },
   });

@@ -10,7 +10,9 @@ import { apiTokenRoutes, MAX_API_TOKENS } from "../src/lib/api-tokens";
 import type { AppContext } from "../src/lib/auth";
 import { correctionRoutes, MAX_LIVE_CORRECTIONS } from "../src/lib/corrections";
 import { lifeEventRoutes } from "../src/lib/life-events";
-import { formatLocal, isValidDate, localDayStart, MAX_RANGE_DAYS } from "../src/lib/mcp";
+import { formatLocal, isValidDate, localDayStart, MAX_IMAGES_PER_CALL, MAX_PHOTO_RECORDS, MAX_RANGE_DAYS } from "../src/lib/mcp";
+import { photoRoutes } from "../src/lib/photos";
+import { videoRoutes } from "../src/lib/videos";
 import { placeRoutes } from "../src/lib/places";
 import { d1, migrate } from "./support/sqlite-d1";
 
@@ -20,7 +22,22 @@ function setup() {
   database.exec("PRAGMA foreign_keys = ON");
   database.exec(`INSERT INTO "user" (id, name, email, created_at, updated_at)
     VALUES ('user-1', 'One', 'one@example.com', 0, 0), ('user-2', 'Two', 'two@example.com', 0, 0)`);
-  const env = { DB: d1(database), APP_ENV: "development", CORS_ALLOWED_ORIGINS: "" };
+  const images = new Map<string, Uint8Array<ArrayBuffer>>();
+  const bucket = {
+    put: async (key: string, value: Uint8Array<ArrayBuffer>) => {
+      images.set(key, value);
+      return { key, uploaded: new Date() };
+    },
+    get: async (key: string) => {
+      const value = images.get(key);
+      return value ? { arrayBuffer: async () => value.slice().buffer } : null;
+    },
+    list: async ({ prefix = "" }: R2ListOptions) => ({
+      objects: [...images.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key, uploaded: new Date() })),
+      truncated: false,
+    }),
+  } as unknown as R2Bucket;
+  const env = { DB: d1(database), PHOTO_PREVIEWS: bucket, APP_ENV: "development", CORS_ALLOWED_ORIGINS: "" };
   const as = (userId: string) => {
     const routes = new Hono<AppContext>();
     routes.use("*", async (c, next) => {
@@ -31,6 +48,8 @@ function setup() {
     routes.route("/", placeRoutes);
     routes.route("/", correctionRoutes);
     routes.route("/", apiTokenRoutes);
+    routes.route("/", videoRoutes);
+    routes.route("/", photoRoutes);
     const json = async (path: string, method: string, body?: unknown) => {
       const response = await routes.request(path, {
         method,
@@ -41,6 +60,17 @@ function setup() {
     return {
       json,
       issueToken: async (name = "test", scope: "read" | "write" = "read") => (await json("/api-tokens", "POST", { name, scope })).body.data as { id: string; token: string },
+      uploadImage: async (eventId: string, bytes: Uint8Array<ArrayBuffer>) => {
+        const digest = Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
+        const response = await routes.request(`/photos/${eventId}/${digest}`, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: bytes }, env);
+        expect(response.status).toBe(204);
+        return digest;
+      },
+      uploadFrame: async (eventId: string, poster: string, positionMs: number, bytes: Uint8Array<ArrayBuffer>) => {
+        const digest = Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
+        const response = await routes.request(`/photos/${eventId}/${poster}/frames/${positionMs}/${digest}`, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: bytes }, env);
+        expect(response.status).toBe(204);
+      },
       upload: async (events: Array<Record<string, unknown>>) => {
         for (let index = 0; index < events.length; index += 400) {
           const result = await json("/events/batch", "POST", { events: events.slice(index, index + 400) });
@@ -69,9 +99,9 @@ function setup() {
     const { status, body } = await mcp(token, "tools/call", { name, arguments: args });
     expect(status).toBe(200);
     const result = body.result;
-    return { isError: result.isError === true, text: result.content[0].text as string, data: result.isError ? null : JSON.parse(result.content[0].text) };
+    return { content: result.content as any[], isError: result.isError === true, text: result.content[0].text as string, data: result.isError ? null : JSON.parse(result.content[0].text) };
   };
-  return { as, mcp, callTool, database };
+  return { as, mcp, callTool, database, images };
 }
 
 const uploadable = <T extends { startedAt: string; updatedAt: string }>(events: T[]) => events.map((event) => ({
@@ -81,7 +111,7 @@ const uploadable = <T extends { startedAt: string; updatedAt: string }>(events: 
 }));
 const fixtureEvents = uploadable(fixture20261001.events);
 
-const READ_TOOLS = ["get_location_samples", "get_timeline", "list_corrections", "list_places", "list_stays", "suggest_corrections"];
+const READ_TOOLS = ["get_location_samples", "get_photo_images", "get_timeline", "get_video_frames", "list_corrections", "list_photos", "list_places", "list_stays", "suggest_corrections"];
 const WRITE_TOOLS = ["add_place_anchor", "delete_correction", "delete_place", "exclude_location_samples", "join_stays", "mark_not_stay", "merge_places", "remove_place_anchor", "save_place"];
 
 describe("local time helpers", () => {
@@ -225,6 +255,108 @@ describe("MCP endpoint", () => {
     const { data } = await callTool(token, "get_timeline", { date: "2026-10-01", timeZone: "Asia/Tokyo" });
     expect(data).toMatchObject({ locationSamples: 0, photoRecords: 0, activities: [] });
     expect((await callTool(token, "list_places")).data).toEqual({ places: [] });
+  });
+});
+
+describe("MCP photos", () => {
+  const range = { from: "2026-10-01", to: "2026-10-01", timeZone: "Asia/Tokyo" };
+  const photoId = "2026-10-01-0152";
+  // Larger than one base64 part, with every byte value in it.
+  const jpeg = (seed: number) => {
+    const bytes = new Uint8Array(70_000).map((_, index) => (index * 7 + seed) % 256);
+    bytes.set([0xff, 0xd8, 0xff]);
+    return bytes;
+  };
+
+  it("lists photo records and returns their images in pages", async () => {
+    const { as, callTool } = setup();
+    const user = as("user-1");
+    await user.upload(fixtureEvents);
+    const uploaded = new Map<string, string>();
+    for (let seed = 0; seed <= MAX_IMAGES_PER_CALL; seed += 1) {
+      const bytes = jpeg(seed);
+      uploaded.set(await user.uploadImage(photoId, bytes), Buffer.from(bytes).toString("base64"));
+    }
+    const { token } = await user.issueToken();
+
+    const { data } = await callTool(token, "list_photos", range);
+    const records = fixtureEvents.filter((event) => event.source === "photo").sort((first, second) => first.startedAt - second.startedAt);
+    expect(data.photos.map((photo: any) => photo.photoId)).toEqual(records.map((event) => event.id));
+    expect(data.photos[0]).toEqual({
+      photoId, at: "2026-10-01T06:50:00+09:00", mediaType: "photo", count: 2, latitude: 35.6812, longitude: 139.7671, imageCount: uploaded.size,
+    });
+    expect(data.nextOffset).toBeUndefined();
+
+    const first = await callTool(token, "get_photo_images", { photoId, timeZone: "Asia/Tokyo" });
+    expect(first.data).toMatchObject({ photoId, imageCount: uploaded.size, returnedImages: MAX_IMAGES_PER_CALL, nextOffset: MAX_IMAGES_PER_CALL });
+    const second = await callTool(token, "get_photo_images", { photoId, timeZone: "Asia/Tokyo", offset: first.data.nextOffset });
+    expect(second.data.returnedImages).toBe(1);
+    expect(second.data.nextOffset).toBeUndefined();
+    const returned = [...first.content.slice(1), ...second.content.slice(1)];
+    expect(returned.every((item) => item.type === "image" && item.mimeType === "image/jpeg")).toBe(true);
+    expect(returned.map((item) => item.data).sort()).toEqual([...uploaded.values()].sort());
+  });
+
+  it("pages through more records than one call returns", async () => {
+    const { as, callTool } = setup();
+    const user = as("user-1");
+    const start = Date.parse("2026-10-01T00:00:00Z");
+    await user.upload(Array.from({ length: MAX_PHOTO_RECORDS + 1 }, (_, index) => ({
+      id: `p${index}`, startedAt: start + index * 1000, source: "photo", photoCount: 1, updatedAt: 1,
+    })));
+    const { token } = await user.issueToken();
+    const first = await callTool(token, "list_photos", range);
+    expect(first.data.photos).toHaveLength(MAX_PHOTO_RECORDS);
+    expect(first.data.photos[0]).toMatchObject({ latitude: null, longitude: null, imageCount: 0 });
+    const rest = await callTool(token, "list_photos", { ...range, offset: first.data.nextOffset });
+    expect(rest.data.photos.map((photo: any) => photo.photoId)).toEqual([`p${MAX_PHOTO_RECORDS}`]);
+    expect(rest.data.nextOffset).toBeUndefined();
+  });
+
+  it("returns the still frames of each video with their positions", async () => {
+    const { as, callTool } = setup();
+    const user = as("user-1");
+    await user.upload([{ id: "vid", startedAt: Date.parse("2026-10-01T03:00:00Z"), source: "photo", mediaType: "video", photoCount: 2, updatedAt: 1 }]);
+    const posters = [await user.uploadImage("vid", jpeg(1)), await user.uploadImage("vid", jpeg(2))].sort();
+    for (const position of [7000, 1000, 5000, 3000]) await user.uploadFrame("vid", posters[0]!, position, jpeg(10 + position / 1000));
+    await user.uploadFrame("vid", posters[1]!, 1500, jpeg(20));
+    const { token } = await user.issueToken();
+
+    expect((await callTool(token, "list_photos", range)).data.photos).toEqual([
+      expect.objectContaining({ photoId: "vid", mediaType: "video", imageCount: 2, frameCount: 5 }),
+    ]);
+    const first = await callTool(token, "get_video_frames", { photoId: "vid", timeZone: "Asia/Tokyo" });
+    expect(first.data.frames).toEqual([1, 3, 5, 7].map((atSeconds) => ({ video: 0, atSeconds })));
+    expect(first.content.slice(1).map((item) => item.data)).toEqual([11, 13, 15, 17].map((seed) => Buffer.from(jpeg(seed)).toString("base64")));
+    const second = await callTool(token, "get_video_frames", { photoId: "vid", timeZone: "Asia/Tokyo", offset: first.data.nextOffset });
+    expect(second.data).toMatchObject({ frameCount: 5, frames: [{ video: 1, atSeconds: 1.5 }] });
+    expect(second.data.nextOffset).toBeUndefined();
+    const other = await as("user-2").issueToken();
+    expect((await callTool(other.token, "get_video_frames", { photoId: "vid", timeZone: "Asia/Tokyo" })).isError).toBe(true);
+  });
+
+  it("does not return another user's, a deleted record's or a missing image", async () => {
+    const { as, callTool, images } = setup();
+    const user = as("user-1");
+    await user.upload(fixtureEvents);
+    await user.uploadImage(photoId, jpeg(1));
+    const { token } = await user.issueToken();
+    const other = await as("user-2").issueToken();
+    const get = (as: string) => callTool(as, "get_photo_images", { photoId, timeZone: "Asia/Tokyo" });
+
+    expect((await get(other.token)).isError).toBe(true);
+    expect((await callTool(other.token, "list_photos", range)).data.photos).toEqual([]);
+    // A location record is not a photo record.
+    expect((await callTool(token, "get_photo_images", { photoId: "2026-10-01-0052", timeZone: "Asia/Tokyo" })).isError).toBe(true);
+
+    images.clear();
+    const missing = await get(token);
+    expect(missing.data).toMatchObject({ imageCount: 1, returnedImages: 0 });
+    expect(missing.content).toHaveLength(1);
+
+    await user.json("/events/batch", "POST", { events: [], deletions: [{ id: photoId, deletedAt: Date.now() }] });
+    expect((await get(token)).isError).toBe(true);
+    expect((await callTool(token, "list_photos", range)).data.photos.map((photo: any) => photo.photoId)).not.toContain(photoId);
   });
 });
 

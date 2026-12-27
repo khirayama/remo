@@ -1,0 +1,19 @@
+[
+  {"durationMs":-1,"positionsMs":[]},
+  {"durationMs":0,"positionsMs":[]},
+  {"durationMs":1,"positionsMs":[0]},
+  {"durationMs":900,"positionsMs":[450]},
+  {"durationMs":1999,"positionsMs":[999]},
+  {"durationMs":2000,"positionsMs":[1000]},
+  {"durationMs":3999,"positionsMs":[1999]},
+  {"durationMs":4000,"positionsMs":[1000,3000]},
+  {"durationMs":5500,"positionsMs":[1375,4125]},
+  {"durationMs":7999,"positionsMs":[1333,3999,6665]},
+  {"durationMs":8000,"positionsMs":[1000,3000,5000,7000]},
+  {"durationMs":30333,"positionsMs":[3791,11374,18958,26541]},
+  {"durationMs":59999,"positionsMs":[7499,22499,37499,52499]},
+  {"durationMs":60000,"positionsMs":[5000,15000,25000,35000,45000,55000]},
+  {"durationMs":61001,"positionsMs":[5083,15250,25417,35583,45750,55917]},
+  {"durationMs":600000,"positionsMs":[50000,150000,250000,350000,450000,550000]},
+  {"durationMs":7200000,"positionsMs":[600000,1800000,3000000,4200000,5400000,6600000]}
+]

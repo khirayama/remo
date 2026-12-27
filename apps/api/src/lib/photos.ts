@@ -5,8 +5,8 @@ import { DB_NOW_MS } from "./db-clock";
 export const photoRoutes = new Hono<AppContext>();
 // Record ids are client-generated and may contain any character except the
 // R2 key separator, which would let one record's prefix cover another's.
-const idPattern = /^[^/]{1,120}$/;
-const digestPattern = /^[a-f0-9]{64}$/;
+export const idPattern = /^[^/]{1,120}$/;
+export const digestPattern = /^[a-f0-9]{64}$/;
 // How far R2's upload time may be from the Worker's clock.
 const MAX_CLOCK_DIFFERENCE_MS = 5 * 60 * 1000;
 const maxBytes = 160_000;
@@ -26,13 +26,30 @@ export const UNRECORDED_GRACE_MS = 10 * 60 * 1000;
 const cleanupLocked = (digest: string) => `EXISTS (SELECT 1 FROM photo_cleanup_lock WHERE locked_until > ${DB_NOW_MS}
   AND prefix IN (?1 || '/', ?1 || '/' || ?2 || '/', ?1 || '/' || ?2 || '/' || ${digest} || '.jpg'))`;
 
+export const IMAGE_HEADERS = {
+  "Content-Type": "image/jpeg",
+  "Cache-Control": "private, max-age=86400",
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'none'",
+};
+
 function key(userId: string, eventId: string, digest: string) {
   return `${userId}/${eventId}/${digest}.jpg`;
 }
 
+// The frames and the clip of a video (lib/videos.ts) lie under its record too,
+// so whatever removes a record's previews covers them.
+export function frameKey(userId: string, eventId: string, poster: string, positionMs: number, digest: string) {
+  return `${userId}/${eventId}/${poster}/${positionMs}-${digest}.jpg`;
+}
+
+export function clipKey(userId: string, eventId: string, poster: string, digest: string) {
+  return `${userId}/${eventId}/${poster}/${digest}.mp4`;
+}
+
 /**
  * Queues an R2 prefix (or a single key) for purgePhotoCleanup, which never
- * removes an image that photo_preview lists. With `before` it also keeps
+ * removes an image that photo_preview (or a video table) lists. With `before` it also keeps
  * objects uploaded since that time, which covers an image uploaded again but
  * not yet recorded; null sets no time bound. A request for a prefix already
  * queued widens it and restarts its scan.
@@ -71,27 +88,21 @@ function recordPreviews(db: D1Database, userId: string, eventId: string, digests
   ];
 }
 
-async function photoEvent(c: Context<AppContext>, eventId: string) {
-  if (!idPattern.test(eventId)) return false;
-  const row = await c.env.DB.prepare(
-    "SELECT 1 FROM life_event WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NULL",
-  ).bind(c.get("user").id, eventId).first();
-  return row !== null;
-}
-
-photoRoutes.get("/photos/:eventId", async (c) => {
-  const eventId = c.req.param("eventId");
-  if (!await photoEvent(c, eventId)) return c.json({ error: { code: "not_found" } }, 404);
-  const userId = c.get("user").id;
-  const { results } = await c.env.DB.prepare(
+/**
+ * The digests of a photo record's previews. The caller has checked that the
+ * record exists and belongs to the user.
+ */
+export async function listPreviews(db: D1Database, bucket: R2Bucket, userId: string, eventId: string): Promise<string[]> {
+  const recorded = async () => (await db.prepare(
     "SELECT digest FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 ORDER BY digest LIMIT 1000",
-  ).bind(userId, eventId).all<{ digest: string }>();
-  if (results.length) return c.json({ data: results.map((row) => row.digest) });
+  ).bind(userId, eventId).all<{ digest: string }>()).results.map((row) => row.digest);
+  const digests = await recorded();
+  if (digests.length) return digests;
 
   // Images uploaded before photo_preview existed: list R2 once and record them.
   const prefix = `${userId}/${eventId}/`;
   // An image the cleanup job is about to remove must not be listed again.
-  const { results: cleanup } = await c.env.DB.prepare(
+  const { results: cleanup } = await db.prepare(
     `SELECT prefix, before_ms FROM photo_cleanup
      WHERE before_ms IS NOT NULL AND (prefix IN (?1, ?2) OR (prefix > ?2 AND prefix < ?3))`,
   ).bind(`${userId}/`, prefix, `${userId}/${eventId}0`).all<{ prefix: string; before_ms: number }>();
@@ -100,42 +111,25 @@ photoRoutes.get("/photos/:eventId", async (c) => {
   const photos: string[] = [];
   let cursor: string | undefined;
   do {
-    const page = await c.env.PHOTO_PREVIEWS.list({ prefix, cursor, limit: 1000 });
+    const page = await bucket.list({ prefix, cursor, limit: 1000 });
     photos.push(...page.objects.filter((object) => !queued(object))
       .map((object) => object.key.slice(prefix.length, -4)).filter((digest) => digestPattern.test(digest)));
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor && photos.length < MAX_PREVIEWS_PER_EVENT);
-  if (!photos.length) return c.json({ data: [] });
-  const [inserted] = await c.env.DB.batch(recordPreviews(c.env.DB, userId, eventId, photos.slice(0, MAX_PREVIEWS_PER_EVENT)));
-  if ((inserted?.meta.changes ?? 0) === photos.length) return c.json({ data: photos.sort() });
+  if (!photos.length) return [];
+  const [inserted] = await db.batch(recordPreviews(db, userId, eventId, photos.slice(0, MAX_PREVIEWS_PER_EVENT)));
+  if ((inserted?.meta.changes ?? 0) === photos.length) return photos.sort();
   // The limits left room for only some of them.
-  const { results: recorded } = await c.env.DB.prepare(
-    "SELECT digest FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 ORDER BY digest LIMIT 1000",
-  ).bind(userId, eventId).all<{ digest: string }>();
-  return c.json({ data: recorded.map((row) => row.digest) });
-});
+  return recorded();
+}
 
-photoRoutes.get("/photos/:eventId/:digest", async (c) => {
-  const { eventId, digest } = c.req.param();
-  // A preview dropped from its record is no longer served, even while its image waits for the cleanup job.
-  const listed = digestPattern.test(digest) && await photoEvent(c, eventId) && await c.env.DB.prepare(
-    "SELECT 1 FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 AND digest = ?3",
-  ).bind(c.get("user").id, eventId, digest).first();
-  if (!listed) return c.json({ error: { code: "not_found" } }, 404);
-  const object = await c.env.PHOTO_PREVIEWS.get(key(c.get("user").id, eventId, digest));
-  if (!object) return c.json({ error: { code: "not_found" } }, 404);
-  return new Response(object.body, { headers: {
-    "Content-Type": "image/jpeg",
-    "Cache-Control": "private, max-age=86400",
-    "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'",
-  } });
-});
+/** One preview's JPEG. The caller took the digest from listPreviews. */
+export function readPreview(bucket: R2Bucket, userId: string, eventId: string, digest: string): Promise<R2ObjectBody | null> {
+  return bucket.get(key(userId, eventId, digest));
+}
 
-photoRoutes.put("/photos/:eventId/:digest", async (c) => {
-  const { eventId, digest } = c.req.param();
-  if (!digestPattern.test(digest)) return c.json({ error: { code: "invalid_digest" } }, 400);
-  if (!await photoEvent(c, eventId)) return c.json({ error: { code: "not_found" } }, 404);
+/** The JPEG a request uploads, checked for its size and digest, or the response that refuses it. */
+export async function readJpegBody(c: Context<AppContext>, digest: string): Promise<Uint8Array | Response> {
   if (c.req.header("content-type")?.split(";")[0] !== "image/jpeg") return c.json({ error: { code: "invalid_type" } }, 415);
   const declaredLength = c.req.header("content-length");
   if (declaredLength && Number(declaredLength) > maxBytes) return c.json({ error: { code: "invalid_size" } }, 413);
@@ -162,6 +156,41 @@ photoRoutes.put("/photos/:eventId/:digest", async (c) => {
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const actual = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
   if (actual !== digest) return c.json({ error: { code: "invalid_digest" } }, 400);
+  return bytes;
+}
+
+async function photoEvent(c: Context<AppContext>, eventId: string) {
+  if (!idPattern.test(eventId)) return false;
+  const row = await c.env.DB.prepare(
+    "SELECT 1 FROM life_event WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NULL",
+  ).bind(c.get("user").id, eventId).first();
+  return row !== null;
+}
+
+photoRoutes.get("/photos/:eventId", async (c) => {
+  const eventId = c.req.param("eventId");
+  if (!await photoEvent(c, eventId)) return c.json({ error: { code: "not_found" } }, 404);
+  return c.json({ data: await listPreviews(c.env.DB, c.env.PHOTO_PREVIEWS, c.get("user").id, eventId) });
+});
+
+photoRoutes.get("/photos/:eventId/:digest", async (c) => {
+  const { eventId, digest } = c.req.param();
+  // A preview dropped from its record is no longer served, even while its image waits for the cleanup job.
+  const listed = digestPattern.test(digest) && await photoEvent(c, eventId) && await c.env.DB.prepare(
+    "SELECT 1 FROM photo_preview WHERE user_id = ?1 AND event_id = ?2 AND digest = ?3",
+  ).bind(c.get("user").id, eventId, digest).first();
+  if (!listed) return c.json({ error: { code: "not_found" } }, 404);
+  const object = await readPreview(c.env.PHOTO_PREVIEWS, c.get("user").id, eventId, digest);
+  if (!object) return c.json({ error: { code: "not_found" } }, 404);
+  return new Response(object.body, { headers: IMAGE_HEADERS });
+});
+
+photoRoutes.put("/photos/:eventId/:digest", async (c) => {
+  const { eventId, digest } = c.req.param();
+  if (!digestPattern.test(digest)) return c.json({ error: { code: "invalid_digest" } }, 400);
+  if (!await photoEvent(c, eventId)) return c.json({ error: { code: "not_found" } }, 404);
+  const bytes = await readJpegBody(c, digest);
+  if (bytes instanceof Response) return bytes;
   const userId = c.get("user").id;
   const usage = await c.env.DB.prepare(
     `SELECT
@@ -253,25 +282,34 @@ const CLEANUP_PAGES_PER_PREFIX = 10;
 type CleanupRow = { prefix: string; before_ms: number | null; start_after: string | null };
 
 const objectKeyPattern = /^([^/]+)\/([^/]+)\/([a-f0-9]{64})\.jpg$/;
+const frameKeyPattern = /^([^/]+)\/([^/]+)\/([a-f0-9]{64})\/(\d+)-([a-f0-9]{64})\.jpg$/;
+const clipKeyPattern = /^([^/]+)\/([^/]+)\/([a-f0-9]{64})\/([a-f0-9]{64})\.mp4$/;
 
 /**
- * The keys among [keys] whose (user, event, digest) photo_preview lists. The
- * same image can be uploaded and recorded again after it was queued, and the
- * Worker's clock against R2's upload time cannot tell that reliably.
+ * The keys among [keys] that photo_preview, video_frame or video_clip lists.
+ * The same image can be uploaded and recorded again after it was queued, and
+ * the Worker's clock against R2's upload time cannot tell that reliably.
  */
 async function recordedKeys(db: D1Database, keys: string[]): Promise<Set<string>> {
-  const parts = keys.flatMap((objectKey) => {
-    const match = objectKeyPattern.exec(objectKey);
-    return match ? [[match[1], match[2], match[3]]] : [];
-  });
-  if (!parts.length) return new Set();
+  const recorded = new Set<string>();
   // CROSS JOIN keeps the listed keys as the outer loop: one index lookup each.
-  const { results } = await db.prepare(
-    `SELECT p.user_id, p.event_id, p.digest FROM json_each(?1) AS item CROSS JOIN photo_preview AS p
-       ON p.user_id = json_extract(item.value, '$[0]') AND p.event_id = json_extract(item.value, '$[1]')
-         AND p.digest = json_extract(item.value, '$[2]')`,
-  ).bind(JSON.stringify(parts)).all<{ user_id: string; event_id: string; digest: string }>();
-  return new Set(results.map((row) => key(row.user_id, row.event_id, row.digest)));
+  const collect = async (pattern: RegExp, table: string, columns: string[]) => {
+    const parts = keys.flatMap((objectKey) => {
+      const match = pattern.exec(objectKey);
+      return match ? [[objectKey, ...match.slice(1)]] : [];
+    });
+    if (!parts.length) return;
+    const matches = columns.map((column, index) =>
+      `t.${column} = ${column === "position_ms" ? `CAST(json_extract(item.value, '$[${index + 1}]') AS INTEGER)` : `json_extract(item.value, '$[${index + 1}]')`}`);
+    const { results } = await db.prepare(
+      `SELECT json_extract(item.value, '$[0]') AS object_key FROM json_each(?1) AS item CROSS JOIN ${table} AS t ON ${matches.join(" AND ")}`,
+    ).bind(JSON.stringify(parts)).all<{ object_key: string }>();
+    for (const row of results) recorded.add(row.object_key);
+  };
+  await collect(objectKeyPattern, "photo_preview", ["user_id", "event_id", "digest"]);
+  await collect(frameKeyPattern, "video_frame", ["user_id", "event_id", "poster", "position_ms", "digest"]);
+  await collect(clipKeyPattern, "video_clip", ["user_id", "event_id", "poster", "digest"]);
+  return recorded;
 }
 
 export async function purgePhotoCleanup(db: D1Database, bucket: R2Bucket): Promise<number> {

@@ -90,7 +90,7 @@ curl -sS <endpoint> \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeline","arguments":{"date":"2026-10-01","timeZone":"Asia/Tokyo"}}}'
 ```
 
-応答は SSE の `data:` 行に JSON-RPC の結果が入り、ツールの結果は `result.content[0].text` に JSON 文字列で入る。エラーは `result.isError: true` と説明文で返す。
+応答は SSE の `data:` 行に JSON-RPC の結果が入り、ツールの結果は `result.content[0].text` に JSON 文字列で入る（`get_photo_images` と `get_video_frames` は `content[1]` 以降に画像が続く）。エラーは `result.isError: true` と説明文で返す。
 
 ## ツール
 
@@ -104,6 +104,9 @@ curl -sS <endpoint> \
 | `list_corrections` | 期間（最大 31 日）に掛かる補正。`createdBy` は `app` か `ai`。 |
 | `suggest_corrections` | 期間（最大 31 日）の補正の候補。日ごとに `exclude`（飛んだ測位）・`join_stay`（同じ場所の滞在が 45 分以内に続く、または 250m 以内）・`not_stay`（5m/s 以上の移動に挟まれた 15 分以下の名前のない滞在）、期間全体で `name_place`（名前のない場所で 3 回以上か合計 3 時間以上）・`add_place_anchor`（名前付きの場所から 300m 以内だが範囲外で 2 回以上）。 |
 | `get_location_samples` | 1 つの現地の日の中で最大 3 時間の生の測位（時刻・座標・精度、除外されたか、滞在の中か、線に描く座標が違えばその座標）。 |
+| `list_photos` | 期間（最大 31 日）の写真・動画の記録を時刻順に返す。`photoId`・時刻・種別・枚数（`count`）・座標（不明なら `null`）・バックアップ済みの縮小画像の数（`imageCount`）、動画ならコマの数（`frameCount`）。1 回 200 件までで、続きは `nextOffset` を `offset` に渡す。 |
+| `get_photo_images` | 1 つの写真記録（`photoId`）の縮小画像を MCP の image（JPEG、base64）で返す。1 回 4 枚までで、続きは `nextOffset` を `offset` に渡す。 |
+| `get_video_frames` | 1 つの動画記録（`photoId`）のコマを、動画ごと・時刻順に image で返す。`frames` は画像と同じ順で、どの動画か（`video`、`get_photo_images` の順）と動画の中の位置（`atSeconds`）。1 回 4 枚まで。 |
 | `exclude_location_samples`（write） | 範囲（最大 24 時間）の測位を除外する補正を作る。 |
 | `join_stays`（write） | 範囲を 1 つの滞在にする補正を作る。 |
 | `mark_not_stay`（write） | 範囲の滞在を移動にする補正を作る。 |
@@ -117,7 +120,8 @@ curl -sS <endpoint> \
 - 1 日は `timeZone` の現地 0 時から翌日 0 時まで（DST を考慮）。返す時刻は現地時刻のオフセット付き ISO 8601（秒単位）。書き込みのツールの時刻もオフセット付き ISO 8601 で受け取る。日付・タイムゾーン・時刻は入力検証で拒否する。
 - 場所は、滞在の座標がどれかの基準点の半径に入る場所のうち最も近い基準点の場所（アプリの表示と同じ）。
 - 補正の書き込みは `source: "mcp"` で保存し、応答に影響した日の Timeline を含める。アプリは補正を同期し、「この日の補正」に「AI」と表示して取り消せる。場所の書き込みは端末の時計より新しい `updatedAt` で保存する（端末の時計が進んでいても上書きされる）。
-- 読むのはクラウドのバックアップだけ。未ログインで端末に残っている記録、写真の縮小画像、元写真は返さない。
+- 読むのはクラウドのバックアップだけ。未ログインで端末に残っている記録と、元の写真・動画は返さない（クラウドにない）。バックアップした低解像度の動画も返さない（MCP に動画を返す形式がない）。
+- 写真は、アプリがバックアップした縮小画像（長辺 640px 以下・160 KB 以下の JPEG、動画は最初の 1 コマ）を返す。動画の途中は `get_video_frames` のコマで見る（[video-backup.md](./VIDEO-BACKUP.md)）。1 つの記録に複数枚あるとき、画像の並びは撮影順ではなく、1 枚ごとの時刻は分からない。1 回 4 枚までなのは、base64 にしても、応答を 1 MB 程度に制限するクライアントで受け取れるようにするため。写真を見るのに `write` は要らず、発行済みの `read` のトークンでも見られる。
 - initialize の `instructions` で、Remo が利用者の位置・写真の記録であること（日本語の言い回しを含む）、相対日付と IANA タイムゾーンをクライアント側で解決すること、座標が個人の位置情報であることを伝える。`write` のトークンには、補正は記録を変えず取り消せること、候補を確かめてから適用し、大きな変更や場所の統合・削除の前には利用者に確認することも伝える。
 
 ## 1 リクエストあたりの D1 操作
@@ -125,6 +129,8 @@ curl -sS <endpoint> \
 - 認証: 読み取り 1 回。
 - `get_timeline`: 位置チャンク（6 時間ごと）約 5 行と写真記録の範囲読み取り、場所名の全件読み取り、補正の範囲読み取り（`started_at` のインデックス）。
 - `list_stays` / `suggest_corrections`: 補正は期間分を 1 回で読み、記録は 1 日ずつ順に読む。日をまたぐチャンクは 1 回だけ読み、不要になったら捨てるため、メモリはおよそ 1 日分。
+- `list_photos`: 写真記録の範囲読み取り 1 回。1 件ごとに `photo_preview` の主キーの範囲で縮小画像を数える。
+- `get_photo_images` / `get_video_frames`: 記録と画像の一覧の読み取りと、返す画像ごとに R2 の get（Class B）1 回。`photo_preview` 導入前の画像だけは、初回に R2 の list で登録する。
 - 写真記録の範囲読み取りは、削除されていない写真記録だけの時刻のインデックス（`life_event_photo_time_idx`、migration `0025`）を使う。
 
 ## 開発中の確認

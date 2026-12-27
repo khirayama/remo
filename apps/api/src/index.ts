@@ -13,6 +13,7 @@ import { handleMcp } from "./lib/mcp";
 import { photoRoutes } from "./lib/photos";
 import { placeRoutes } from "./lib/places";
 import { sleepRoutes } from "./lib/sleep";
+import { CLIP_UPLOAD_PATH, MAX_CLIP_BYTES, videoRoutes } from "./lib/videos";
 
 export const app = new Hono<{ Bindings: Env }>();
 
@@ -50,11 +51,14 @@ app.use(
   }),
 );
 
-const requestBodyLimit = bodyLimit({
-  maxSize: 2 * 1024 * 1024,
+const limitBody = (maxSize: number) => bodyLimit({
+  maxSize,
   onError: (c) => c.json({ error: { code: "payload_too_large", message: "Request body is too large" } }, 413),
 });
-app.use("/api/v1/*", requestBodyLimit);
+const requestBodyLimit = limitBody(2 * 1024 * 1024);
+const clipBodyLimit = limitBody(MAX_CLIP_BYTES);
+app.use("/api/v1/*", (c, next) =>
+  (c.req.method === "PUT" && CLIP_UPLOAD_PATH.test(c.req.path) ? clipBodyLimit : requestBodyLimit)(c, next));
 app.use("/api/mcp", requestBodyLimit);
 app.use("/api/auth/*", requestBodyLimit);
 
@@ -165,6 +169,8 @@ authed.use("*", noStoreCache);
 authed.use("*", limitUserRequests);
 authed.get("/me", (c) => c.json({ data: c.get("user") }));
 authed.route("/", lifeEventRoutes);
+// First: /photos/:eventId/videos would otherwise be read as a digest.
+authed.route("/", videoRoutes);
 authed.route("/", photoRoutes);
 authed.route("/", placeRoutes);
 authed.route("/", sleepRoutes);
