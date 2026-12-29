@@ -1,12 +1,13 @@
-import { ChangeEvent, FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, KeyboardEvent, ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { EmailChangeDialog, EmailChangedDialog, PasswordChangeDialog } from "./AccountDialogs";
 import { ApiTokenDialog } from "./ApiTokenDialog";
 import { authClient } from "./auth-client";
 import { deleteAccount, deleteAllCloudData, SyncFailure, synchronizeEvents, UnauthorizedError } from "./life-api";
 import { claimRecords, clearEvents, Correction, countUnsavedEvents, dateKey, downloadExport, ExportRange, ExportSummary, forgetAccount, lastBackupKey, LifeEvent, loadDayEvents, loadUploadedPhotos, localDeviceStorageId, migrateLegacyTimeline, newCorrection, Ownership, ownershipFor, Place, readImport, readImportExtras, rememberUploadedPhoto, replaceRecords, storeImported, storeImportExtras, summarizeRange } from "./life-log";
 import { clearDirtyDays, countEvents, deleteLocalEvents, listRecordedDays, loadCorrections, loadDirtyDays, loadEvent, loadEventsInRange, loadRejectedEventIds, loadStoredPlaces, putLocalCorrections, putLocalEvents, putLocalPlace, requestPersistentStorage, storageUsage, StorageUsage } from "./timeline-db";
-import { dayRange, shiftDay, weekDays } from "./day";
+import { dayForKey, dayRange, shiftDay, weekDays } from "./day";
 import { fetchSleepSessions, SleepSession } from "./sleep-api";
 import { buildSheetItems, coverEntry, daySummary, sleepStartedBefore } from "./timeline-sheet";
 import { readPhotoMetadata } from "./photo-metadata";
@@ -18,7 +19,10 @@ import { allStays, AllTimeStayPlace, buildAllTimeStayPlaces, detectDayStays, his
 import { deleteStayIndexCache, loadStayIndexCache, saveStayIndexCache } from "./stay-index-storage";
 import { captureDecision, isFreshFix, isStationary } from "./capture-policy";
 import { IconName } from "./icons";
-import { activityDurationLabel, AppMark, ConfirmDeleteDialog, Dialog, dayDate, elapsedStayLabel, formatBackupTime, formatDate, formatDayTime, formatDayTitle, formatDistance, formatTime, Icon, IconBadge, IconButton, mediaSummary, NumberBadge, SegmentedControl, SheetHandle, Spinner, Switch, TextField, useEscape, useModalFocus } from "./ui";
+import { LicensesDialog, type LicenseKind } from "./LicensesDialog";
+import { activityDurationLabel, announce, AppMark, ConfirmDeleteDialog, Dialog, dayDate, elapsedStayLabel, formatBackupTime, formatDate, formatDayTime, formatDayTitle, formatDistance, formatTime, Icon, IconBadge, IconButton, mediaSummary, NumberBadge, prefersReducedMotion, SegmentedControl, SheetHandle, Spinner, Switch, TextField, useEscape, useModalFocus, weekdayLabel } from "./ui";
+import { type Language, t, useLanguage } from "./i18n";
+import { choosePreference, type Preferences, syncPreferences, type Theme, useDarkTheme, usePreferences } from "./preferences";
 
 const NORMAL_INTERVAL_SECONDS = 10;
 const STATIONARY_INTERVAL_SECONDS = 300; // 5 minutes
@@ -34,7 +38,6 @@ const MAP_COLORS = {
   light: { route: "rgb(14, 133, 119)", focusRoute: "rgb(8, 94, 84)", stay: "rgb(47, 90, 69)" },
   dark: { route: "rgb(88, 203, 185)", focusRoute: "rgb(160, 235, 222)", stay: "rgb(134, 211, 169)" },
 };
-const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 /** `from` blended toward `to` by `amount` (0 to 1); both are `rgb(r, g, b)`. */
 function mixColor(from: string, to: string, amount: number) {
@@ -94,7 +97,7 @@ function hasUsableCoordinates(event: Pick<LifeEvent, "latitude" | "longitude">):
 }
 
 function coordinates(event: { latitude?: number; longitude?: number }) {
-  return hasUsableCoordinates(event) ? `${event.latitude.toFixed(5)}, ${event.longitude.toFixed(5)}` : "位置情報なし";
+  return hasUsableCoordinates(event) ? `${event.latitude.toFixed(5)}, ${event.longitude.toFixed(5)}` : t("位置情報なし");
 }
 
 /** The place the user named at [coordinate]: the nearest anchor whose radius reaches it. */
@@ -105,7 +108,7 @@ function namedPlaceAt(places: Place[], coordinate: { latitude: number; longitude
 /** How far a named place reaches, for the history sheet. */
 function placeReach(place: Place) {
   const extra = place.anchors?.length ?? 0;
-  return `半径${place.radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS}m${extra ? ` · ほか${extra}地点` : ""}`;
+  return t("半径{0}m{1}", place.radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS, extra ? t(" · ほか{0}地点", extra) : "");
 }
 
 const CORRECTION_LABELS: Record<TimelineCorrectionKind, string> = {
@@ -150,7 +153,7 @@ function placeLabel(places: Place[], coordinate: { latitude: number; longitude: 
 }
 
 function eventMediaSummary(event: Pick<LifeEvent, "mediaType" | "photoCount">) {
-  return event.mediaType === "video" ? `動画 ${event.photoCount}本` : `写真 ${event.photoCount}枚`;
+  return event.mediaType === "video" ? t("動画 {0}本", event.photoCount) : t("写真 {0}枚", event.photoCount);
 }
 
 function mediaSummaryOf(events: LifeEvent[]) {
@@ -174,7 +177,7 @@ function AuthScreen({ onClose }: { onClose: () => void }) {
   const [notice, setNotice] = useState<string>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const modalRef = useModalFocus<HTMLElement>();
+  const modalRef = useModalFocus<HTMLDivElement>();
   useEscape(onClose);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -189,15 +192,15 @@ function AuthScreen({ onClose }: { onClose: () => void }) {
       if (result.error) {
         // The server may require a confirmed address before the first sign-in.
         setMessage(result.error.code === "EMAIL_NOT_VERIFIED"
-          ? "メールアドレスの確認が必要です。届いた確認メールのリンクを開いてから、もう一度ログインしてください。"
-          : result.error.status === 429 ? "試行回数が多すぎます。しばらくしてから再度お試しください。"
-          : result.error.message ?? "認証に失敗しました。");
+          ? t("メールアドレスの確認が必要です。届いた確認メールのリンクを開いてから、もう一度ログインしてください。")
+          : result.error.status === 429 ? t("試行回数が多すぎます。しばらくしてから再度お試しください。")
+          : result.error.message ?? t("認証に失敗しました。"));
       } else if (signUp && !(result.data as { token?: string | null } | null)?.token) {
         setSignUp(false);
-        setNotice("確認メールを送信しました。メール内のリンクを開いてからログインしてください。");
+        setNotice(t("確認メールを送信しました。メール内のリンクを開いてからログインしてください。"));
       }
     } catch {
-      setMessage("接続できませんでした。通信環境を確認してください。");
+      setMessage(t("接続できませんでした。通信環境を確認してください。"));
     } finally {
       setIsSubmitting(false);
     }
@@ -208,42 +211,42 @@ function AuthScreen({ onClose }: { onClose: () => void }) {
     setMessage(undefined);
   }
 
-  return <main ref={modalRef} data-modal tabIndex={-1} className="auth-screen" role="dialog" aria-modal="true" aria-label="ログイン">
+  return <div ref={modalRef} data-modal tabIndex={-1} className="auth-screen" role="dialog" aria-modal="true" aria-label={t("ログイン")}>
     <div className="auth-column">
-      <div className="auth-top"><IconButton icon="close" label="閉じる" onClick={onClose}/></div>
+      <div className="auth-top"><IconButton icon="close" label={t("閉じる")} onClick={onClose}/></div>
       <div className="auth-brand"><span className="auth-brand-mark"><AppMark size={30}/></span><span>remo</span></div>
-      <h1>毎日を、静かに。<br/>自分のために。</h1>
-      <p className="auth-lead">位置と写真を1日の地図にまとめて、あとから眺められます。ログインすると記録がバックアップされ、Webや他の端末でも見られます。</p>
+      <h1>{t("毎日を、静かに。")}<br/>{t("自分のために。")}</h1>
+      <p className="auth-lead">{t("位置と写真を1日の地図にまとめて、あとから眺められます。ログインすると記録がバックアップされ、Webや他の端末でも見られます。")}</p>
       <form className="auth-card" onSubmit={(event) => void submit(event)}>
-        <SegmentedControl label="認証モード" value={signUp ? "signup" : "login"} options={[
-          { value: "login", label: "ログイン" },
-          { value: "signup", label: "新規登録" },
+        <SegmentedControl label={t("認証モード")} value={signUp ? "signup" : "login"} options={[
+          { value: "login", label: t("ログイン") },
+          { value: "signup", label: t("新規登録") },
         ]} onChange={(next) => selectMode(next === "signup")}/>
         <div className="auth-heading">
-          <h2>{signUp ? "はじめましょう" : "おかえりなさい"}</h2>
-          <p>{signUp ? "メールアドレスとパスワードで登録します。" : "登録したメールアドレスでログインします。"}</p>
+          <h2>{signUp ? t("はじめましょう") : t("おかえりなさい")}</h2>
+          <p>{signUp ? t("メールアドレスとパスワードで登録します。") : t("登録したメールアドレスでログインします。")}</p>
         </div>
-        <TextField className="rounded" label="メールアドレス" leading="email" type="email" autoComplete={signUp ? "username" : "email"} value={email} onChange={(event) => setEmail(event.target.value)} required/>
+        <TextField className="rounded" label={t("メールアドレス")} leading="email" type="email" autoComplete={signUp ? "username" : "email"} value={email} onChange={(event) => setEmail(event.target.value)} required/>
         <TextField
           className="rounded"
-          label="パスワード"
+          label={t("パスワード")}
           leading="lock"
           type={showPassword ? "text" : "password"}
           autoComplete={signUp ? "new-password" : "current-password"}
           minLength={8}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          supporting={signUp ? "8文字以上" : undefined}
+          supporting={signUp ? t("8文字以上") : undefined}
           required
-          trailing={<IconButton icon={showPassword ? "visibilityOff" : "visibility"} label={showPassword ? "パスワードを隠す" : "パスワードを表示"} onClick={() => setShowPassword((value) => !value)}/>}
+          trailing={<IconButton icon={showPassword ? "visibilityOff" : "visibility"} label={showPassword ? t("パスワードを隠す") : t("パスワードを表示")} onClick={() => setShowPassword((value) => !value)}/>}
         />
         {notice && <p className="notice-container" role="status"><Icon name="email" size={20}/><span>{notice}</span></p>}
         {message && <p className="error-container" role="alert"><Icon name="errorOutline" size={20}/><span>{message}</span></p>}
-        <button className="filled-button wide" disabled={isSubmitting}>{isSubmitting ? <Spinner size={20} light/> : signUp ? "アカウントを作成" : "ログイン"}</button>
+        <button className="filled-button wide" disabled={isSubmitting}>{isSubmitting ? <Spinner size={20} light/> : signUp ? t("アカウントを作成") : t("ログイン")}</button>
       </form>
-      <button type="button" className="text-button auth-skip" onClick={onClose}>ログインせずに使う</button>
+      <button type="button" className="text-button auth-skip" onClick={onClose}>{t("ログインせずに使う")}</button>
     </div>
-  </main>;
+  </div>;
 }
 
 // ---- Map ------------------------------------------------------------------
@@ -268,7 +271,7 @@ function mapFocus(activity: TimelineActivity): MapFocus {
 function centerInView(map: L.Map, target: L.LatLngExpression, zoom: number, insets: MapInsets, animate: boolean) {
   const offset = L.point((insets.left - insets.right) / 2, (insets.top - insets.bottom) / 2);
   const center = map.unproject(map.project(target, zoom).subtract(offset), zoom);
-  map.setView(center, zoom, { animate });
+  map.setView(center, zoom, { animate: animate && !prefersReducedMotion() });
 }
 
 /** Fits every point into the visible area, matching Android's fitMap. */
@@ -284,7 +287,7 @@ function fitMap(map: L.Map, points: [number, number][], insets: MapInsets, anima
     centerInView(map, bounds.getCenter(), points.length === 1 ? 17 : 18, insets, animate);
     return;
   }
-  map.fitBounds(bounds, { paddingTopLeft: [insets.left + 48, insets.top + 48], paddingBottomRight: [insets.right + 48, insets.bottom + 48], maxZoom: 18, animate });
+  map.fitBounds(bounds, { paddingTopLeft: [insets.left + 48, insets.top + 48], paddingBottomRight: [insets.right + 48, insets.bottom + 48], maxZoom: 18, animate: animate && !prefersReducedMotion() });
 }
 
 function photoMarkerHtml(preview: string | undefined, count: number, isVideo: boolean) {
@@ -308,6 +311,10 @@ function placeMarkerOpacity(lastVisitedAt: string, now: number) {
 
 type SavedView = { center: L.LatLng; zoom: number };
 
+/** Leaflet moves and zooms a focused map with the arrow, + and - keys, without telling anyone. */
+const MAP_KEYS_HINT = "矢印キーで地図を動かし、+ と - で拡大・縮小します";
+const mapMotion = () => prefersReducedMotion() ? { zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, inertia: false } : {};
+
 function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, places, placeNames, selectedPlaceId, getInsets, onSelectPhotos, onSelectPlace }: { timeline: TimelineRenderSnapshot; previews: Map<string, string>; viewKey: string; focus?: MapFocus; currentLocation?: CurrentLocation; places?: AllTimeStayPlace[]; placeNames: Place[]; selectedPlaceId?: string; getInsets: () => MapInsets; onSelectPhotos: (photos: LifeEvent[]) => void; onSelectPlace: (place: AllTimeStayPlace) => void }) {
   const mapElementRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -329,7 +336,9 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
   const [ready, setReady] = useState(false);
   const { movementSegments, stayClusters, photoClusters, mapNodes } = timeline;
   const allPlaces = places !== undefined;
-  const { route: ROUTE_COLOR, focusRoute: FOCUS_ROUTE_COLOR, stay: STAY_COLOR } = MAP_COLORS[useMediaQuery(DARK_QUERY) ? "dark" : "light"];
+  // The popups hold texts.
+  const language = useLanguage();
+  const { route: ROUTE_COLOR, focusRoute: FOCUS_ROUTE_COLOR, stay: STAY_COLOR } = MAP_COLORS[useDarkTheme() ? "dark" : "light"];
   useEffect(() => { onSelectPhotosRef.current = onSelectPhotos; }, [onSelectPhotos]);
   useEffect(() => { onSelectPlaceRef.current = onSelectPlace; }, [onSelectPlace]);
   const isToday = !allPlaces && viewKey === dateKey(new Date());
@@ -341,7 +350,7 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
   useEffect(() => {
     const element = mapElementRef.current;
     if (!element) return;
-    const map = L.map(element, { attributionControl: true, zoomControl: false, minZoom: 2, maxZoom: MAP_MAX_ZOOM, worldCopyJump: true }).setView(DEFAULT_CENTER, 11);
+    const map = L.map(element, { attributionControl: true, zoomControl: false, minZoom: 2, maxZoom: MAP_MAX_ZOOM, worldCopyJump: true, ...mapMotion() }).setView(DEFAULT_CENTER, 11);
     map.attributionControl.setPrefix(false);
     L.tileLayer(TILE_URL, { maxZoom: MAP_MAX_ZOOM, attribution: TILE_ATTRIBUTION }).addTo(map);
     mapRef.current = map;
@@ -416,7 +425,7 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
       }).addTo(layer);
       const popupKey = `stay:${stay.events[0]?.event.id ?? stay.id}`;
       (circle as L.Circle & { remoPopupKey?: string }).remoPopupKey = popupKey;
-      circle.bindPopup(`<div class="map-popup"><strong>${escapeHtml(namedPlaceAt(placeNames, stay)?.name ?? "滞在")}</strong><span>${escapeHtml(formatTime(stay.startedAt))} – ${escapeHtml(formatTime(stay.endedAt))} · ${escapeHtml(elapsedStayLabel(stay.durationMs))}</span></div>`, { className: "remo-popup", closeButton: false });
+      circle.bindPopup(`<div class="map-popup"><strong>${escapeHtml(namedPlaceAt(placeNames, stay)?.name ?? t("滞在"))}</strong><span>${escapeHtml(formatTime(stay.startedAt))} – ${escapeHtml(formatTime(stay.endedAt))} · ${escapeHtml(elapsedStayLabel(stay.durationMs))}</span></div>`, { className: "remo-popup", closeButton: false });
       if (openPopupKey === popupKey) popupToRestore = circle;
     });
     // Stays at the same spot share one label ("1·6"), so their numbers never stack.
@@ -434,22 +443,38 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
       L.polyline(focus.path, { renderer, color: FOCUS_ROUTE_COLOR, weight: 6, opacity: 1, lineCap: "round", lineJoin: "round", interactive: false }).addTo(layer);
     }
     popupToRestore?.openPopup();
-  }, [FOCUS_ROUTE_COLOR, ROUTE_COLOR, STAY_COLOR, allPlaces, focus, movementSegments, placeNames, ready, stayClusters]);
+  }, [FOCUS_ROUTE_COLOR, ROUTE_COLOR, STAY_COLOR, allPlaces, focus, language, movementSegments, placeNames, ready, stayClusters]);
 
   // Previews arrive a few at a time; only the photo markers depend on them.
   useEffect(() => {
     const layer = photoLayerRef.current;
     if (!ready || !layer) return;
+    // The markers are drawn again whenever a preview arrives; the focus stays on the same photos.
+    const focusedPhoto = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.photo : undefined;
     layer.clearLayers();
     if (allPlaces) return;
     const dimmed = Boolean(focus);
     photoClusters.forEach((cluster: PhotoCluster) => {
       const first = cluster.events[0];
       const icon = L.divIcon({ className: "remo-photo-marker", html: photoMarkerHtml(previews.get(first?.id), cluster.photoCount + cluster.videoCount, first?.mediaType === "video"), iconSize: [48, 48], iconAnchor: [24, 24] });
-      const marker = L.marker([cluster.latitude, cluster.longitude], { icon, title: mediaSummary(cluster.photoCount, cluster.videoCount), zIndexOffset: 300, opacity: dimmed ? 0.4 : 1 }).addTo(layer);
-      marker.on("click", () => onSelectPhotosRef.current(cluster.events));
+      const summary = mediaSummary(cluster.photoCount, cluster.videoCount);
+      const marker = L.marker([cluster.latitude, cluster.longitude], { icon, title: summary, zIndexOffset: 300, opacity: dimmed ? 0.4 : 1 }).addTo(layer);
+      const open = () => onSelectPhotosRef.current(cluster.events);
+      marker.on("click", open);
+      const element = marker.getElement();
+      if (!element || !first) return;
+      element.setAttribute("aria-label", `${formatTime(first.startedAt)} ${summary}`);
+      element.dataset.photo = first.id;
+      // Leaflet makes the marker a button but only answers to the pointer.
+      element.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        event.stopPropagation();
+        open();
+      });
+      if (focusedPhoto === first.id) element.focus({ preventScroll: true });
     });
-  }, [allPlaces, focus, photoClusters, previews, ready]);
+  }, [allPlaces, focus, language, photoClusters, previews, ready]);
 
   // Current location changes frequently while capturing. Keep it in its own
   // layer so a new GPS sample does not rebuild every route/photo/stay layer.
@@ -464,9 +489,9 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
     const point: L.LatLngExpression = [currentLocation.latitude, currentLocation.longitude];
     const marker = currentLocationMarkerRef.current ?? L.circleMarker(point, { radius: 8, color: "#ffffff", weight: 3, fillColor: "#1a73e8", fillOpacity: 1, className: "current-location-marker" }).addTo(layer);
     marker.setLatLng(point);
-    marker.bindPopup(`<div class="map-popup"><strong>現在地</strong><span>${escapeHtml(coordinates(currentLocation))}</span></div>`, { className: "remo-popup", closeButton: false });
+    marker.bindPopup(`<div class="map-popup"><strong>${t("現在地")}</strong><span>${escapeHtml(coordinates(currentLocation))}</span></div>`, { className: "remo-popup", closeButton: false });
     currentLocationMarkerRef.current = marker;
-  }, [currentLocation, ready]);
+  }, [currentLocation, language, ready]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -502,28 +527,28 @@ function LeafletMap({ timeline, previews, viewKey, focus, currentLocation, place
     if (!ready || !map || !focus || allPlaces) return;
     const insets = getInsets();
     if (focus.path.length > 1) {
-      map.fitBounds(L.latLngBounds(focus.path), { paddingTopLeft: [insets.left + 40, insets.top + 40], paddingBottomRight: [insets.right + 40, insets.bottom + 40], maxZoom: 18, animate: true });
+      map.fitBounds(L.latLngBounds(focus.path), { paddingTopLeft: [insets.left + 40, insets.top + 40], paddingBottomRight: [insets.right + 40, insets.bottom + 40], maxZoom: 18, animate: !prefersReducedMotion() });
     } else {
       centerInView(map, [focus.latitude, focus.longitude], Math.max(map.getZoom(), 16), insets, true);
     }
   }, [allPlaces, focus, getInsets, ready]);
 
   return <div className="leaflet-map-shell">
-    <div className="leaflet-map" ref={mapElementRef} aria-label={allPlaces ? "これまでに滞在した場所の地図" : "位置情報と写真の地図"}/>
+    <div id="map" className="leaflet-map" ref={mapElementRef} role="application" aria-label={allPlaces ? t("これまでに滞在した場所の地図") : t("位置情報と写真の地図")} aria-description={t(MAP_KEYS_HINT)}/>
     <div className="map-controls map-controls-end">
-      {currentLocation && <MapControlButton icon="myLocation" label="現在地を表示" onClick={() => { const map = mapRef.current; if (map) centerInView(map, [currentLocation.latitude, currentLocation.longitude], 16, getInsets(), true); }}/>}
-      <MapControlButton icon="zoomOutMap" label={allPlaces ? "すべての滞在場所を表示" : "この日の記録全体を表示"} disabled={!fitPoints.length} onClick={() => { const map = mapRef.current; if (map) fitMap(map, fitPoints, getInsets(), true); }}/>
+      {currentLocation && <MapControlButton icon="myLocation" label={t("現在地を表示")} onClick={() => { const map = mapRef.current; if (map) centerInView(map, [currentLocation.latitude, currentLocation.longitude], 16, getInsets(), true); }}/>}
+      <MapControlButton icon="zoomOutMap" label={allPlaces ? t("すべての滞在場所を表示") : t("この日の記録全体を表示")} disabled={!fitPoints.length} onClick={() => { const map = mapRef.current; if (map) fitMap(map, fitPoints, getInsets(), true); }}/>
     </div>
   </div>;
 }
 
 /** 48px floating control drawn on top of the map. */
-function MapControlButton({ icon, label, disabled, onClick }: { icon: IconName; label: string; disabled?: boolean; onClick: () => void }) {
-  return <button type="button" className="map-control-button" onClick={onClick} disabled={disabled} aria-label={label} title={label}><Icon name={icon}/></button>;
+function MapControlButton({ id, icon, label, disabled, onClick }: { id?: string; icon: IconName; label: string; disabled?: boolean; onClick: () => void }) {
+  return <button id={id} type="button" className="map-control-button" onClick={onClick} disabled={disabled} aria-label={label} title={label}><Icon name={icon}/></button>;
 }
 
 function RecordingPill({ recording, issue, onClick }: { recording: boolean; issue?: string; onClick: () => void }) {
-  return <button type="button" className="recording-pill" onClick={onClick} aria-label={issue ?? (recording ? "記録中" : "記録を停止中")} title={issue}><i className={issue ? "warn" : recording ? "live" : ""}/>{issue ?? (recording ? "記録中" : "記録を停止中")}</button>;
+  return <button type="button" className="recording-pill" onClick={onClick} aria-label={issue ?? (recording ? t("記録中") : t("記録を停止中"))} title={issue}><i className={issue ? "warn" : recording ? "live" : ""}/>{issue ?? (recording ? t("記録中") : t("記録を停止中"))}</button>;
 }
 
 // ---- Timeline sheet -------------------------------------------------------
@@ -570,20 +595,19 @@ function DayHeader({ selectedDate, onDateChange }: { selectedDate: string; onDat
   const today = dateKey(new Date());
   const isToday = selectedDate >= today;
   const yesterday = (() => { const date = dayDate(today); date.setDate(date.getDate() - 1); return dateKey(date); })();
-  const relative = selectedDate === today ? "今日" : selectedDate === yesterday ? "昨日" : undefined;
+  const relative = selectedDate === today ? t("今日") : selectedDate === yesterday ? t("昨日") : undefined;
   return <div className="day-header">
     <div className="day-title date-control">
-      <span><strong>{formatDayTitle(dayDate(selectedDate))}</strong><small>{[`${selectedDate.slice(0, 4)}年`, relative].filter(Boolean).join(" · ")}</small></span>
+      <span><strong role="heading" aria-level={2}>{formatDayTitle(dayDate(selectedDate))}</strong><small>{[t("{0}年", selectedDate.slice(0, 4)), relative].filter(Boolean).join(" · ")}</small></span>
       <Icon name="expandMore" size={20}/>
-      <DateInput label="日付を選択" value={selectedDate} onChange={onDateChange}/>
+      <DateInput label={t("日付を選択")} value={selectedDate} onChange={onDateChange}/>
     </div>
-    {!isToday && <button type="button" className="text-button" onClick={() => onDateChange(today)}>今日</button>}
-    <IconButton icon="chevronLeft" label="前の日" onClick={() => onDateChange(shiftDay(selectedDate, -1))}/>
-    <IconButton icon="chevronRight" label="次の日" onClick={() => onDateChange(shiftDay(selectedDate, 1))} disabled={isToday}/>
+    {!isToday && <button type="button" className="text-button" onClick={() => onDateChange(today)}>{t("今日")}</button>}
+    <IconButton icon="chevronLeft" label={t("前の日")} onClick={() => onDateChange(shiftDay(selectedDate, -1))}/>
+    <IconButton icon="chevronRight" label={t("次の日")} onClick={() => onDateChange(shiftDay(selectedDate, 1))} disabled={isToday}/>
   </div>;
 }
 
-const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 /** A drag this far sideways turns the week instead of picking a day. */
 const WEEK_SWIPE_PX = 40;
 
@@ -592,7 +616,7 @@ function WeekStrip({ storageId, revision, selectedDate, onDateChange }: { storag
   const today = dateKey(new Date());
   // Any day of the week on screen; it leaves the selected day while browsing.
   const [shownDay, setShownDay] = useState(selectedDate);
-  useEffect(() => setShownDay(selectedDate), [selectedDate]);
+  useEffect(() => { setShownDay(selectedDate); setKeyDay(undefined); }, [selectedDate]);
   const days = weekDays(shownDay);
   const [first, last] = [days[0], days[6]];
   const [recorded, setRecorded] = useState<ReadonlySet<string>>(new Set());
@@ -605,12 +629,35 @@ function WeekStrip({ storageId, revision, selectedDate, onDateChange }: { storag
     return () => { cancelled = true; };
   }, [first, last, revision, storageId]);
   const canGoNext = last < today;
-  const turn = (weeks: number) => { if (weeks < 0 || canGoNext) setShownDay(shiftDay(shownDay, weeks * 7)); };
+  const canPick = (day: string) => day <= today && day >= EARLIEST_DATE;
+  const turn = (weeks: number) => {
+    if (weeks > 0 && !canGoNext) return;
+    const next = shiftDay(shownDay, weeks * 7);
+    setShownDay(next);
+    const shown = weekDays(next);
+    announce(`${formatDayTitle(dayDate(shown[0]))} – ${formatDayTitle(dayDate(shown[6]))}`);
+  };
+  // Tab reaches one day; the arrow keys move between them, also into another week.
+  const daysRef = useRef<HTMLDivElement>(null);
+  const tabStop = days.includes(selectedDate) && canPick(selectedDate) ? selectedDate : days.filter(canPick).at(-1);
+  const [keyDay, setKeyDay] = useState<string>();
+  useEffect(() => {
+    if (keyDay) daysRef.current?.querySelector<HTMLElement>(`[data-day="${keyDay}"]`)?.focus();
+  }, [keyDay]);
+  const onDayKey = (event: KeyboardEvent<HTMLButtonElement>, day: string) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = dayForKey(event.key, day);
+    if (!target) return;
+    event.preventDefault();
+    const next = target > today ? today : target < EARLIEST_DATE ? EARLIEST_DATE : target;
+    if (!days.includes(next)) setShownDay(next);
+    setKeyDay(next);
+  };
   const dragRef = useRef<{ x: number; y: number } | undefined>(undefined);
   const swipedRef = useRef(false);
-  return <div className="week-strip" role="group" aria-label="週">
-    <button type="button" className="week-turn" aria-label="前の週" onClick={() => turn(-1)}><Icon name="chevronLeft" size={20}/></button>
-    <div className="week-days"
+  return <div className="week-strip">
+    <button type="button" className="week-turn" aria-label={t("前の週")} onClick={() => turn(-1)}><Icon name="chevronLeft" size={20}/></button>
+    <div ref={daysRef} className="week-days" role="toolbar" aria-label={t("週")}
       onPointerDown={(event) => { dragRef.current = { x: event.clientX, y: event.clientY }; swipedRef.current = false; }}
       onPointerCancel={() => { dragRef.current = undefined; }}
       onPointerUp={(event) => {
@@ -624,12 +671,12 @@ function WeekStrip({ storageId, revision, selectedDate, onDateChange }: { storag
       }}
       // A swipe that ends on the day it started on is not a tap on that day.
       onClickCapture={(event) => { if (swipedRef.current) { swipedRef.current = false; event.stopPropagation(); } }}
-    >{days.map((day, index) => <button type="button" key={day} className="week-day" disabled={day > today || day < EARLIEST_DATE} aria-pressed={day === selectedDate} aria-label={`${formatDayTitle(dayDate(day))}${recorded.has(day) ? "、記録あり" : ""}`} onClick={() => onDateChange(day)}>
-      <small>{WEEKDAYS[index]}</small>
+    >{days.map((day, index) => <button type="button" key={day} data-day={day} className="week-day" disabled={!canPick(day)} tabIndex={day === (keyDay && days.includes(keyDay) ? keyDay : tabStop) ? 0 : -1} onKeyDown={(event) => onDayKey(event, day)} aria-pressed={day === selectedDate} aria-current={day === today ? "date" : undefined} aria-label={`${formatDayTitle(dayDate(day))}${recorded.has(day) ? t("、記録あり") : ""}`} onClick={() => onDateChange(day)}>
+      <small>{weekdayLabel(index)}</small>
       <span>{Number(day.slice(8))}</span>
       <i className={recorded.has(day) ? "recorded" : undefined}/>
     </button>)}</div>
-    <button type="button" className="week-turn" aria-label="次の週" disabled={!canGoNext} onClick={() => turn(1)}><Icon name="chevronRight" size={20}/></button>
+    <button type="button" className="week-turn" aria-label={t("次の週")} disabled={!canGoNext} onClick={() => turn(1)}><Icon name="chevronRight" size={20}/></button>
   </div>;
 }
 
@@ -671,14 +718,14 @@ function StayCover({ entries, previews, onOpen }: { entries: LifeEvent[]; previe
   return <button type="button" className="stay-cover" onClick={onOpen} aria-label={summary}>
     <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed((current) => new Set(current).add(url))}/>
     {cover.mediaType === "video" && <Icon name="playCircle" size={32} className="stay-cover-video"/>}
-    {count > 1 && <span className="stay-cover-count">{entries.some((entry) => entry.mediaType === "video") ? summary : `${count}枚`}</span>}
+    {count > 1 && <span className="stay-cover-count">{entries.some((entry) => entry.mediaType === "video") ? summary : t("{0}枚", count)}</span>}
   </button>;
 }
 
 /** Row geometry shared by every timeline entry so the rail stays continuous. */
 function TimelineRow({ startedAt, endedAt, isFirst, isLast, badge, children }: { startedAt: string; endedAt?: string; isFirst: boolean; isLast: boolean; badge: ReactNode; children: ReactNode }) {
   return <li className={`timeline-row${isFirst ? " first" : ""}${isLast ? " last" : ""}`}>
-    <time className="timeline-row-time" dateTime={startedAt}><span>{formatTime(startedAt)}</span>{endedAt && <small>{formatTime(endedAt)}</small>}</time>
+    <time className="timeline-row-time" dateTime={startedAt} aria-hidden="true"><span>{formatTime(startedAt)}</span>{endedAt && <small>{formatTime(endedAt)}</small>}</time>
     <span className="timeline-row-badge">{badge}</span>
     <div className="timeline-row-content">{children}</div>
   </li>;
@@ -696,21 +743,21 @@ function ActivityRow({ activity, stayNumber, placeName, isFirst, isLast, selecte
         button over the card so a click anywhere on it still selects. */}
     <div className={`row-card ${activity.kind}${selected ? " selected" : ""}`}>
       <button type="button" className="row-card-select" aria-pressed={selected} onClick={onFocus}>
-        {/* The times sit in the rail, outside the button; repeat them for screen readers. */}
+        {/* The rail's times are outside the button, so they are hidden there and said here. */}
         <span className="sr-only">{`${stayNumber ? `${stayNumber} ` : ""}${formatTime(activity.startedAt)}〜${formatTime(activity.endedAt)} `}</span>
-        <RowTitle title={stay ? placeName ?? "滞在" : isMostlyUntracked(activity) ? "記録なし" : "移動"} trailing={activityDurationLabel(activity.durationMs)}/>
+        <RowTitle title={stay ? placeName ?? t("滞在") : isMostlyUntracked(activity) ? t("記録なし") : t("移動")} trailing={activityDurationLabel(activity.durationMs)}/>
         {!stay && <span className="row-subtitle">{isMostlyUntracked(activity)
-          ? `直線距離 ${formatDistance(activity.distanceMeters)}`
-          : activity.untrackedMs > 0 ? `${formatDistance(activity.distanceMeters)}・うち記録なし ${activityDurationLabel(activity.untrackedMs)}` : formatDistance(activity.distanceMeters)}</span>}
+          ? t("直線距離 {0}", formatDistance(activity.distanceMeters))
+          : activity.untrackedMs > 0 ? t("{0}・うち記録なし {1}", formatDistance(activity.distanceMeters), activityDurationLabel(activity.untrackedMs)) : formatDistance(activity.distanceMeters)}</span>}
       </button>
       {activity.photos.length > 0 && (stay
         ? <StayCover entries={activity.photos} previews={previews} onOpen={() => onSelectPhotos(activity.photos)}/>
         : <PhotoStrip entries={activity.photos} previews={previews} onOpen={() => onSelectPhotos(activity.photos)}/>)}
       {stay && selected && <div className="row-card-actions">
-        {!placeName && <button type="button" className="text-button row-card-action" onClick={onNamePlace}><Icon name="edit" size={18}/>名前を付ける</button>}
-        <button type="button" className="text-button row-card-action" onClick={onOpenHistory}><Icon name="restore" size={18}/>この場所の訪問履歴</button>
-        {onJoinPrevious && <button type="button" className="text-button row-card-action" onClick={onJoinPrevious}><Icon name="route" size={18}/>前の滞在とつなげる</button>}
-        <button type="button" className="text-button row-card-action" onClick={onNotStay}><Icon name="eventBusy" size={18}/>滞在ではない</button>
+        {!placeName && <button type="button" className="text-button row-card-action" onClick={onNamePlace}><Icon name="edit" size={18}/>{t("名前を付ける")}</button>}
+        <button type="button" className="text-button row-card-action" onClick={onOpenHistory}><Icon name="restore" size={18}/>{t("この場所の訪問履歴")}</button>
+        {onJoinPrevious && <button type="button" className="text-button row-card-action" onClick={onJoinPrevious}><Icon name="route" size={18}/>{t("前の滞在とつなげる")}</button>}
+        <button type="button" className="text-button row-card-action" onClick={onNotStay}><Icon name="eventBusy" size={18}/>{t("滞在ではない")}</button>
       </div>}
     </div>
   </TimelineRow>;
@@ -724,8 +771,8 @@ function SleepRow({ session, day, isFirst, isLast }: { session: SleepSession; da
   // Both times sit in the rail like the phone apps; the subtitle names the bedtime and wake-up.
   return <TimelineRow startedAt={startedAt.toISOString()} endedAt={endedAt.toISOString()} isFirst={isFirst} isLast={isLast} badge={<IconBadge name="bedtime" tone="indigo"/>}>
     <div className="row-card sleep">
-      <RowTitle title="睡眠" trailing={activityDurationLabel(session.endedAt - session.startedAt)}/>
-      <span className="row-subtitle">{`${startedBefore ? "前日 " : ""}${formatTime(startedAt)} 就寝 → ${formatTime(endedAt)} 起床`}</span>
+      <RowTitle title={t("睡眠")} trailing={activityDurationLabel(session.endedAt - session.startedAt)}/>
+      <span className="row-subtitle">{t("{0}{1} 就寝 → {2} 起床", startedBefore ? t("前日 ") : "", formatTime(startedAt), formatTime(endedAt))}</span>
     </div>
   </TimelineRow>;
 }
@@ -735,9 +782,10 @@ function PhotoGroupRow({ entries, isFirst, isLast, previews, onOpen }: { entries
   const last = entries.at(-1)!.startedAt;
   return <TimelineRow startedAt={first} endedAt={formatTime(last) !== formatTime(first) ? last : undefined} isFirst={isFirst} isLast={isLast} badge={<IconBadge name="photoCamera" tone="amber"/>}>
     <div className="row-card">
-      <button type="button" className="row-card-select" onClick={onOpen}>
+      <button type="button" className="row-card-select" aria-haspopup="dialog" onClick={onOpen}>
+        <span className="sr-only">{`${formatTime(first)}${formatTime(last) !== formatTime(first) ? `〜${formatTime(last)}` : ""} `}</span>
         <RowTitle title={mediaSummaryOf(entries)}/>
-        {entries.every((entry) => !hasUsableCoordinates(entry)) && <span className="row-subtitle">位置情報なし</span>}
+        {entries.every((entry) => !hasUsableCoordinates(entry)) && <span className="row-subtitle">{t("位置情報なし")}</span>}
       </button>
       <PhotoStrip entries={entries} previews={previews} onOpen={onOpen}/>
     </div>
@@ -746,16 +794,17 @@ function PhotoGroupRow({ entries, isFirst, isLast, previews, onOpen }: { entries
 
 function StayPlacesSection({ places, placeNames, onOpenHistory }: { places: StayPlace[]; placeNames: Place[]; onOpenHistory: (place: MapCoordinate) => void }) {
   const [expanded, setExpanded] = useState(false);
+  const id = useId();
   const ordered = useMemo(() => [...places].sort((a, b) => b.visitCount - a.visitCount || b.totalDurationMs - a.totalDurationMs), [places]);
   return <section className="stay-places">
-    <button type="button" className="stay-places-header" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
-      <span><strong>滞在した場所</strong><small>{places.length}か所 · 100m以内の滞在は同じ場所にまとめています</small></span>
+    <h3><button type="button" className="stay-places-header" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
+      <span><strong>{t("滞在した場所")}</strong><small>{t("{0}か所 · 100m以内の滞在は同じ場所にまとめています", places.length)}</small></span>
       <Icon name={expanded ? "expandLess" : "expandMore"}/>
-    </button>
-    {expanded && <ul>{ordered.map((place) => <li key={place.id}>
-      <button type="button" className="stay-place-row" onClick={() => onOpenHistory(place)} aria-label={`${placeLabel(placeNames, place)}の訪問履歴`}>
+    </button></h3>
+    {expanded && <ul>{ordered.map((place, index) => <li key={place.id}>
+      <button type="button" className="stay-place-row" onClick={() => onOpenHistory(place)} aria-haspopup="dialog" aria-label={t("{0}の訪問履歴", placeLabel(placeNames, place))} aria-describedby={`${id}-${index}`}>
         <IconBadge name="place" tone="green"/>
-        <div><strong>{placeLabel(placeNames, place)}</strong><small>{place.visitCount}回 · 合計{activityDurationLabel(place.totalDurationMs)} · {place.visits.map((visit: StayCluster) => formatTime(visit.startedAt)).join(" / ")}</small></div>
+        <div><strong>{placeLabel(placeNames, place)}</strong><small id={`${id}-${index}`}>{t("{0}回 · 合計{1} · {2}", place.visitCount, activityDurationLabel(place.totalDurationMs), place.visits.map((visit: StayCluster) => formatTime(visit.startedAt)).join(" / "))}</small></div>
         <Icon name="chevronRight" className="stay-place-chevron"/>
       </button>
     </li>)}</ul>}
@@ -764,21 +813,22 @@ function StayPlacesSection({ places, placeNames, onOpenHistory }: { places: Stay
 
 /** Fixes that jump off the route, and the corrections laid over the day, with undo. */
 function DayCorrectionsSection({ outliers, corrections, onExclude, onUndo }: { outliers: OutlierCandidate[]; corrections: Correction[]; onExclude: () => void; onUndo: (correction: Correction) => void }) {
+  const id = useId();
   if (!outliers.length && !corrections.length) return null;
   return <section className="day-corrections">
     {outliers.length > 0 && <div className="day-correction-row outlier">
       <IconBadge name="route" tone="amber"/>
-      <div><strong>飛んだ測位 {outliers.length}か所</strong><small>線から大きく外れてすぐ戻る測位です。除外すると線と滞在から外します（元の記録は残ります）。</small></div>
-      <button type="button" className="text-button" onClick={onExclude}>除外する</button>
+      <div><strong id={`${id}-outliers`}>{t("飛んだ測位 {0}か所", outliers.length)}</strong><small>{t("線から大きく外れてすぐ戻る測位です。除外すると線と滞在から外します（元の記録は残ります）。")}</small></div>
+      <button type="button" className="text-button" aria-describedby={`${id}-outliers`} onClick={onExclude}>{t("除外する")}</button>
     </div>}
     {corrections.length > 0 && <>
-      <div className="section-label-row"><span>この日の補正</span><small>{corrections.length}件</small></div>
+      <div className="section-label-row"><h3>{t("この日の補正")}</h3><small>{t("{0}件", corrections.length)}</small></div>
       <ul className="day-correction-list">{corrections.map((correction) => <li key={correction.id} className="day-correction-row">
-        <div>
-          <strong>{CORRECTION_LABELS[correction.kind]}{correction.source === "mcp" && <span className="token-badge">AI</span>}</strong>
+        <div id={`${id}-${correction.id}`}>
+          <strong>{t(CORRECTION_LABELS[correction.kind])}{correction.source === "mcp" && <span className="token-badge">AI</span>}</strong>
           <small>{timeOf(correction.startedAt)}{correction.endedAt > correction.startedAt && timeOf(correction.endedAt) !== timeOf(correction.startedAt) ? `–${timeOf(correction.endedAt)}` : ""}</small>
         </div>
-        <button type="button" className="text-button" onClick={() => onUndo(correction)}>取り消す</button>
+        <button type="button" className="text-button" aria-describedby={`${id}-${correction.id}`} onClick={() => onUndo(correction)}>{t("取り消す")}</button>
       </li>)}</ul>
     </>}
   </section>;
@@ -797,10 +847,10 @@ function nearestAnchorDistance(place: Place, point: { latitude: number; longitud
 /** Picks a place to merge into [target]. */
 function MergePlaceDialog({ target, candidates, onDismiss, onMerge }: { target: Place; candidates: MergeCandidate[]; onDismiss: () => void; onMerge: (candidate: MergeCandidate) => void }) {
   const full = (target.anchors?.length ?? 0) >= MAX_PLACE_ANCHORS;
-  return <Dialog title="近くの場所をまとめる" onDismiss={onDismiss} actions={<button type="button" className="text-button" onClick={onDismiss}>キャンセル</button>}>
-    <p>選んだ場所の滞在を「{target.name}」として表示します。名前のある場所を選ぶと、その場所は「{target.name}」に統合されます。</p>
-    {full ? <p className="dialog-strong">これ以上地点を追加できません（{MAX_PLACE_ANCHORS}地点まで）。</p>
-      : candidates.length === 0 ? <p>1km以内にまとめられる場所はありません。</p>
+  return <Dialog title={t("近くの場所をまとめる")} onDismiss={onDismiss} actions={<button type="button" className="text-button" onClick={onDismiss}>{t("キャンセル")}</button>}>
+    <p>{t("選んだ場所の滞在を「{0}」として表示します。名前のある場所を選ぶと、その場所は「{1}」に統合されます。", target.name, target.name)}</p>
+    {full ? <p className="dialog-strong">{t("これ以上地点を追加できません（{0}地点まで）。", MAX_PLACE_ANCHORS)}</p>
+      : candidates.length === 0 ? <p>{t("1km以内にまとめられる場所はありません。")}</p>
         : <ul className="merge-candidates">{candidates.map((candidate) => <li key={candidate.id}>
           <button type="button" className="stay-place-row" onClick={() => onMerge(candidate)}>
             <IconBadge name="place" tone={candidate.place ? "teal" : "green"}/>
@@ -814,14 +864,14 @@ function MergePlaceDialog({ target, candidates, onDismiss, onMerge }: { target: 
 function PlaceNameDialog({ current, onDismiss, onSave }: { current?: Place; onDismiss: () => void; onSave: (name: string) => void }) {
   const [name, setName] = useState(current?.name ?? "");
   const trimmed = name.trim();
-  return <Dialog title={current ? "場所の名前を変更" : "場所に名前を付ける"} onDismiss={onDismiss} actions={<>
-    {current && <button type="button" className="text-button danger" onClick={() => onSave("")}>名前を削除</button>}
-    <button type="button" className="text-button" onClick={onDismiss}>キャンセル</button>
-    <button type="button" className="text-button" disabled={!trimmed || trimmed === current?.name} onClick={() => onSave(trimmed)}>保存</button>
+  return <Dialog title={current ? t("場所の名前を変更") : t("場所に名前を付ける")} onDismiss={onDismiss} actions={<>
+    {current && <button type="button" className="text-button danger" onClick={() => onSave("")}>{t("名前を削除")}</button>}
+    <button type="button" className="text-button" onClick={onDismiss}>{t("キャンセル")}</button>
+    <button type="button" className="text-button" disabled={!trimmed || trimmed === current?.name} onClick={() => onSave(trimmed)}>{t("保存")}</button>
   </>}>
-    <p>自宅や職場などの名前を付けると、座標の代わりに表示されます。ログイン中は他の端末にも同期されます。</p>
+    <p>{t("自宅や職場などの名前を付けると、座標の代わりに表示されます。ログイン中は他の端末にも同期されます。")}</p>
     <form onSubmit={(event) => { event.preventDefault(); if (trimmed && trimmed !== current?.name) onSave(trimmed); }}>
-      <TextField label="名前" value={name} maxLength={80} onChange={(event) => setName(event.target.value)}/>
+      <TextField label={t("名前")} value={name} maxLength={80} onChange={(event) => setName(event.target.value)}/>
     </form>
   </Dialog>;
 }
@@ -842,34 +892,35 @@ function PlaceHistorySheet({ history, place, placeNames, mergeCandidates, indexE
   const named = namedPlaceAt(placeNames, place);
   const [naming, setNaming] = useState(false);
   const [merging, setMerging] = useState(false);
+  const id = useId();
   const modalRef = useModalFocus<HTMLElement>();
   useEscape(onClose);
   return <div className="scrim sheet-scrim" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-    <section ref={modalRef} data-modal tabIndex={-1} className="modal-sheet" role="dialog" aria-modal="true" aria-label="訪問履歴">
+    <section ref={modalRef} data-modal tabIndex={-1} className="modal-sheet" role="dialog" aria-modal="true" aria-label={named ? t("{0}の訪問履歴", named.name) : t("訪問履歴")}>
       <SheetHandle/>
       <header className="modal-sheet-header">
-        <div><h2>{named?.name ?? "訪問履歴"}</h2><p>{named ? `${coordinates(named)} · ${placeReach(named)}` : `${coordinates(place)} · 100m以内の滞在`}</p></div>
-        <IconButton icon="edit" label={named ? "場所の名前を変更" : "場所に名前を付ける"} onClick={() => setNaming(true)}/>
-        <IconButton icon="close" label="閉じる" onClick={onClose}/>
+        <div><h2>{named?.name ?? t("訪問履歴")}</h2><p>{named ? `${coordinates(named)} · ${placeReach(named)}` : t("{0} · 100m以内の滞在", coordinates(place))}</p></div>
+        <IconButton icon="edit" label={named ? t("場所の名前を変更") : t("場所に名前を付ける")} onClick={() => setNaming(true)}/>
+        <IconButton icon="close" label={t("閉じる")} onClick={onClose}/>
       </header>
       {named && <div className="place-reach">
         <div className="place-reach-row">
-          <span>範囲</span>
-          <SegmentedControl kind="radios" className="segmented compact" label="場所の範囲" value={String(named.radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS)} options={PLACE_RADIUS_OPTIONS.map((radius) => ({ value: String(radius), label: `${radius}m` }))} onChange={(next) => onSavePlace({ ...named, radiusMeters: Number(next), updatedAt: Date.now() })}/>
+          <span>{t("範囲")}</span>
+          <SegmentedControl className="segmented compact" label={t("場所の範囲")} value={String(named.radiusMeters ?? DEFAULT_PLACE_RADIUS_METERS)} options={PLACE_RADIUS_OPTIONS.map((radius) => ({ value: String(radius), label: `${radius}m` }))} onChange={(next) => onSavePlace({ ...named, radiusMeters: Number(next), updatedAt: Date.now() })}/>
         </div>
         {(named.anchors ?? []).length > 0 && <ul className="place-anchors">{named.anchors!.map((anchor, index) => <li key={`${anchor.latitude},${anchor.longitude},${index}`}>
-          <span>{coordinates(anchor)} · 半径{anchor.radiusMeters}m</span>
-          <button type="button" className="text-button" onClick={() => onSavePlace({ ...named, anchors: named.anchors!.filter((_, other) => other !== index), updatedAt: Date.now() })}>外す</button>
+          <span id={`${id}-${index}`}>{t("{0} · 半径{1}m", coordinates(anchor), anchor.radiusMeters)}</span>
+          <button type="button" className="text-button" aria-describedby={`${id}-${index}`} onClick={() => onSavePlace({ ...named, anchors: named.anchors!.filter((_, other) => other !== index), updatedAt: Date.now() })}>{t("外す")}</button>
         </li>)}</ul>}
-        <button type="button" className="text-button" onClick={() => setMerging(true)}><Icon name="place" size={18}/>近くの場所をまとめる</button>
+        <button type="button" className="text-button" onClick={() => setMerging(true)}><Icon name="place" size={18}/>{t("近くの場所をまとめる")}</button>
       </div>}
       {history ? <>
         <div className="place-history-summary">
-          <SummaryChip icon="place" tone="green" text={`${history.visits.length}回`}/>
-          <SummaryChip icon="calendarMonth" tone="teal" text={`${history.dayCount}日`}/>
-          <SummaryChip icon="restore" tone="amber" text={`合計${activityDurationLabel(history.totalDurationMs)}`}/>
+          <SummaryChip icon="place" tone="green" text={t("{0}回", history.visits.length)}/>
+          <SummaryChip icon="calendarMonth" tone="teal" text={t("{0}日", history.dayCount)}/>
+          <SummaryChip icon="restore" tone="amber" text={t("合計{0}", activityDurationLabel(history.totalDurationMs))}/>
         </div>
-        {first && <p className="place-history-since">{formatDate(first.startedAt)}から記録</p>}
+        {first && <p className="place-history-since">{t("{0}から記録", formatDate(first.startedAt))}</p>}
         <ol className="place-history-list">{days.map(({ day, visits }) => <li key={day}>
           <button type="button" className="place-history-day" onClick={() => onOpenDay(day)}>
             <span>
@@ -880,8 +931,8 @@ function PlaceHistorySheet({ history, place, placeNames, mergeCandidates, indexE
           </button>
         </li>)}</ol>
       </> : indexError
-        ? <div className="all-places-status error"><Icon name="errorOutline" size={20}/><span>訪問履歴を集計できませんでした</span><button type="button" className="text-button" onClick={onRetryIndex}>再試行</button></div>
-        : <div className="all-places-status"><Spinner size={20}/><span>過去の記録を集計しています…</span></div>}
+        ? <div className="all-places-status error"><Icon name="errorOutline" size={20}/><span>{t("訪問履歴を集計できませんでした")}</span><button type="button" className="text-button" onClick={onRetryIndex}>{t("再試行")}</button></div>
+        : <div className="all-places-status"><Spinner size={20}/><span>{t("過去の記録を集計しています…")}</span></div>}
     </section>
     {naming && <PlaceNameDialog current={named} onDismiss={() => setNaming(false)} onSave={(name) => { setNaming(false); onRename(place, named, name); }}/>}
     {merging && named && <MergePlaceDialog target={named} candidates={mergeCandidates(named)} onDismiss={() => setMerging(false)} onMerge={(candidate) => { setMerging(false); onMerge(named, candidate); }}/>}
@@ -899,39 +950,46 @@ const PLACE_LIST_PAGE = 50;
 /** Sheet content of the all-places map: every place ever stayed at, most visited first. */
 function AllPlacesSheetContent({ places, placeNames, stays, progress, error, period, selectedPlaceId, collapsed, onPeriodChange, onRetry, onSelectPlace }: { places?: AllTimeStayPlace[]; placeNames: Place[]; stays?: StaySummary[]; progress?: StayIndexProgress; /** The stay index could not be read. */ error?: boolean; period: PlacePeriod; selectedPlaceId?: string; /** The sheet is collapsed to its peek: the list is clipped. */ collapsed: boolean; onPeriodChange: (period: PlacePeriod) => void; onRetry: () => void; onSelectPlace: (place: AllTimeStayPlace) => void }) {
   const [limit, setLimit] = useState(PLACE_LIST_PAGE);
+  const id = useId();
+  const listRef = useRef<HTMLUListElement>(null);
+  function showMore() {
+    setLimit((value) => value + PLACE_LIST_PAGE);
+    // On to the first added place: the button is gone after the last page.
+    requestAnimationFrame(() => listRef.current?.children[limit]?.querySelector("button")?.focus());
+  }
   useEffect(() => setLimit(PLACE_LIST_PAGE), [period]);
   const dayCount = useMemo(() => new Set(stays?.map((stay) => dateKey(stay.startedAt))).size, [stays]);
   return <>
     <div className="all-places-header">
-      <strong>滞在した場所</strong>
-      <SegmentedControl className="segmented compact" label="期間" value={period} options={PLACE_PERIODS} onChange={onPeriodChange}/>
+      <strong role="heading" aria-level={2}>{t("滞在した場所")}</strong>
+      <SegmentedControl className="segmented compact" label={t("期間")} value={period} options={PLACE_PERIODS.map((option) => ({ ...option, label: t(option.label) }))} onChange={onPeriodChange}/>
     </div>
     <div className="day-summary">
       {!places || !stays
         ? error
-          ? <span className="all-places-status error"><Icon name="errorOutline" size={20}/><span>過去の記録を集計できませんでした</span><button type="button" className="text-button" onClick={onRetry}>再試行</button></span>
-          : <span className="all-places-status"><Spinner size={20}/><span>過去の記録を集計しています…{progress && progress.total > 0 ? ` ${progress.done}/${progress.total}日` : ""}</span></span>
+          ? <span className="all-places-status error"><Icon name="errorOutline" size={20}/><span>{t("過去の記録を集計できませんでした")}</span><button type="button" className="text-button" onClick={onRetry}>{t("再試行")}</button></span>
+          : <span className="all-places-status"><Spinner size={20}/><span>{t("過去の記録を集計しています…{0}", progress && progress.total > 0 ? t(" {0}/{1}日", progress.done, progress.total) : "")}</span></span>
         : places.length === 0
-          ? <span className="day-summary-empty">この期間の滞在はありません</span>
+          ? <span className="day-summary-empty">{t("この期間の滞在はありません")}</span>
           : <>
-            <SummaryChip icon="place" tone="green" text={`${places.length}か所`}/>
-            <SummaryChip icon="calendarMonth" tone="teal" text={`${dayCount}日`}/>
-            <SummaryChip icon="restore" tone="amber" text={`滞在 ${stays.length}回`}/>
+            <SummaryChip icon="place" tone="green" text={t("{0}か所", places.length)}/>
+            <SummaryChip icon="calendarMonth" tone="teal" text={t("{0}日", dayCount)}/>
+            <SummaryChip icon="restore" tone="amber" text={t("滞在 {0}回", stays.length)}/>
           </>}
     </div>
     {/* Below the peek the list is clipped; without inert its rows would
         still be in the tab order of the collapsed sheet. */}
     <div inert={collapsed}>
       {places && places.length > 0 && <>
-        <div className="section-label-row all-places-label"><span>訪問回数の多い順</span><small>100m以内は同じ場所</small></div>
-        <ul className="all-places-list">{places.slice(0, limit).map((place, index) => <li key={place.id}>
-          <button type="button" className={`stay-place-row${place.id === selectedPlaceId ? " selected" : ""}`} onClick={() => onSelectPlace(place)} aria-label={`${index + 1}. ${placeLabel(placeNames, place)}の訪問履歴`}>
+        <div className="section-label-row all-places-label"><h3>{t("訪問回数の多い順")}</h3><small>{t("100m以内は同じ場所")}</small></div>
+        <ul ref={listRef} className="all-places-list">{places.slice(0, limit).map((place, index) => <li key={place.id}>
+          <button type="button" className={`stay-place-row${place.id === selectedPlaceId ? " selected" : ""}`} onClick={() => onSelectPlace(place)} aria-haspopup="dialog" aria-current={place.id === selectedPlaceId || undefined} aria-label={t("{0}. {1}の訪問履歴", index + 1, placeLabel(placeNames, place))} aria-describedby={`${id}-${index}`}>
             <NumberBadge value={index + 1}/>
-            <div><strong>{placeLabel(placeNames, place)}</strong><small>{place.visits.length}回 · {place.dayCount}日 · 合計{activityDurationLabel(place.totalDurationMs)} · 最終 {formatDate(place.lastVisitedAt)}</small></div>
+            <div><strong>{placeLabel(placeNames, place)}</strong><small id={`${id}-${index}`}>{t("{0}回 · {1}日 · 合計{2} · 最終 {3}", place.visits.length, place.dayCount, activityDurationLabel(place.totalDurationMs), formatDate(place.lastVisitedAt))}</small></div>
             <Icon name="chevronRight" className="stay-place-chevron"/>
           </button>
         </li>)}</ul>
-        {places.length > limit && <button type="button" className="text-button all-places-more" onClick={() => setLimit((value) => value + PLACE_LIST_PAGE)}>さらに表示（残り{places.length - limit}か所）</button>}
+        {places.length > limit && <button type="button" className="text-button all-places-more" onClick={showMore}>{t("さらに表示（残り{0}か所）", places.length - limit)}</button>}
       </>}
     </div>
   </>;
@@ -940,18 +998,18 @@ function AllPlacesSheetContent({ places, placeNames, stays, progress, error, per
 function EmptyTimeline({ autoCapture, onStartCapture }: { autoCapture: boolean; onStartCapture: () => void }) {
   return <div className="empty-timeline">
     <IconBadge name="eventBusy" tone="neutral" size={56} iconSize={28}/>
-    <strong>この日の記録はありません</strong>
-    <p>{autoCapture ? "移動や滞在、撮影した写真がここに並びます。" : "位置情報の記録をオンにすると、このタブを開いている間の移動や滞在がここに並びます。"}</p>
-    {!autoCapture && <button type="button" className="filled-button" onClick={onStartCapture}>記録を始める</button>}
+    <strong>{t("この日の記録はありません")}</strong>
+    <p>{autoCapture ? t("移動や滞在、撮影した写真がここに並びます。") : t("位置情報の記録をオンにすると、このタブを開いている間の移動や滞在がここに並びます。")}</p>
+    {!autoCapture && <button type="button" className="filled-button" onClick={onStartCapture}>{t("記録を始める")}</button>}
   </div>;
 }
 
 type HomeMode = "day" | "all";
 
 function ModeToggle({ mode, onChange }: { mode: HomeMode; onChange: (mode: HomeMode) => void }) {
-  return <SegmentedControl className="mode-toggle" label="地図の表示" value={mode} options={[
-    { value: "day", label: "日ごと" },
-    { value: "all", label: "すべて" },
+  return <SegmentedControl className="mode-toggle" label={t("地図の表示")} value={mode} options={[
+    { value: "day", label: t("日ごと") },
+    { value: "all", label: t("すべて") },
   ]} onChange={onChange}/>;
 }
 
@@ -1012,7 +1070,7 @@ function TimelineHome({ storageId, revision, dayEvents, sleep, loadedDate, loadi
       latitude: place.latitude,
       longitude: place.longitude,
       distanceMeters: nearestAnchorDistance(target, place),
-      detail: `${place.visits.length}回 · 最終 ${formatDate(place.lastVisitedAt)}`,
+      detail: t("{0}回 · 最終 {1}", place.visits.length, formatDate(place.lastVisitedAt)),
     }));
     const named = placeNames.filter((place) => !place.deleted && place.id !== target.id).map((place): MergeCandidate => ({
       id: place.id,
@@ -1020,7 +1078,7 @@ function TimelineHome({ storageId, revision, dayEvents, sleep, loadedDate, loadi
       latitude: place.latitude,
       longitude: place.longitude,
       distanceMeters: Math.min(...placeAnchors(place).map((anchor) => nearestAnchorDistance(target, anchor))),
-      detail: "名前のある場所",
+      detail: t("名前のある場所"),
       place,
     }));
     return [...named, ...unnamed]
@@ -1059,7 +1117,7 @@ function TimelineHome({ storageId, revision, dayEvents, sleep, loadedDate, loadi
     return () => observer.disconnect();
   }, [desktop]);
   // A collapsed sheet should always show the day header, not a mid-list row.
-  useEffect(() => { if (!expanded) scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }, [expanded]);
+  useEffect(() => { if (!expanded) scrollRef.current?.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" }); }, [expanded]);
 
   const getInsets = useCallback((): MapInsets => {
     const rect = sheetRef.current?.getBoundingClientRect();
@@ -1104,22 +1162,41 @@ function TimelineHome({ storageId, revision, dayEvents, sleep, loadedDate, loadi
     onDateChange(day);
   }
 
-  return <section className={`timeline-home${desktop ? " desktop" : ""}`}>
-    <LeafletMap timeline={timeline} previews={previews} viewKey={loadedDate} focus={focus} currentLocation={currentLocation} places={mode === "all" ? places ?? [] : undefined} placeNames={placeNames} selectedPlaceId={selectedPlaceId} getInsets={getInsets} onSelectPhotos={onSelectPhotos} onSelectPlace={selectPlace}/>
+  // The day itself is not in the focus when it changes, so say it once its records are read.
+  const spokenRef = useRef(loadedDate);
+  useEffect(() => {
+    if (loading || !loadedDate || spokenRef.current === loadedDate) return;
+    const first = !spokenRef.current;
+    spokenRef.current = loadedDate;
+    if (first) return;
+    announce([
+      formatDayTitle(dayDate(loadedDate)),
+      summary.distanceMeters >= 1 && formatDistance(summary.distanceMeters),
+      summary.stayCount > 0 && t("滞在 {0}", summary.stayCount),
+      summary.mediaCount > 0 && t("写真と動画 {0}件", summary.mediaCount),
+      items.length === 0 && t("記録はありません"),
+    ].filter(Boolean).join(", "));
+  }, [items, loadedDate, loading, summary]);
+
+  const map = <LeafletMap timeline={timeline} previews={previews} viewKey={loadedDate} focus={focus} currentLocation={currentLocation} places={mode === "all" ? places ?? [] : undefined} placeNames={placeNames} selectedPlaceId={selectedPlaceId} getInsets={getInsets} onSelectPhotos={onSelectPhotos} onSelectPlace={selectPlace}/>;
+  // The map comes after the sheet: Tab reaches the day before the map's many markers.
+  return <main className={`timeline-home${desktop ? " desktop" : ""}`}>
+    <h1 className="sr-only">Remo</h1>
+    <button type="button" className="skip-link" onClick={() => document.getElementById("map")?.focus()}>{t("地図へ移動")}</button>
     <div className="map-controls map-controls-start">
       <div className="map-controls-row">
-        <MapControlButton icon="settings" label="設定" onClick={onOpenSettings}/>
+        <MapControlButton id="open-settings" icon="settings" label={t("設定")} onClick={onOpenSettings}/>
         <RecordingPill recording={autoCapture} issue={captureIssue} onClick={onOpenSettings}/>
       </div>
       <ModeToggle mode={mode} onChange={setMode}/>
     </div>
-    <section ref={sheetRef} className={`timeline-sheet${expanded || desktop ? " expanded" : ""}`} aria-label={mode === "all" ? "滞在した場所" : "この日の記録"} aria-busy={loading || undefined}>
+    <section ref={sheetRef} className={`timeline-sheet${expanded || desktop ? " expanded" : ""}`} aria-label={mode === "all" ? t("滞在した場所") : t("この日の記録")} aria-busy={loading || undefined}>
       {!desktop && <div
         className="sheet-drag"
         role="button"
         tabIndex={0}
         aria-expanded={expanded}
-        aria-label={expanded ? "記録シートを閉じる" : "記録シートを開く"}
+        aria-label={expanded ? t("記録シートを閉じる") : t("記録シートを開く")}
         onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setExpanded((value) => !value); } }}
         onPointerDown={(event) => { dragStartRef.current = event.clientY; event.currentTarget.setPointerCapture(event.pointerId); }}
         onPointerUp={(event) => {
@@ -1137,20 +1214,20 @@ function TimelineHome({ storageId, revision, dayEvents, sleep, loadedDate, loadi
             <DayHeader selectedDate={selectedDate} onDateChange={onDateChange}/>
             <div className="day-summary">
               {loading
-                ? <span className="all-places-status"><Spinner size={20}/><span>記録を読み込んでいます…</span></span>
+                ? <span className="all-places-status"><Spinner size={20}/><span>{t("記録を読み込んでいます…")}</span></span>
                 : summary.distanceMeters < 1 && summary.stayCount === 0 && summary.mediaCount === 0 && summary.sleepMs === 0
-                  ? <span className="day-summary-empty">記録はありません</span>
+                  ? <span className="day-summary-empty">{t("記録はありません")}</span>
                   : <>
                     {summary.distanceMeters >= 1 && <SummaryChip icon="route" tone="teal" text={formatDistance(summary.distanceMeters)}/>}
-                    {summary.stayCount > 0 && <SummaryChip icon="place" tone="green" text={`滞在 ${summary.stayCount}`}/>}
-                    {summary.mediaCount > 0 && <SummaryChip icon="photoCamera" tone="amber" text={String(summary.mediaCount)} label={`写真と動画 ${summary.mediaCount}件`}/>}
+                    {summary.stayCount > 0 && <SummaryChip icon="place" tone="green" text={t("滞在 {0}", summary.stayCount)}/>}
+                    {summary.mediaCount > 0 && <SummaryChip icon="photoCamera" tone="amber" text={String(summary.mediaCount)} label={t("写真と動画 {0}件", summary.mediaCount)}/>}
                     {summary.sleepMs > 0 && <SummaryChip icon="bedtime" tone="indigo" text={activityDurationLabel(summary.sleepMs)}/>}
                   </>}
             </div>
             <div inert={sheetCollapsed}>
               <WeekStrip storageId={storageId} revision={revision} selectedDate={selectedDate} onDateChange={onDateChange}/>
               {!loading && (items.length ? <>
-                <div className="section-label-row"><span>タイムライン</span><small>{items.length}件</small></div>
+                <div className="section-label-row"><h3>{t("タイムライン")}</h3><small>{t("{0}件", items.length)}</small></div>
                 <ol className="timeline-list">{items.map((item, index) => item.kind === "sleep"
                   ? <SleepRow key={item.id} session={item.session} day={loadedDate} isFirst={index === 0} isLast={index === items.length - 1}/>
                   : item.kind === "activity"
@@ -1163,10 +1240,11 @@ function TimelineHome({ storageId, revision, dayEvents, sleep, loadedDate, loadi
           </>}
       </div>
     </section>
+    {map}
     {namingPlace && <PlaceNameDialog onDismiss={() => setNamingPlace(undefined)} onSave={(name) => { setNamingPlace(undefined); onRenamePlace(namingPlace, undefined, name); }}/>}
     {mode === "day" && historyPlace && <PlaceHistorySheet history={dayHistory} place={historyPlace} placeNames={placeNames} mergeCandidates={mergeCandidates} indexError={stayIndex.error} onRetryIndex={onRetryIndex} onClose={() => setHistoryPlace(undefined)} onOpenDay={openDay} onRename={onRenamePlace} onSavePlace={onSavePlace} onMerge={onMergePlace}/>}
     {mode === "all" && showPlaceHistory && selectedPlace && <PlaceHistorySheet history={historyOf(selectedPlace.visits)} place={selectedPlace} placeNames={placeNames} mergeCandidates={mergeCandidates} indexError={stayIndex.error} onRetryIndex={onRetryIndex} onClose={() => setShowPlaceHistory(false)} onOpenDay={openDay} onRename={onRenamePlace} onSavePlace={onSavePlace} onMerge={onMergePlace}/>}
-  </section>;
+  </main>;
 }
 
 // ---- Photos ---------------------------------------------------------------
@@ -1208,18 +1286,18 @@ function PhotoListSheet({ photos, previews, signedIn, onClose, onEditLocation }:
   const modalRef = useModalFocus<HTMLElement>();
   useEscape(onClose);
   return <div className="scrim sheet-scrim" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-    <section ref={modalRef} data-modal tabIndex={-1} className="modal-sheet" role="dialog" aria-modal="true" aria-label="写真と動画">
+    <section ref={modalRef} data-modal tabIndex={-1} className="modal-sheet" role="dialog" aria-modal="true" aria-label={t("写真と動画")}>
       <SheetHandle/>
       <header className="modal-sheet-header">
-        <div><h2>写真と動画</h2><p>{mediaSummaryOf(sorted)} · {first === last ? first : `${first}–${last}`}</p></div>
-        <IconButton icon="close" label="閉じる" onClick={onClose}/>
+        <div><h2>{t("写真と動画")}</h2><p>{mediaSummaryOf(sorted)} · {first === last ? first : `${first}–${last}`}</p></div>
+        <IconButton icon="close" label={t("閉じる")} onClick={onClose}/>
       </header>
       <div className="photo-grid">{sorted.flatMap((photo) => {
         const remote = remotePhotos.get(photo.id);
         const images: Array<{ url?: string; digest?: string }> = remote?.length ? remote : [{ url: previews.get(photo.id) }];
         return images.map(({ url, digest }, index) => <div className="photo-grid-tile" key={`${photo.id}:${index}`}>
           <PhotoThumb event={photo} preview={url} onClick={() => setSelectedPhoto({ photo, url, digest })} large/>
-          <span className="photo-grid-meta"><time>{formatTime(photo.startedAt)}</time>{index === 0 && photo.photoCount > 1 && <small>{photo.photoCount}</small>}</span>
+          <span className="photo-grid-meta" aria-hidden="true"><time>{formatTime(photo.startedAt)}</time>{index === 0 && photo.photoCount > 1 && <small>{photo.photoCount}</small>}</span>
         </div>);
       })}</div>
     </section>
@@ -1238,8 +1316,8 @@ function VideoFrames({ posterUrl, frameUrls, onFail }: { posterUrl: string; fram
     const timer = window.setTimeout(() => setIndex(index + 1 < frameUrls.length ? index + 1 : undefined), VIDEO_FRAME_MS);
     return () => window.clearTimeout(timer);
   }, [index, frameUrls.length]);
-  return <button type="button" className="photo-viewer-frames" aria-label={index === undefined ? "動画のコマを順に表示" : "コマの表示を止める"} onClick={() => setIndex(index === undefined ? 0 : undefined)}>
-    <img src={index === undefined ? posterUrl : frameUrls[index]} crossOrigin={index === undefined ? undefined : "use-credentials"} alt="選択した動画のコマ" onError={() => index === undefined ? onFail() : setIndex(undefined)}/>
+  return <button type="button" className="photo-viewer-frames" aria-label={index === undefined ? t("動画のコマを順に表示") : t("コマの表示を止める")} onClick={() => setIndex(index === undefined ? 0 : undefined)}>
+    <img src={index === undefined ? posterUrl : frameUrls[index]} crossOrigin={index === undefined ? undefined : "use-credentials"} alt={t("選択した動画のコマ")} onError={() => index === undefined ? onFail() : setIndex(undefined)}/>
     {index === undefined && <Icon name="playCircle" size={56} className="photo-viewer-play"/>}
   </button>;
 }
@@ -1259,22 +1337,22 @@ function PhotoViewer({ photo, imageUrl, digest, onClose, onEdit }: { photo: Life
   useEffect(() => setFailed(false), [imageUrl]);
   const modalRef = useModalFocus<HTMLDivElement>();
   useEscape(onClose);
-  return <div ref={modalRef} data-modal tabIndex={-1} className="photo-viewer" role="dialog" aria-modal="true" aria-label="メディアを拡大表示">
+  return <div ref={modalRef} data-modal tabIndex={-1} className="photo-viewer" role="dialog" aria-modal="true" aria-label={t("メディアを拡大表示")}>
     {clipUrl
       ? <video className="photo-viewer-video" src={clipUrl} poster={imageUrl} crossOrigin="use-credentials" controls playsInline preload="metadata" onError={() => setVideo((current) => current && { ...current, clipUrl: undefined })}/>
       : imageUrl && !failed && video?.frameUrls.length
       ? <VideoFrames posterUrl={imageUrl} frameUrls={video.frameUrls} onFail={() => setFailed(true)}/>
       : imageUrl && !failed
-      ? <img src={imageUrl} alt={isVideo ? "選択した動画のサムネイル" : "選択した写真"} onError={() => setFailed(true)}/>
-      : <div className="photo-viewer-missing"><Icon name="imageNotSupported" size={40}/><strong>{failed ? "画像を表示できませんでした" : "この端末に画像がありません"}</strong><span>{failed ? "通信環境を確認して、もう一度開いてください" : "撮影日時と位置の記録だけが残っています"}</span></div>}
-    {isVideo && imageUrl && !failed && !clipUrl && !video?.frameUrls.length && <span className="photo-viewer-kind"><Icon name="videocam" size={18}/>最初のコマだけがバックアップされています</span>}
+      ? <img src={imageUrl} alt={isVideo ? t("選択した動画のサムネイル") : t("選択した写真")} onError={() => setFailed(true)}/>
+      : <div className="photo-viewer-missing"><Icon name="imageNotSupported" size={40}/><strong>{failed ? t("画像を表示できませんでした") : t("この端末に画像がありません")}</strong><span>{failed ? t("通信環境を確認して、もう一度開いてください") : t("撮影日時と位置の記録だけが残っています")}</span></div>}
+    {isVideo && imageUrl && !failed && !clipUrl && !video?.frameUrls.length && <span className="photo-viewer-kind"><Icon name="videocam" size={18}/>{t("最初のコマだけがバックアップされています")}</span>}
     <div className="photo-viewer-top">
-      <IconButton icon="close" label="閉じる" onClick={onClose}/>
+      <IconButton icon="close" label={t("閉じる")} onClick={onClose}/>
       <div><strong>{formatDayTime(photo.startedAt)}</strong><span>{eventMediaSummary(photo)}</span></div>
     </div>
     <div className="photo-viewer-bottom">
-      <span>{coordinates(photo)}{isEstimatedPhotoLocation(photo) && <small>位置ログから推定</small>}</span>
-      <button type="button" className="tonal-button on-dark" onClick={onEdit}><Icon name="editLocationAlt" size={18}/>位置を補正</button>
+      <span>{coordinates(photo)}{isEstimatedPhotoLocation(photo) && <small>{t("位置ログから推定")}</small>}</span>
+      <button type="button" className="tonal-button on-dark" onClick={onEdit}><Icon name="editLocationAlt" size={18}/>{t("位置を補正")}</button>
     </div>
   </div>;
 }
@@ -1288,7 +1366,7 @@ function LocationPicker({ value, onChange }: { value?: MapCoordinate; onChange: 
   useEffect(() => {
     const element = elementRef.current;
     if (!element) return;
-    const map = L.map(element, { attributionControl: true, zoomControl: false, minZoom: 2, maxZoom: MAP_MAX_ZOOM }).setView(value ? [value.latitude, value.longitude] : DEFAULT_CENTER, value ? 16 : 11);
+    const map = L.map(element, { attributionControl: true, zoomControl: false, minZoom: 2, maxZoom: MAP_MAX_ZOOM, ...mapMotion() }).setView(value ? [value.latitude, value.longitude] : DEFAULT_CENTER, value ? 16 : 11);
     map.attributionControl.setPrefix(false);
     L.tileLayer(TILE_URL, { maxZoom: MAP_MAX_ZOOM, attribution: TILE_ATTRIBUTION }).addTo(map);
     map.on("click", (event) => onChangeRef.current({ latitude: Number(event.latlng.lat.toFixed(6)), longitude: Number(event.latlng.lng.toFixed(6)) }));
@@ -1306,31 +1384,40 @@ function LocationPicker({ value, onChange }: { value?: MapCoordinate; onChange: 
     }
     if (!markerRef.current) markerRef.current = L.circleMarker([value.latitude, value.longitude], { radius: 9, color: "#ffffff", weight: 3, fillColor: "#2f5a45", fillOpacity: 1, className: "picker-marker" }).addTo(map);
     else markerRef.current.setLatLng([value.latitude, value.longitude]);
-    map.setView([value.latitude, value.longitude], Math.max(map.getZoom(), 16), { animate: true });
+    map.setView([value.latitude, value.longitude], Math.max(map.getZoom(), 16), { animate: !prefersReducedMotion() });
   }, [value]);
-  return <div className="location-picker"><div className="location-picker-map" ref={elementRef} aria-label="補正後の写真位置を選ぶ地図"/><span className="location-picker-hint">地図をタップして位置を選択</span></div>;
+  return <div className="location-picker">
+    <div className="location-picker-map" ref={elementRef} role="application" aria-label={t("補正後の写真位置を選ぶ地図")} aria-description={t(MAP_KEYS_HINT)}/>
+    <span className="location-picker-hint">{t("地図をタップして位置を選択")}</span>
+    <button type="button" className="location-picker-centre" onClick={() => {
+      const centre = mapRef.current?.getCenter().wrap();
+      if (!centre) return;
+      onChange({ latitude: Number(centre.lat.toFixed(6)), longitude: Number(centre.lng.toFixed(6)) });
+      announce(coordinates({ latitude: centre.lat, longitude: centre.lng }));
+    }}><Icon name="myLocation" size={18}/>{t("地図の中央に設定")}</button>
+  </div>;
 }
 
 function editableCoordinate(value?: number) { return value === undefined ? "" : value.toFixed(6); }
 
 function locationSourceLabel(event: LifeEvent) {
-  if (!hasUsableCoordinates(event)) return "位置情報なし";
-  if (event.locationSource === "inferred") return "位置ログから補正済み";
-  if (event.locationSource === "manual") return "手動で補正済み";
-  return "撮影時の位置";
+  if (!hasUsableCoordinates(event)) return t("位置情報なし");
+  if (event.locationSource === "inferred") return t("位置ログから補正済み");
+  if (event.locationSource === "manual") return t("手動で補正済み");
+  return t("撮影時の位置");
 }
 
 function formatSuggestionTime(value: number) {
   const minutes = Math.floor(value / 60_000);
-  return minutes < 1 ? "1分以内" : `約${minutes}分以内`;
+  return minutes < 1 ? t("1分以内") : t("約{0}分以内", minutes);
 }
 
 function formatSuggestionDistance(value?: number) {
-  if (value === undefined) return "元の位置との距離は不明";
-  return value < 1000 ? `元の位置から約${Math.floor(value)}m` : `元の位置から約${(value / 1000).toFixed(1)}km`;
+  if (value === undefined) return t("元の位置との距離は不明");
+  return value < 1000 ? t("元の位置から約{0}m", Math.floor(value)) : t("元の位置から約{0}km", (value / 1000).toFixed(1));
 }
 
-function ActionRow({ icon, title, subtitle, danger = false, trailing, onClick, as = "button", children }: { icon: IconName; title: string; subtitle?: string; danger?: boolean; trailing?: ReactNode; onClick?: () => void; as?: "button" | "label" | "div"; children?: ReactNode }) {
+function ActionRow({ icon, title, subtitle, danger = false, trailing, onClick, expanded, as = "button", children }: { /** Of what the row opens below itself. */ expanded?: boolean; icon: IconName; title: string; subtitle?: string; danger?: boolean; trailing?: ReactNode; onClick?: () => void; as?: "button" | "label" | "div"; children?: ReactNode }) {
   const content = <>
     <Icon name={icon} className="action-row-icon"/>
     <span className="action-row-text"><strong>{title}</strong>{subtitle && <small>{subtitle}</small>}</span>
@@ -1340,7 +1427,7 @@ function ActionRow({ icon, title, subtitle, danger = false, trailing, onClick, a
   const className = `action-row${danger ? " danger" : ""}${onClick || as === "label" ? " interactive" : ""}`;
   if (as === "label") return <label className={className}>{content}</label>;
   if (as === "div" || !onClick) return <div className={className} onClick={onClick}>{content}</div>;
-  return <button type="button" className={className} onClick={onClick}>{content}</button>;
+  return <button type="button" className={className} onClick={onClick} aria-expanded={expanded}>{content}</button>;
 }
 
 function PhotoLocationScreen({ event, events, onClose, onUpdate, onDelete }: { event: LifeEvent; events: LifeEvent[]; onClose: () => void; onUpdate: (event: LifeEvent) => void; onDelete: () => void }) {
@@ -1383,63 +1470,65 @@ function PhotoLocationScreen({ event, events, onClose, onUpdate, onDelete }: { e
     onUpdate(updated);
   }
 
-  return <div ref={modalRef} data-modal tabIndex={-1} className="full-screen" role="dialog" aria-modal="true" aria-label="写真の位置">
+  return <div ref={modalRef} data-modal tabIndex={-1} className="full-screen" role="dialog" aria-modal="true" aria-label={t("写真の位置")}>
     <header className="screen-header">
-      <IconButton icon="close" label="閉じる" onClick={onClose}/>
-      <div><h2>写真の位置</h2><p>{formatDayTime(event.startedAt)} · {eventMediaSummary(event)}</p></div>
+      <IconButton icon="close" label={t("閉じる")} onClick={onClose}/>
+      <div><h2>{t("写真の位置")}</h2><p>{formatDayTime(event.startedAt)} · {eventMediaSummary(event)}</p></div>
     </header>
     <div className="screen-body">
       <div className="screen-column">
         <LocationPicker value={coordinate} onChange={(value) => { setLatitudeText(editableCoordinate(value.latitude)); setLongitudeText(editableCoordinate(value.longitude)); }}/>
-        <div className="location-source">
+        <div className="location-source" role="status">
           <strong>{locationSourceLabel(event)}</strong>
           <span>{coordinates(event)}</span>
-          {original && (!current || editableCoordinate(original.latitude) !== editableCoordinate(current.latitude) || editableCoordinate(original.longitude) !== editableCoordinate(current.longitude)) && <small>撮影時の位置  {coordinates(original)}</small>}
+          {original && (!current || editableCoordinate(original.latitude) !== editableCoordinate(current.latitude) || editableCoordinate(original.longitude) !== editableCoordinate(current.longitude)) && <small>{t("撮影時の位置  {0}", coordinates(original))}</small>}
         </div>
         {suggestion && <div className="suggestion-card">
           <Icon name="autoFixHigh" className="tint-green"/>
-          <div><strong>位置ログから候補があります</strong><span>撮影の{formatSuggestionTime(suggestion.timeDistanceMs)} · {formatSuggestionDistance(suggestion.distanceFromOriginalMeters)}</span></div>
+          <div><strong>{t("位置ログから候補があります")}</strong><span>{t("撮影の{0} · {1}", formatSuggestionTime(suggestion.timeDistanceMs), formatSuggestionDistance(suggestion.distanceFromOriginalMeters))}</span></div>
           <button type="button" className="text-button" onClick={() => {
             setLatitudeText(editableCoordinate(suggestion.latitude));
             setLongitudeText(editableCoordinate(suggestion.longitude));
             save(suggestion, "inferred");
-          }}>適用</button>
+          }}>{t("適用")}</button>
         </div>}
         <div className="grouped-surface">
-          <ActionRow icon={showManualInput ? "expandLess" : "expandMore"} title="緯度・経度を入力" onClick={() => setShowManualInput((value) => !value)}/>
-          {showManualInput && <div className="coordinate-fields">
-            <TextField label="緯度" inputMode="decimal" value={latitudeText} onChange={(input) => setLatitudeText(input.target.value)}/>
-            <TextField label="経度" inputMode="decimal" value={longitudeText} onChange={(input) => setLongitudeText(input.target.value)}/>
-            {!coordinate && (latitudeText.trim() || longitudeText.trim()) && <p className="field-error">緯度・経度を数値で入力してください</p>}
-          </div>}
-          {original && event.locationSource !== "exif" && <ActionRow icon="restore" title="撮影時の位置に戻す" onClick={() => {
+          <ActionRow icon={showManualInput ? "expandLess" : "expandMore"} title={t("緯度・経度を入力")} expanded={showManualInput} onClick={() => setShowManualInput((value) => !value)}/>
+          {showManualInput && <form id="coordinate-form" className="coordinate-fields" noValidate onSubmit={(submit) => { submit.preventDefault(); if (changed) save(coordinate, "manual"); }}>
+            <TextField label={t("緯度")} inputMode="decimal" value={latitudeText} onChange={(input) => setLatitudeText(input.target.value)}/>
+            <TextField label={t("経度")} inputMode="decimal" value={longitudeText} onChange={(input) => setLongitudeText(input.target.value)}/>
+            {!coordinate && (latitudeText.trim() || longitudeText.trim()) && <p className="field-error" role="alert">{t("緯度・経度を数値で入力してください")}</p>}
+            {/* Two fields only submit with Enter when the form has a submit button. */}
+            <button type="submit" hidden/>
+          </form>}
+          {original && event.locationSource !== "exif" && <ActionRow icon="restore" title={t("撮影時の位置に戻す")} onClick={() => {
             setLatitudeText(editableCoordinate(original.latitude));
             setLongitudeText(editableCoordinate(original.longitude));
             save(original, "exif");
           }}/>}
-          {current && <ActionRow icon="locationOff" title="位置情報を削除" onClick={() => save(undefined, "removed")}/>}
-          <ActionRow icon="deleteOutline" title="この写真の記録を削除" danger onClick={() => setConfirmDelete(true)}/>
+          {current && <ActionRow icon="locationOff" title={t("位置情報を削除")} onClick={() => save(undefined, "removed")}/>}
+          <ActionRow icon="deleteOutline" title={t("この写真の記録を削除")} danger onClick={() => setConfirmDelete(true)}/>
         </div>
       </div>
     </div>
-    <footer className="screen-footer"><button type="button" className="filled-button wide" disabled={!changed} onClick={() => save(coordinate, "manual")}>この位置で保存</button></footer>
-    {confirmDelete && <ConfirmDeleteDialog title="この写真の記録を削除しますか？" message="Remoのタイムラインから削除します。端末の写真そのものは削除されません。" onDismiss={() => setConfirmDelete(false)} onConfirm={onDelete}/>}
+    <footer className="screen-footer"><button type="button" className="filled-button wide" disabled={!changed} onClick={() => save(coordinate, "manual")}>{t("この位置で保存")}</button></footer>
+    {confirmDelete && <ConfirmDeleteDialog title={t("この写真の記録を削除しますか？")} message={t("Remoのタイムラインから削除します。端末の写真そのものは削除されません。")} onDismiss={() => setConfirmDelete(false)} onConfirm={onDelete}/>}
   </div>;
 }
 
 function LocationRecordDialog({ event, onClose, onDelete }: { event: LifeEvent; onClose: () => void; onDelete: () => void }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
-  if (confirmDelete) return <ConfirmDeleteDialog title="この位置の記録を削除しますか？" message="この操作は元に戻せません。" onDismiss={() => setConfirmDelete(false)} onConfirm={onDelete}/>;
-  return <Dialog title="位置の記録" onDismiss={onClose} actions={<>
-    <button type="button" className="text-button danger" onClick={() => setConfirmDelete(true)}>削除</button>
-    <button type="button" className="text-button" onClick={onClose}>閉じる</button>
+  if (confirmDelete) return <ConfirmDeleteDialog title={t("この位置の記録を削除しますか？")} message={t("この操作は元に戻せません。")} onDismiss={() => setConfirmDelete(false)} onConfirm={onDelete}/>;
+  return <Dialog title={t("位置の記録")} onDismiss={onClose} actions={<>
+    <button type="button" className="text-button danger" onClick={() => setConfirmDelete(true)}>{t("削除")}</button>
+    <button type="button" className="text-button" onClick={onClose}>{t("閉じる")}</button>
   </>}><p className="dialog-strong">{formatDate(event.startedAt)} {formatTime(event.startedAt)}</p><p className="tabular">{coordinates(event)}</p></Dialog>;
 }
 
 // ---- Settings -------------------------------------------------------------
 
 function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="settings-group"><h3>{title}</h3><div className="grouped-surface">{children}</div></section>;
+  return <section className="settings-group"><h2>{title}</h2><div className="grouped-surface">{children}</div></section>;
 }
 
 const Chevron = () => <Icon name="chevronRight" size={20} className="chevron"/>;
@@ -1452,13 +1541,13 @@ function formatBytes(bytes: number) {
 }
 
 function storageSubtitle(usage: StorageUsage | undefined, eventCount: number) {
-  const records = `${eventCount.toLocaleString("ja-JP")}件の記録`;
+  const records = t("{0}件の記録", eventCount.toLocaleString("ja-JP"));
   if (!usage) return records;
-  const used = `${records} · ${formatBytes(usage.usageBytes)} / ${formatBytes(usage.quotaBytes)}使用`;
-  return usage.persisted ? used : `${used}（ブラウザが容量不足時に削除する可能性があります。エクスポートかバックアップをおすすめします）`;
+  const used = t("{0} · {1} / {2}使用", records, formatBytes(usage.usageBytes), formatBytes(usage.quotaBytes));
+  return usage.persisted ? used : t("{0}（ブラウザが容量不足時に削除する可能性があります。エクスポートかバックアップをおすすめします）", used);
 }
 
-function SettingsScreen({ user, captureEnabled, captureIssue, syncState, rejectedCount, lastBackupAt, eventCount, storage, onBack, onToggleCapture, onAddPhotos, onExport, onImport, onDeleteAll, onBackup, onOpenAuth, onSignOut, onDeleteAccount, onOpenApiTokens }: {
+function SettingsScreen({ user, captureEnabled, captureIssue, syncState, rejectedCount, lastBackupAt, eventCount, storage, onBack, onToggleCapture, onAddPhotos, onExport, onImport, onDeleteAll, onBackup, onOpenAuth, onSignOut, onDeleteAccount, onChangeEmail, onChangePassword, onOpenApiTokens }: {
   user?: { id: string; email: string };
   captureEnabled: boolean;
   captureIssue?: string;
@@ -1477,39 +1566,81 @@ function SettingsScreen({ user, captureEnabled, captureIssue, syncState, rejecte
   onOpenAuth: () => void;
   onSignOut: () => void;
   onDeleteAccount: () => void;
+  onChangeEmail: () => void;
+  onChangePassword: () => void;
   onOpenApiTokens: () => void;
 }) {
+  const [licenses, setLicenses] = useState<LicenseKind>();
+  // Says how a backup ended, not that one is running.
+  const previousSyncRef = useRef(syncState);
+  useEffect(() => {
+    if (previousSyncRef.current === t(SYNC_RUNNING) && syncState !== previousSyncRef.current) announce(syncState);
+    previousSyncRef.current = syncState;
+  }, [syncState]);
   const modalRef = useModalFocus<HTMLDivElement>();
   useEscape(onBack);
-  return <div ref={modalRef} data-modal tabIndex={-1} className="settings-screen" role="dialog" aria-modal="true" aria-label="設定">
-    <header className="top-app-bar"><IconButton icon="arrowBack" label="戻る" onClick={onBack}/><h1>設定</h1></header>
+  return <div ref={modalRef} data-modal tabIndex={-1} className="settings-screen" role="dialog" aria-modal="true" aria-label={t("設定")}>
+    <header className="top-app-bar"><IconButton icon="arrowBack" label={t("戻る")} onClick={onBack}/><h1>{t("設定")}</h1></header>
     <div className="settings-content">
-      <SettingsGroup title="記録">
-        <ActionRow icon="locationOn" title="位置情報の記録" subtitle={captureEnabled ? captureIssue ?? "移動中は10秒、静止時は5分ごとに記録（タブの表示中のみ）" : "停止中"} as="div" onClick={onToggleCapture} trailing={<Switch checked={captureEnabled} onChange={onToggleCapture} label="位置情報の記録"/>}/>
-        <ActionRow icon="addPhotoAlternate" title="写真と動画を追加" subtitle="撮影日時と位置をタイムラインに表示します" as="label" trailing={<Chevron/>}><input type="file" accept="image/*,video/*" multiple className="sr-only" aria-label="写真と動画を追加" onChange={onAddPhotos}/></ActionRow>
+      <SettingsGroup title={t("記録")}>
+        <ActionRow icon="locationOn" title={t("位置情報の記録")} subtitle={captureEnabled ? captureIssue ?? t("移動中は10秒、静止時は5分ごとに記録（タブの表示中のみ）") : t("停止中")} as="div" onClick={onToggleCapture} trailing={<Switch checked={captureEnabled} onChange={onToggleCapture} label={t("位置情報の記録")}/>}/>
+        <ActionRow icon="addPhotoAlternate" title={t("写真と動画を追加")} subtitle={t("撮影日時と位置をタイムラインに表示します")} as="label" trailing={<Chevron/>}><input type="file" accept="image/*,video/*" multiple className="sr-only" aria-label={t("写真と動画を追加")} onChange={onAddPhotos}/></ActionRow>
       </SettingsGroup>
-      {user ? <SettingsGroup title="バックアップ">
-        <ActionRow icon={lastBackupAt ? "cloudDone" : "cloudUpload"} title={syncState} subtitle={lastBackupAt ? `最終バックアップ ${formatBackupTime(lastBackupAt)}` : "まだバックアップされていません"} trailing={<button type="button" className="text-button" onClick={onBackup}>今すぐ</button>}/>
-        {rejectedCount > 0 && <ActionRow icon="errorOutline" title={`バックアップできない記録 ${rejectedCount}件`} subtitle="サーバーが受け付けなかった記録です。編集すると再送します" as="div"/>}
-        <ActionRow icon="person" title={user.email} subtitle="ログイン中"/>
-        <ActionRow icon="key" title="AIツールとの接続（MCP）" subtitle="バックアップした滞在・移動・写真をAIツールから読み取れるようにします" trailing={<Chevron/>} onClick={onOpenApiTokens}/>
-        <ActionRow icon="logout" title="ログアウト" onClick={onSignOut}/>
-      </SettingsGroup> : <section className="settings-group"><h3>バックアップ</h3><div className="grouped-surface backup-card">
-        <div><Icon name="cloudUpload" className="tint-green"/><span><strong>クラウドにバックアップ</strong><small>ログインすると記録と、写真・動画の縮小画像をバックアップします。元の写真と動画は送信しません。</small></span></div>
-        <button type="button" className="filled-button wide" onClick={onOpenAuth}>ログイン・新規登録</button>
+      {user ? <SettingsGroup title={t("バックアップ")}>
+        <ActionRow icon={lastBackupAt ? "cloudDone" : "cloudUpload"} title={syncState} subtitle={lastBackupAt ? t("最終バックアップ {0}", formatBackupTime(lastBackupAt)) : t("まだバックアップされていません")} trailing={<button type="button" className="text-button" aria-label={t("今すぐバックアップ")} onClick={onBackup}>{t("今すぐ")}</button>}/>
+        {rejectedCount > 0 && <ActionRow icon="errorOutline" title={t("バックアップできない記録 {0}件", rejectedCount)} subtitle={t("サーバーが受け付けなかった記録です。編集すると再送します")} as="div"/>}
+        <ActionRow icon="key" title={t("AIツールとの接続（MCP）")} subtitle={t("バックアップした滞在・移動・写真をAIツールから読み取れるようにします")} trailing={<Chevron/>} onClick={onOpenApiTokens}/>
+      </SettingsGroup> : <section className="settings-group"><h2>{t("バックアップ")}</h2><div className="grouped-surface backup-card">
+        <div><Icon name="cloudUpload" className="tint-green"/><span><strong>{t("クラウドにバックアップ")}</strong><small>{t("ログインすると記録と、写真・動画の縮小画像をバックアップします。元の写真と動画は送信しません。")}</small></span></div>
+        <button type="button" className="filled-button wide" onClick={onOpenAuth}>{t("ログイン・新規登録")}</button>
       </div></section>}
-      <SettingsGroup title="データ">
-        <ActionRow icon="storage" title="このブラウザの保存容量" subtitle={storageSubtitle(storage, eventCount)}/>
-        <ActionRow icon="iosShare" title="JSONをエクスポート" subtitle="期間を指定して位置と写真の情報を書き出します" trailing={<Chevron/>} onClick={onExport}/>
-        <ActionRow icon="fileOpen" title="JSONをインポート" subtitle="書き出したファイルから記録を読み込みます" as="label" trailing={<Chevron/>}><input type="file" accept="application/json,.json" className="sr-only" aria-label="JSONをインポート" onChange={onImport}/></ActionRow>
+      {user && <SettingsGroup title={t("アカウント")}>
+        <ActionRow icon="person" title={user.email} subtitle={t("ログイン中")}/>
+        <ActionRow icon="email" title={t("メールアドレスを変更")} trailing={<Chevron/>} onClick={onChangeEmail}/>
+        <ActionRow icon="lock" title={t("パスワードを変更")} trailing={<Chevron/>} onClick={onChangePassword}/>
+        <ActionRow icon="logout" title={t("ログアウト")} onClick={onSignOut}/>
+        <ActionRow icon="personRemove" title={t("アカウントを削除")} danger onClick={onDeleteAccount}/>
+      </SettingsGroup>}
+      <DisplaySettings accountId={user?.id}/>
+      <SettingsGroup title={t("データ")}>
+        <ActionRow icon="storage" title={t("このブラウザの保存容量")} subtitle={storageSubtitle(storage, eventCount)}/>
+        <ActionRow icon="iosShare" title={t("JSONをエクスポート")} subtitle={t("期間を指定して位置と写真の情報を書き出します")} trailing={<Chevron/>} onClick={onExport}/>
+        <ActionRow icon="fileOpen" title={t("JSONをインポート")} subtitle={t("書き出したファイルから記録を読み込みます")} as="label" trailing={<Chevron/>}><input type="file" accept="application/json,.json" className="sr-only" aria-label={t("JSONをインポート")} onChange={onImport}/></ActionRow>
       </SettingsGroup>
-      <SettingsGroup title="削除">
-        <ActionRow icon="deleteOutline" title="すべての記録を削除" danger onClick={onDeleteAll}/>
-        {user && <ActionRow icon="personRemove" title="アカウントを削除" danger onClick={onDeleteAccount}/>}
+      <SettingsGroup title={t("法的情報")}>
+        <ActionRow icon="description" title={t("オープンソースライセンス")} trailing={<Chevron/>} onClick={() => setLicenses("openSource")}/>
+        <ActionRow icon="category" title={t("同梱アセット")} trailing={<Chevron/>} onClick={() => setLicenses("bundledAssets")}/>
       </SettingsGroup>
-      <p className="settings-footnote">Remo Web<br/>記録はこのブラウザに保存されます。ログイン中は、記録と、写真・動画の縮小画像をバックアップします</p>
+      <SettingsGroup title={t("削除")}>
+        <ActionRow icon="deleteOutline" title={t("すべての記録を削除")} danger onClick={onDeleteAll}/>
+      </SettingsGroup>
+      <p className="settings-footnote">Remo Web<br/>{t("記録はこのブラウザに保存されます。ログイン中は、記録と、写真・動画の縮小画像をバックアップします")}</p>
     </div>
+    {licenses && <LicensesDialog kind={licenses} onDismiss={() => setLicenses(undefined)}/>}
   </div>;
+}
+
+const THEMES: readonly { value: Theme; label: string }[] = [
+  { value: "system", label: "システム" },
+  { value: "light", label: "ライト" },
+  { value: "dark", label: "ダーク" },
+];
+/** Each under its own name. */
+const LANGUAGES: readonly { value: Language; label: string }[] = [{ value: "ja", label: "日本語" }, { value: "en", label: "English" }];
+
+/** Works without an account; while signed in the choices follow it to other devices. */
+function DisplaySettings({ accountId }: { accountId?: string }) {
+  const { theme = "system" } = usePreferences();
+  // Without a connection the choice is saved at the next sync.
+  const choose = (choice: Preferences) => void choosePreference(choice, accountId).catch(() => undefined);
+  return <SettingsGroup title={t("表示")}>
+    <ActionRow icon="contrast" title={t("テーマ")} as="div" trailing={<select className="settings-select" aria-label={t("テーマ")} value={theme} onChange={(event) => choose({ theme: event.target.value as Theme })}>
+      {THEMES.map((option) => <option key={option.value} value={option.value}>{t(option.label)}</option>)}
+    </select>}/>
+    <ActionRow icon="language" title={t("言語")} as="div" trailing={<select className="settings-select" aria-label={t("言語")} value={useLanguage()} onChange={(event) => choose({ language: event.target.value as Language })}>
+      {LANGUAGES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>}/>
+  </SettingsGroup>;
 }
 
 function AccountDeletionDialog({ onDismiss, onDeleted }: { onDismiss: () => void; onDeleted: () => void }) {
@@ -1523,17 +1654,17 @@ function AccountDeletionDialog({ onDismiss, onDeleted }: { onDismiss: () => void
     try { result = await deleteAccount(password); } catch { result = "failed"; }
     setDeleting(false);
     if (result === "deleted") { onDeleted(); return; }
-    setError(result === "invalid_password" ? "パスワードが正しくありません"
-      : result === "rate_limited" ? "試行回数が多すぎます。しばらくしてから再度お試しください"
-      : "アカウントを削除できませんでした。通信環境を確認してください");
+    setError(result === "invalid_password" ? t("パスワードが正しくありません")
+      : result === "rate_limited" ? t("試行回数が多すぎます。しばらくしてから再度お試しください")
+      : t("アカウントを削除できませんでした。通信環境を確認してください"));
   }
   const canSubmit = password.length > 0 && !deleting;
-  return <Dialog icon="personRemove" iconTone="danger" title="アカウントを削除しますか？" onDismiss={() => { if (!deleting) onDismiss(); }} actions={<>
-    <button type="button" className="text-button" disabled={deleting} onClick={onDismiss}>キャンセル</button>
-    <button type="button" className="text-button danger" disabled={!canSubmit} onClick={() => void submit()}>{deleting ? "削除中…" : "削除する"}</button>
+  return <Dialog icon="personRemove" iconTone="danger" title={t("アカウントを削除しますか？")} onDismiss={() => { if (!deleting) onDismiss(); }} actions={<>
+    <button type="button" className="text-button" disabled={deleting} onClick={onDismiss}>{t("キャンセル")}</button>
+    <button type="button" className="text-button danger" disabled={!canSubmit} onClick={() => void submit()}>{deleting ? t("削除中…") : t("削除する")}</button>
   </>}>
-    <p>アカウントとクラウドのバックアップを削除します。この操作は元に戻せません。このブラウザの記録は残ります。</p>
-    <form onSubmit={(event) => { event.preventDefault(); if (canSubmit) void submit(); }}><TextField label="パスワード" type="password" autoComplete="current-password" value={password} disabled={deleting} error={error} onChange={(event) => { setPassword(event.target.value); setError(undefined); }}/></form>
+    <p>{t("アカウントとクラウドのバックアップを削除します。この操作は元に戻せません。このブラウザの記録は残ります。")}</p>
+    <form onSubmit={(event) => { event.preventDefault(); if (canSubmit) void submit(); }}><TextField label={t("パスワード")} type="password" autoComplete="current-password" value={password} disabled={deleting} error={error} onChange={(event) => { setPassword(event.target.value); setError(undefined); }}/></form>
   </Dialog>;
 }
 
@@ -1556,15 +1687,15 @@ function ExportRangeDialog({ storageId, range, exporting, onChange, onClose, onE
     void summarizeRange(storageId, range, controller.signal).then((result) => { if (result) setSummary(result); }).catch(() => { if (!controller.signal.aborted) setSummary("failed"); });
     return () => controller.abort();
   }, [invalid, range, storageId]);
-  return <Dialog title="JSONをエクスポート" onDismiss={onClose} actions={<>
-    <button type="button" className="text-button" onClick={onClose}>キャンセル</button>
-    <button type="button" className="text-button" disabled={invalid || exporting} onClick={onExport}>{exporting ? "書き出し中…" : "書き出す"}</button>
+  return <Dialog title={t("JSONをエクスポート")} onDismiss={onClose} actions={<>
+    <button type="button" className="text-button" onClick={onClose}>{t("キャンセル")}</button>
+    <button type="button" className="text-button" disabled={invalid || exporting} onClick={onExport}>{exporting ? t("書き出し中…") : t("書き出す")}</button>
   </>}>
     <div className="date-fields">
-      <DateField label="開始日" value={range.from} onChange={(from) => onChange({ ...range, from })}/>
-      <DateField label="終了日" value={range.to} onChange={(to) => onChange({ ...range, to })}/>
+      <DateField label={t("開始日")} value={range.from} onChange={(from) => onChange({ ...range, from })}/>
+      <DateField label={t("終了日")} value={range.to} onChange={(to) => onChange({ ...range, to })}/>
     </div>
-    <p className={`export-summary${invalid ? " invalid" : ""}`}>{invalid ? "終了日は開始日以降にしてください" : summary === "failed" ? "件数を確認できませんでした" : summary ? `位置 ${summary.locationCount}件 · 写真と動画 ${summary.photoCount}件` : "件数を確認しています…"}</p>
+    <p className={`export-summary${invalid ? " invalid" : ""}`} role="status">{invalid ? t("終了日は開始日以降にしてください") : summary === "failed" ? t("件数を確認できませんでした") : summary ? t("位置 {0}件 · 写真と動画 {1}件", summary.locationCount, summary.photoCount) : t("件数を確認しています…")}</p>
   </Dialog>;
 }
 
@@ -1670,6 +1801,7 @@ function useStayIndex(storageId: string, revision: number, epoch: number): StayI
 // ---- Home -----------------------------------------------------------------
 
 const SYNC_SESSION_EXPIRED = "再ログインが必要です";
+const SYNC_RUNNING = "バックアップ中…";
 // Why a sync stopped, in words that tell the user whether trying again helps.
 const SYNC_STATUS_TEXT: Record<SyncFailure | "offline", string> = {
   rate_limited: "サーバーが混み合っています · 端末に保存済み",
@@ -1704,12 +1836,12 @@ function storedCapturePreference(): "on" | "off" | undefined {
 
 /** Shown before the browser's own permission prompt, so it does not appear without context. */
 function LocationIntroDialog({ onStart, onLater }: { onStart: () => void; onLater: () => void }) {
-  return <Dialog title="位置情報を記録しますか？" onDismiss={onLater} actions={<>
-    <button type="button" className="text-button" onClick={onLater}>あとで</button>
-    <button type="button" className="text-button" onClick={onStart}>記録を始める</button>
+  return <Dialog title={t("位置情報を記録しますか？")} onDismiss={onLater} actions={<>
+    <button type="button" className="text-button" onClick={onLater}>{t("あとで")}</button>
+    <button type="button" className="text-button" onClick={onStart}>{t("記録を始める")}</button>
   </>}>
-    <p>このタブを開いている間、現在地を記録して1日の移動と滞在を地図にまとめます。記録はこのブラウザに保存され、ログインしたときだけバックアップされます。</p>
-    <p>次にブラウザが位置情報の許可を確認します。記録は設定からいつでも停止できます。</p>
+    <p>{t("このタブを開いている間、現在地を記録して1日の移動と滞在を地図にまとめます。記録はこのブラウザに保存され、ログインしたときだけバックアップされます。")}</p>
+    <p>{t("次にブラウザが位置情報の許可を確認します。記録は設定からいつでも停止できます。")}</p>
   </Dialog>;
 }
 
@@ -1717,28 +1849,28 @@ function LocationIntroDialog({ onStart, onLater }: { onStart: () => void; onLate
 function OwnershipDialog({ email, onMerge, onReplace, onSignOut }: { email: string; onMerge: () => void; onReplace: () => void; onSignOut: () => void }) {
   const [confirmReplace, setConfirmReplace] = useState(false);
   if (confirmReplace) {
-    return <ConfirmDeleteDialog title="このブラウザの記録を削除しますか？" message="別のアカウントで使っていた記録をこのブラウザから削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。" confirmLabel="削除して切り替える" onDismiss={() => setConfirmReplace(false)} onConfirm={onReplace}/>;
+    return <ConfirmDeleteDialog title={t("このブラウザの記録を削除しますか？")} message={t("別のアカウントで使っていた記録をこのブラウザから削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。")} confirmLabel={t("削除して切り替える")} onDismiss={() => setConfirmReplace(false)} onConfirm={onReplace}/>;
   }
   // Escape or a tap outside must not sign the user out: only the buttons decide.
-  return <Dialog title="別のアカウントの記録があります" dismissable={false} onDismiss={onSignOut} actions={<>
-    <button type="button" className="text-button" onClick={onSignOut}>ログアウト</button>
-    <button type="button" className="text-button danger" onClick={() => setConfirmReplace(true)}>記録を削除して切り替える</button>
-    <button type="button" className="text-button" onClick={onMerge}>このアカウントに保存</button>
+  return <Dialog title={t("別のアカウントの記録があります")} dismissable={false} onDismiss={onSignOut} actions={<>
+    <button type="button" className="text-button" onClick={onSignOut}>{t("ログアウト")}</button>
+    <button type="button" className="text-button danger" onClick={() => setConfirmReplace(true)}>{t("記録を削除して切り替える")}</button>
+    <button type="button" className="text-button" onClick={onMerge}>{t("このアカウントに保存")}</button>
   </>}>
-    <p>このブラウザには、別のアカウントでバックアップしていた記録が残っています。{email} にログインしました。</p>
-    <p>「このアカウントに保存」を選ぶと、残っている記録をこのアカウントにもバックアップします。自分の記録でない場合は選ばないでください。</p>
+    <p>{t("このブラウザには、別のアカウントでバックアップしていた記録が残っています。{0} にログインしました。", email)}</p>
+    <p>{t("「このアカウントに保存」を選ぶと、残っている記録をこのアカウントにもバックアップします。自分の記録でない場合は選ばないでください。")}</p>
   </Dialog>;
 }
 
 /** On a shared computer the records should not stay behind after signing out. */
 function SignOutDialog({ unsaved, onDismiss, onSignOut }: { unsaved: number; onDismiss: () => void; onSignOut: (removeRecords: boolean) => void }) {
-  return <Dialog icon="logout" title="ログアウトしますか？" onDismiss={onDismiss} actions={<>
-    <button type="button" className="text-button" onClick={onDismiss}>キャンセル</button>
-    <button type="button" className="text-button danger" onClick={() => onSignOut(true)}>記録を削除してログアウト</button>
-    <button type="button" className="text-button" onClick={() => onSignOut(false)}>ログアウト</button>
+  return <Dialog icon="logout" title={t("ログアウトしますか？")} onDismiss={onDismiss} actions={<>
+    <button type="button" className="text-button" onClick={onDismiss}>{t("キャンセル")}</button>
+    <button type="button" className="text-button danger" onClick={() => onSignOut(true)}>{t("記録を削除してログアウト")}</button>
+    <button type="button" className="text-button" onClick={() => onSignOut(false)}>{t("ログアウト")}</button>
   </>}>
-    <p>ログアウトしても、記録はこのブラウザに残り、誰でも見られます。共有のパソコンでは「記録を削除してログアウト」を選んでください。クラウドのバックアップは残ります。</p>
-    {unsaved > 0 && <p className="dialog-strong">まだバックアップされていない記録が{unsaved.toLocaleString("ja-JP")}件あります。削除すると元に戻せません。</p>}
+    <p>{t("ログアウトしても、記録はこのブラウザに残り、誰でも見られます。共有のパソコンでは「記録を削除してログアウト」を選んでください。クラウドのバックアップは残ります。")}</p>
+    {unsaved > 0 && <p className="dialog-strong">{t("まだバックアップされていない記録が{0}件あります。削除すると元に戻せません。", unsaved.toLocaleString("ja-JP"))}</p>}
   </Dialog>;
 }
 
@@ -1780,6 +1912,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [showAccountDeletion, setShowAccountDeletion] = useState(false);
   const [showApiTokens, setShowApiTokens] = useState(false);
+  const [accountChange, setAccountChange] = useState<"email" | "password">();
   const [signOutRequest, setSignOutRequest] = useState<{ unsaved: number }>();
   // Recording is opt-out, but the browser is only asked after the user chose to start.
   const [capturePreference, setCapturePreference] = useState(storedCapturePreference);
@@ -1856,7 +1989,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
       recordsChanged();
       return true;
     } catch {
-      setStorageStatus("記録を保存できませんでした。保存容量がいっぱいの場合は、データを出力してから不要な記録を削除してください。");
+      setStorageStatus(t("記録を保存できませんでした。保存容量がいっぱいの場合は、データを出力してから不要な記録を削除してください。"));
       if (fromCapture) {
         // Stopping is persisted too: otherwise a reload resumes recording
         // from the preference and fails to save again.
@@ -1891,7 +2024,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     loadDayEvents(storageId, selectedDate).then((events) => {
       if (!cancelled) setDayRecords({ date: selectedDate, events });
     }).catch(() => {
-      if (!cancelled) setStorageStatus("このブラウザでは記録を保存できません。プライベートブラウズやサイトデータのブロックを解除してください。");
+      if (!cancelled) setStorageStatus(t("このブラウザでは記録を保存できません。プライベートブラウズやサイトデータのブロックを解除してください。"));
     });
     return () => { cancelled = true; };
   }, [revision, selectedDate, storageId]);
@@ -2014,7 +2147,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     // The session ended (expired, or signed out everywhere): say so instead
     // of looking offline, and let the session state catch up.
     setSyncState(SYNC_SESSION_EXPIRED);
-    setPhotoStatus("ログインの有効期限が切れました。設定からもう一度ログインしてください");
+    setPhotoStatus(t("ログインの有効期限が切れました。設定からもう一度ログインしてください"));
     authClient.$store.notify("$sessionSignal");
   }, []);
 
@@ -2033,7 +2166,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     const controller = new AbortController();
     let finish = () => {};
     runningSyncRef.current = { controller, done: new Promise((resolve) => { finish = resolve; }) };
-    setSyncState("バックアップ中…");
+    setSyncState(SYNC_RUNNING);
     let releaseLock = () => {};
     try {
       releaseLock = await holdSync(storageId, controller.signal);
@@ -2100,7 +2233,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
         const completedAt = new Date().toISOString();
         try { localStorage.setItem(lastBackupKey(accountId), completedAt); } catch { /* shown in memory */ }
         setLastBackupAt(completedAt);
-        setSyncState(result.rejected > 0 ? `バックアップ済み（${result.rejected}件は送信できません）` : "バックアップ済み");
+        setSyncState(result.rejected > 0 ? t("バックアップ済み（{0}件は送信できません）", result.rejected) : "バックアップ済み");
       } else {
         setSyncState(result.online ? "バックアップ待ち" : SYNC_STATUS_TEXT[result.failure ?? "offline"]);
       }
@@ -2313,7 +2446,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
       await downloadExport(storageId, exportRange);
       setShowExportDialog(false);
     } catch {
-      setPhotoStatus("エクスポートに失敗しました");
+      setPhotoStatus(t("エクスポートに失敗しました"));
     } finally {
       setExporting(false);
     }
@@ -2343,7 +2476,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     const files = Array.from(event.target.files ?? []).filter((file) => file.type.startsWith("image/") || file.type.startsWith("video/"));
     if (!files.length) {
       event.target.value = "";
-      setPhotoStatus("画像または動画を選択してください");
+      setPhotoStatus(t("画像または動画を選択してください"));
       return;
     }
     setPhotoStatus(READING_PHOTOS);
@@ -2375,11 +2508,11 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
       setSelectedDate(dateKey(latest.startedAt));
       const importedPhotoCount = imported.filter((item) => item.mediaType !== "video").length;
       const importedVideoCount = imported.filter((item) => item.mediaType === "video").length;
-      setPhotoStatus(`${mediaSummary(importedPhotoCount, importedVideoCount)}を追加しました`);
+      setPhotoStatus(t("{0}を追加しました", mediaSummary(importedPhotoCount, importedVideoCount)));
       void syncNow(true);
     } catch {
       forgetPreviews(added);
-      setPhotoStatus("写真を読み込めませんでした");
+      setPhotoStatus(t("写真を読み込めませんでした"));
     }
     event.target.value = "";
   }
@@ -2388,7 +2521,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     setSelected(undefined);
     if (!await commit(() => deleteLocalEvents(storageId, [event.id]))) return;
     forgetPreviews([event.id]);
-    setPhotoStatus("記録を削除しました");
+    setPhotoStatus(t("記録を削除しました"));
     void syncNow(true);
   }
 
@@ -2425,7 +2558,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
       { ...target, anchors: anchors.slice(0, MAX_PLACE_ANCHORS), updatedAt: now },
       ...(candidate.place ? [{ id: candidate.place.id, name: "", latitude: candidate.place.latitude, longitude: candidate.place.longitude, mergedInto: target.id, updatedAt: now, deleted: true }] : []),
     ]);
-    if (saved && dropped > 0) setPhotoStatus(`地点は${MAX_PLACE_ANCHORS}か所までのため、${dropped}か所をまとめられませんでした`);
+    if (saved && dropped > 0) setPhotoStatus(t("地点は{0}か所までのため、{1}か所をまとめられませんでした", MAX_PLACE_ANCHORS, dropped));
   }
 
   async function addCorrections(added: Correction[]) {
@@ -2448,10 +2581,10 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
       if (!await commit(async () => { await storeImported(storageId, imported); await storeImportExtras(storageId, extras); })) { setPhotoStatus(undefined); return; }
       const latest = imported.reduce<LifeEvent | undefined>((current, item) => !current || item.startedAt > current.startedAt ? item : current, undefined);
       if (latest) setSelectedDate(dateKey(latest.startedAt));
-      setPhotoStatus(`${imported.length}件の記録を読み込みました`);
+      setPhotoStatus(t("{0}件の記録を読み込みました", imported.length));
       void syncNow(true);
     } catch (error) {
-      setPhotoStatus(error instanceof Error ? error.message : "インポートに失敗しました");
+      setPhotoStatus(error instanceof Error ? error.message : t("インポートに失敗しました"));
     }
   }
 
@@ -2470,7 +2603,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
   async function removeAll() {
     setPhotoStatus(DELETING_RECORDS);
     if (accountId && ownership === "owned") {
-      try { await deleteAllCloudData(); } catch { setPhotoStatus("クラウドに接続できないため削除できませんでした"); return; }
+      try { await deleteAllCloudData(); } catch { setPhotoStatus(t("クラウドに接続できないため削除できませんでした")); return; }
     }
     // Recording stops with the deletion, as on Android and iOS: otherwise the
     // next sample would start a new timeline seconds after everything was removed.
@@ -2478,9 +2611,9 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     try {
       await clearLocalRecords();
       setStorageStatus(undefined);
-      setPhotoStatus("すべての記録を削除し、位置情報の記録を停止しました");
+      setPhotoStatus(t("すべての記録を削除し、位置情報の記録を停止しました"));
     } catch {
-      setPhotoStatus("記録を削除できませんでした");
+      setPhotoStatus(t("記録を削除できませんでした"));
     }
   }
 
@@ -2497,14 +2630,14 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     // The session signal replaces this screen, so it waits for the removal.
     const ended = await authClient.signOut({ fetchOptions: { disableSignal: true } }).then(({ error }) => !error, () => false);
     if (!ended) {
-      setPhotoStatus("ログアウトできませんでした。通信環境を確認してください");
+      setPhotoStatus(t("ログアウトできませんでした。通信環境を確認してください"));
       return;
     }
     if (removeRecords) {
       stopCapture();
       onLeave(await clearLocalRecords().then(
-        () => "このブラウザの記録を削除してログアウトしました",
-        () => "ログアウトしましたが、このブラウザの記録を削除できませんでした",
+        () => t("このブラウザの記録を削除してログアウトしました"),
+        () => t("ログアウトしましたが、このブラウザの記録を削除できませんでした"),
       ));
     }
     authClient.$store.notify("$sessionSignal");
@@ -2529,7 +2662,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     } catch {
       // The dialog stays open so the user can try again, but a silent no-op
       // would look like the button is broken.
-      setStorageStatus("このブラウザの記録を切り替えられませんでした。保存容量を確認してください");
+      setStorageStatus(t("このブラウザの記録を切り替えられませんでした。保存容量を確認してください"));
     }
   }
 
@@ -2539,8 +2672,14 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
     if (ownership === "owned" && syncAfterOwnershipRef.current) { syncAfterOwnershipRef.current = false; void syncNow(true); }
   }, [ownership, syncNow]);
 
-  const captureIssue = captureStatus !== CAPTURE_RUNNING_STATUS && captureStatus !== "停止中" ? captureStatus : undefined;
+  const captureIssue = captureStatus !== CAPTURE_RUNNING_STATUS && captureStatus !== "停止中" ? t(captureStatus) : undefined;
   const closeSettings = useCallback(() => setShowSettings(false), []);
+  // Settings replace the home screen, so the button that opened them is a new one.
+  const settingsShownRef = useRef(false);
+  useEffect(() => {
+    if (settingsShownRef.current && !showSettings && document.activeElement === document.body) document.getElementById("open-settings")?.focus();
+    settingsShownRef.current = showSettings;
+  }, [showSettings]);
   const closePhotos = useCallback(() => setSelectedPhotos(undefined), []);
   const sessionExpired = syncState === SYNC_SESSION_EXPIRED;
 
@@ -2550,7 +2689,7 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
         user={user}
         captureEnabled={captureEnabled}
         captureIssue={captureIssue}
-        syncState={syncState}
+        syncState={t(syncState)}
         rejectedCount={rejectedCount}
         lastBackupAt={lastBackupAt}
         eventCount={eventCount}
@@ -2565,12 +2704,14 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
         onOpenAuth={onOpenAuth}
         onSignOut={() => void requestSignOut()}
         onDeleteAccount={() => setShowAccountDeletion(true)}
+        onChangeEmail={() => setAccountChange("email")}
+        onChangePassword={() => setAccountChange("password")}
         onOpenApiTokens={() => setShowApiTokens(true)}
       />
       : <TimelineHome storageId={storageId} revision={revision} dayEvents={dayLoading ? [] : dayEvents} sleep={dayLoading ? [] : (daySleep?.date === dayRecords.date ? daySleep.sessions : [])} loadedDate={dayRecords.date} loading={dayLoading} stayIndex={stayIndex} placeNames={placeNames} previews={photoPreviews} selectedDate={selectedDate} currentLocation={currentLocation} autoCapture={captureEnabled} captureIssue={captureIssue} onStartCapture={toggleCapture} onDateChange={setSelectedDate} onSelectPhotos={(photos) => { setSelected(undefined); setSelectedPhotos(photos); }} onOpenSettings={() => setShowSettings(true)} onRetryIndex={retryStayIndex} onRenamePlace={(place, current, name) => void renamePlace(place, current, name)} corrections={corrections} onSavePlace={(place) => void savePlaces([place])} onMergePlace={(target, candidate) => void mergePlace(target, candidate)} onAddCorrections={(added) => void addCorrections(added)} onUndoCorrection={(correction) => void undoCorrection(correction)}/>}
-    <div className="snackbar-host" aria-live="polite">
-      {storageStatus && <div className="snackbar" role="alert">{storageStatus}</div>}
-      {photoStatus && <div className="snackbar" role="status">{photoStatus}</div>}
+    <div className="snackbar-host">
+      <div role="alert">{storageStatus && <div className="snackbar">{t(storageStatus)}</div>}</div>
+      <div role="status">{photoStatus && <div className="snackbar">{t(photoStatus)}</div>}</div>
     </div>
     {selectedPhotos && <PhotoListSheet photos={selectedPhotos} previews={photoPreviews} signedIn={previewAccountId !== undefined && !sessionExpired} onClose={closePhotos} onEditLocation={(photo) => {
       setSelectedPhotos(undefined);
@@ -2582,13 +2723,15 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
       ? <PhotoLocationScreen event={selected.event} events={nearbyEvents} onClose={() => setSelected(undefined)} onDelete={() => void remove(selected.event)} onUpdate={(updated) => void updateEvent(updated)}/>
       : <LocationRecordDialog event={selected.event} onClose={() => setSelected(undefined)} onDelete={() => void remove(selected.event)}/>)}
     {showExportDialog && <ExportRangeDialog storageId={storageId} range={exportRange} exporting={exporting} onChange={setExportRange} onClose={() => setShowExportDialog(false)} onExport={() => void exportSelectedRange()}/>}
-    {confirmDeleteAll && <ConfirmDeleteDialog title="すべての記録を削除しますか？" message={accountId && ownership === "owned" ? "このブラウザとクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。" : "このブラウザから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。"} confirmLabel="すべて削除" onDismiss={() => setConfirmDeleteAll(false)} onConfirm={() => void withSyncPaused(removeAll)}/>}
+    {confirmDeleteAll && <ConfirmDeleteDialog title={t("すべての記録を削除しますか？")} message={accountId && ownership === "owned" ? t("このブラウザとクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。") : t("このブラウザから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。")} confirmLabel={t("すべて削除")} onDismiss={() => setConfirmDeleteAll(false)} onConfirm={() => void withSyncPaused(removeAll)}/>}
     {showApiTokens && accountId && <ApiTokenDialog onDismiss={() => setShowApiTokens(false)} onUnauthorized={() => { setShowApiTokens(false); setSyncState(SYNC_SESSION_EXPIRED); }}/>}
+    {accountChange === "email" && user && <EmailChangeDialog email={user.email} onDismiss={() => setAccountChange(undefined)} onUnauthorized={() => { setAccountChange(undefined); sessionEnded(); }}/>}
+    {accountChange === "password" && user && <PasswordChangeDialog email={user.email} onDismiss={() => setAccountChange(undefined)} onUnauthorized={() => { setAccountChange(undefined); sessionEnded(); }}/>}
     {showAccountDeletion && accountId && <AccountDeletionDialog onDismiss={() => setShowAccountDeletion(false)} onDeleted={() => {
       // The backup no longer exists: the records here count as not backed up,
       // so a later account receives all of them.
       setShowAccountDeletion(false);
-      onLeave("アカウントとクラウドのバックアップを削除しました");
+      onLeave(t("アカウントとクラウドのバックアップを削除しました"));
       void forgetAccount(storageId, accountId).catch(() => undefined).then(() => authClient.$store.notify("$sessionSignal"));
     }}/>}
     {signOutRequest && <SignOutDialog unsaved={signOutRequest.unsaved} onDismiss={() => setSignOutRequest(undefined)} onSignOut={(removeRecords) => void withSyncPaused(() => signOut(removeRecords))}/>}
@@ -2603,6 +2746,13 @@ function Home({ user, notice, onLeave, onOpenAuth }: { user?: { id: string; emai
       onLater={() => saveCapturePreference("off")}
     />}
   </div>;
+}
+
+/** Better Auth adds `error` to the address when the link was not valid. */
+function emailChangeResult(): "done" | "failed" | undefined {
+  const query = new URLSearchParams(window.location.search);
+  if (!query.has("email-change")) return undefined;
+  return query.has("error") ? "failed" : "done";
 }
 
 export function App() {
@@ -2623,10 +2773,27 @@ export function App() {
     setNotice(undefined);
   }, [session]);
   const closeAuth = useCallback(() => setShowAuth(false), []);
+  // Draws every screen again in the new language.
+  useLanguage();
+  const userId = session?.user.id;
+  useEffect(() => {
+    if (!userId) return;
+    // The settings may have changed on another device meanwhile.
+    const sync = () => { if (document.visibilityState === "visible") void syncPreferences(userId).catch(() => undefined); };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, [userId]);
+  // The link in an email change mail ends here.
+  const [emailChange, setEmailChange] = useState(emailChangeResult);
+  useEffect(() => {
+    if (emailChange) window.history.replaceState(null, "", window.location.pathname);
+  }, [emailChange]);
   if (!ready) return <main className="loading-screen"><Spinner size={32}/></main>;
   // Auth sits on top so closing it returns to the same screen and day.
   return <>
     <Home key={session?.user.id ?? "device"} user={session ? { id: session.user.id, email: session.user.email } : undefined} notice={session ? undefined : notice} onLeave={setNotice} onOpenAuth={() => setShowAuth(true)}/>
     {showAuth && !session && <AuthScreen onClose={closeAuth}/>}
+    {emailChange && <EmailChangedDialog result={emailChange} onDismiss={() => setEmailChange(undefined)}/>}
   </>;
 }

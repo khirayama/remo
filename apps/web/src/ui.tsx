@@ -1,5 +1,7 @@
-import { CSSProperties, InputHTMLAttributes, ReactNode, useEffect, useId, useRef } from "react";
+import { CSSProperties, InputHTMLAttributes, ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
+import { focusableIn, type FocusMark, markFocus, restoreFocus, topModal } from "./focus";
 import { ICON_PATHS, IconName } from "./icons";
+import { currentLanguage, t } from "./i18n";
 
 // Shared building blocks mirroring apps/android UiComponents.kt / RemoTheme.kt.
 
@@ -28,7 +30,8 @@ export function useEscape(onEscape: () => void) {
   }, []);
 }
 
-const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]):not([hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+/** What the surfaces closing right now were opened from, for one that takes their place. */
+let openers: FocusMark[] = [];
 
 /**
  * Keeps keyboard focus inside a modal surface while it is open: focus moves
@@ -36,33 +39,55 @@ const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([t
  */
 export function useModalFocus<T extends HTMLElement>() {
   const ref = useRef<T>(null);
-  useEffect(() => {
+  // Before the browser or keepFocus() sees the closed surface gone.
+  useLayoutEffect(() => {
     const container = ref.current;
     if (!container) return;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    const focusable = () => [...container.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.offsetParent !== null || element === document.activeElement);
-    if (!container.contains(document.activeElement)) (focusable()[0] ?? container).focus();
+    const previous = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? markFocus(document.activeElement)
+      : openers.find((opener) => opener.element.isConnected);
+    if (!container.contains(document.activeElement)) (focusableIn(container)[0] ?? container).focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
       // Only the topmost modal handles Tab.
-      const modals = document.querySelectorAll("[data-modal]");
-      if (modals[modals.length - 1] !== container) return;
-      const items = focusable();
+      if (event.key !== "Tab" || topModal() !== container) return;
+      const items = focusableIn(container);
       if (!items.length) { event.preventDefault(); return; }
       const first = items[0];
       const last = items[items.length - 1];
       const active = document.activeElement;
       if (!container.contains(active)) { event.preventDefault(); first.focus(); }
-      else if (event.shiftKey && active === first) { event.preventDefault(); last.focus(); }
+      else if (event.shiftKey && (active === first || active === container)) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      if (previous?.isConnected) previous.focus();
+      if (!previous) return;
+      openers.push(previous);
+      queueMicrotask(() => { openers = []; });
+      const active = document.activeElement;
+      if (!active || active === document.body || container.contains(active)) restoreFocus(previous);
     };
   }, []);
   return ref;
+}
+
+export const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let announcer: HTMLElement | undefined;
+if (typeof document !== "undefined") {
+  // A live region is only read when it was on the page before its text changes.
+  announcer = document.createElement("div");
+  announcer.className = "sr-only";
+  announcer.setAttribute("role", "status");
+  document.body.append(announcer);
+}
+
+/** Has a screen reader say [text] without moving the focus. */
+export function announce(text: string) {
+  if (!announcer) return;
+  // The same text twice in a row would not count as a change.
+  announcer.textContent = announcer.textContent === text ? `${text}\u00a0` : text;
 }
 
 export function Icon({ name, size = 24, className, style }: { name: IconName; size?: number; className?: string; style?: CSSProperties }) {
@@ -98,7 +123,7 @@ export function AppMark({ size = 28 }: { size?: number }) {
 }
 
 export function Spinner({ size = 24, light = false }: { size?: number; light?: boolean }) {
-  return <span className={`spinner${light ? " light" : ""}`} style={{ width: size, height: size }} role="progressbar" aria-label="読み込み中"/>;
+  return <span className={`spinner${light ? " light" : ""}`} style={{ width: size, height: size }} role="progressbar" aria-label={t("読み込み中")}/>;
 }
 
 /** 36×4 grab bar with 10/6px breathing room. */
@@ -111,11 +136,10 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
 }
 
 /**
- * A segmented tab list or radio group. Arrow keys move the selection and the
- * focus, Home and End jump to the ends, and only the selected item is in the
- * page's tab order (the keyboard pattern of both ARIA roles).
+ * A segmented radio group. Arrow keys move the selection and the focus, Home
+ * and End jump to the ends, and only the selected item is in the page's tab order.
  */
-export function SegmentedControl<T extends string>({ label, value, options, onChange, className = "segmented", kind = "tabs" }: { label: string; value: T; options: readonly { value: T; label: ReactNode }[]; onChange: (value: T) => void; className?: string; kind?: "tabs" | "radios" }) {
+export function SegmentedControl<T extends string>({ label, value, options, onChange, className = "segmented" }: { label: string; value: T; options: readonly { value: T; label: ReactNode }[]; onChange: (value: T) => void; className?: string }) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
   const activeIndex = options.findIndex((option) => option.value === value);
   // A value outside the options still leaves one item reachable by Tab.
@@ -125,13 +149,13 @@ export function SegmentedControl<T extends string>({ label, value, options, onCh
     onChange(options[next].value);
     refs.current[next]?.focus();
   };
-  return <div className={className} role={kind === "tabs" ? "tablist" : "radiogroup"} aria-label={label}>
+  return <div className={className} role="radiogroup" aria-label={label}>
     {options.map((option, index) => <button
       key={option.value}
       ref={(element) => { refs.current[index] = element; }}
       type="button"
-      role={kind === "tabs" ? "tab" : "radio"}
-      {...(kind === "tabs" ? { "aria-selected": option.value === value } : { "aria-checked": option.value === value })}
+      role="radio"
+      aria-checked={option.value === value}
       tabIndex={index === tabStop ? 0 : -1}
       className={option.value === value ? "active" : ""}
       onClick={() => onChange(option.value)}
@@ -162,22 +186,28 @@ export function TextField({ label, leading, trailing, supporting, error, classNa
 }
 
 /** Material 3 AlertDialog: 28px corners, optional icon, text actions. */
-export function Dialog({ icon, iconTone = "neutral", title, children, actions, onDismiss, dismissable = true, label }: { icon?: IconName; iconTone?: "danger" | "neutral"; title: string; children?: ReactNode; actions: ReactNode; onDismiss: () => void; /** False when only the actions may close it (content that cannot be shown again). */ dismissable?: boolean; label?: string }) {
+export function Dialog({ icon, iconTone = "neutral", title, children, actions, onDismiss, dismissable = true }: { icon?: IconName; iconTone?: "danger" | "neutral"; title: string; children?: ReactNode; actions: ReactNode; onDismiss: () => void; /** False when only the actions may close it (content that cannot be shown again). */ dismissable?: boolean }) {
   const cardRef = useModalFocus<HTMLElement>();
+  const id = useId();
   useEscape(dismissable ? onDismiss : () => undefined);
+  // A message is read when the dialog opens; a form or a list is left to be explored.
+  useEffect(() => {
+    const text = document.getElementById(`${id}-text`);
+    if (text && !focusableIn(text).length) cardRef.current?.setAttribute("aria-describedby", text.id);
+  }, [cardRef, id]);
   return <div className="scrim dialog-scrim" onMouseDown={(event) => { if (dismissable && event.target === event.currentTarget) onDismiss(); }}>
-    <section ref={cardRef} data-modal tabIndex={-1} className={`alert-dialog${icon ? " with-icon" : ""}`} role="dialog" aria-modal="true" aria-label={label ?? title}>
+    <section ref={cardRef} data-modal tabIndex={-1} className={`alert-dialog${icon ? " with-icon" : ""}`} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}>
       {icon && <Icon name={icon} className={`alert-dialog-icon ${iconTone}`}/>}
-      <h2>{title}</h2>
-      {children && <div className="alert-dialog-text">{children}</div>}
+      <h2 id={`${id}-title`}>{title}</h2>
+      {children && <div id={`${id}-text`} className="alert-dialog-text">{children}</div>}
       <div className="alert-dialog-actions">{actions}</div>
     </section>
   </div>;
 }
 
-export function ConfirmDeleteDialog({ title, message, confirmLabel = "削除する", onDismiss, onConfirm }: { title: string; message: string; confirmLabel?: string; onDismiss: () => void; onConfirm: () => void }) {
+export function ConfirmDeleteDialog({ title, message, confirmLabel = t("削除する"), onDismiss, onConfirm }: { title: string; message: string; confirmLabel?: string; onDismiss: () => void; onConfirm: () => void }) {
   return <Dialog icon="deleteOutline" iconTone="danger" title={title} onDismiss={onDismiss} actions={<>
-    <button type="button" className="text-button" onClick={onDismiss}>キャンセル</button>
+    <button type="button" className="text-button" onClick={onDismiss}>{t("キャンセル")}</button>
     <button type="button" className="text-button danger" onClick={() => { onDismiss(); onConfirm(); }}>{confirmLabel}</button>
   </>}><p>{message}</p></Dialog>;
 }
@@ -185,43 +215,61 @@ export function ConfirmDeleteDialog({ title, message, confirmLabel = "削除す�
 // ---- Formatting (UiComponents.kt) -----------------------------------------
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+/** 0 is Sunday. */
+export const weekdayLabel = (day: number) => t(WEEKDAYS[day]);
 const pad = (value: number) => String(value).padStart(2, "0");
 const toDate = (value: string | Date) => typeof value === "string" ? new Date(value) : value;
 export const dayDate = (key: string) => new Date(`${key}T12:00:00`);
 
-/** "9月1日（火）" */
-export function formatDayTitle(value: string | Date) { const date = toDate(value); return `${date.getMonth() + 1}月${date.getDate()}日（${WEEKDAYS[date.getDay()]}）`; }
-/** "2026年9月1日（火）" */
-export function formatDate(value: string | Date) { const date = toDate(value); return `${date.getFullYear()}年${formatDayTitle(date)}`; }
+const inEnglish = (date: Date, options: Intl.DateTimeFormatOptions) => date.toLocaleDateString("en-US", options);
+
+/** "9月1日（火）" or "Tue, Sep 1" */
+export function formatDayTitle(value: string | Date) {
+  const date = toDate(value);
+  return currentLanguage() === "en"
+    ? inEnglish(date, { weekday: "short", month: "short", day: "numeric" })
+    : `${date.getMonth() + 1}月${date.getDate()}日（${WEEKDAYS[date.getDay()]}）`;
+}
+/** "2026年9月1日（火）" or "Tue, Sep 1, 2026" */
+export function formatDate(value: string | Date) {
+  const date = toDate(value);
+  return currentLanguage() === "en"
+    ? inEnglish(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
+    : `${date.getFullYear()}年${formatDayTitle(date)}`;
+}
 export function formatTime(value: string | Date) { const date = toDate(value); return `${pad(date.getHours())}:${pad(date.getMinutes())}`; }
-/** "9月1日（火） 08:31" */
+/** "9月1日（火） 08:31" or "Tue, Sep 1 08:31" */
 export function formatDayTime(value: string | Date) { return `${formatDayTitle(value)} ${formatTime(value)}`; }
-/** "9月1日 08:31" */
-export function formatBackupTime(value: string | Date) { const date = toDate(value); return `${date.getMonth() + 1}月${date.getDate()}日 ${formatTime(date)}`; }
+/** "9月1日 08:31" or "Sep 1 08:31" */
+export function formatBackupTime(value: string | Date) {
+  const date = toDate(value);
+  const day = currentLanguage() === "en" ? inEnglish(date, { month: "short", day: "numeric" }) : `${date.getMonth() + 1}月${date.getDate()}日`;
+  return `${day} ${formatTime(date)}`;
+}
 
 export function activityDurationLabel(durationMs: number) {
-  if (durationMs < 60_000) return "1分未満";
+  if (durationMs < 60_000) return t("1分未満");
   const minutes = Math.floor(durationMs / 60_000);
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
-  return hours ? `${hours}時間${remainder ? `${remainder}分` : ""}` : `${minutes}分`;
+  return hours ? remainder ? t("{0}時間{1}分", hours, remainder) : t("{0}時間", hours) : t("{0}分", minutes);
 }
 
 export function elapsedStayLabel(durationMs: number) {
   const minutes = Math.max(1, Math.round(durationMs / 60_000));
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
-  return hours ? `${hours}時間${remainder ? `${remainder}分` : ""}` : `${minutes}分`;
+  return hours ? remainder ? t("{0}時間{1}分", hours, remainder) : t("{0}時間", hours) : t("{0}分", minutes);
 }
 
 export function formatDistance(distance?: number) {
-  if (distance === undefined || !Number.isFinite(distance)) return "距離不明";
+  if (distance === undefined || !Number.isFinite(distance)) return t("距離不明");
   return distance < 1000 ? `${Math.floor(distance)} m` : `${(distance / 1000).toFixed(1)} km`;
 }
 
 export function mediaSummary(photoCount: number, videoCount: number) {
   return [
-    photoCount > 0 ? `写真 ${photoCount}枚` : "",
-    videoCount > 0 ? `動画 ${videoCount}本` : "",
-  ].filter(Boolean).join(" · ") || "メディアなし";
+    photoCount > 0 ? t("写真 {0}枚", photoCount) : "",
+    videoCount > 0 ? t("動画 {0}本", videoCount) : "",
+  ].filter(Boolean).join(" · ") || t("メディアなし");
 }

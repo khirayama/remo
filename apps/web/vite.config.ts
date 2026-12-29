@@ -78,7 +78,10 @@ export default defineConfig(({ mode }) => {
     console.warn("\n[remo] VITE_MAP_TILE_URL is not set: the map uses OpenStreetMap's own tile servers, which are for light use only. Set a tile provider (and VITE_MAP_TILE_ATTRIBUTION) for production.\n");
   }
   return {
-    server: { host: "localhost", port: 5173, strictPort: true },
+    // The bundled packages, shown in the settings.
+    environments: { client: { build: { license: { fileName: "licenses.json" } } } },
+    // The texts and the licenses of every platform are in shared.
+    server: { host: "localhost", port: 5173, strictPort: true, fs: { allow: [__dirname, `${__dirname}/../../shared`] } },
     plugins: [react(), cloudflare(), securityHeaders(tileUrl, apiBaseUrl)],
   };
 });

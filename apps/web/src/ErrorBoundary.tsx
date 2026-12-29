@@ -1,5 +1,6 @@
 import { Component, ErrorInfo, ReactNode } from "react";
 import { IconBadge } from "./ui";
+import { t } from "./i18n";
 
 /**
  * Keeps a render failure from leaving a blank page. Records live in
@@ -27,9 +28,9 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     return <main className="crash-screen">
       <div className="empty-timeline" role="alert">
         <IconBadge name="errorOutline" tone="amber" size={56} iconSize={28}/>
-        <strong>画面を表示できませんでした</strong>
-        <p>このブラウザの記録は残っています。再読み込みしてもう一度お試しください。</p>
-        <button type="button" className="filled-button" onClick={() => window.location.reload()}>再読み込み</button>
+        <strong>{t("画面を表示できませんでした")}</strong>
+        <p>{t("このブラウザの記録は残っています。再読み込みしてもう一度お試しください。")}</p>
+        <button type="button" className="filled-button" onClick={() => window.location.reload()}>{t("再読み込み")}</button>
       </div>
     </main>;
   }

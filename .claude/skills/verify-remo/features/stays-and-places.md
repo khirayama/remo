@@ -33,7 +33,7 @@ $D click-text '保存'
 $D eval 'document.querySelector(".stay-place-row").innerText'    # 先頭に「自宅」
 ```
 
-期間の絞り込みは `[aria-label="期間"] [role="tab"]` の `全期間` / `1年` / `30日`。
+期間の絞り込みは `[aria-label="期間"] [role="radio"]` の `全期間` / `1年` / `30日`。
 
 ## Gotchas
 

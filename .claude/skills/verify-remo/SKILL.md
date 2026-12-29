@@ -97,7 +97,7 @@ Importing selects the latest date in the file, so the day switches without touch
 | --- | --- |
 | Settings button / screen | `[aria-label="設定"]` / `.settings-screen` (back: `[aria-label="戻る"]`) |
 | JSON import input | `input[aria-label="JSONをインポート"]` (hidden `sr-only`, works with `upload`) |
-| Day/all toggle | `[aria-label="地図の表示"] [role="tab"]` with text `日ごと` / `すべて` |
+| Day/all toggle | `[aria-label="地図の表示"] [role="radio"]` with text `日ごと` / `すべて` |
 | Day picker | `.day-title input` (`[aria-label="日付を選択"]`), plus `前の日` / `次の日` / `今日` buttons |
 | Week strip | `.week-day` (`aria-label` ends with `、記録あり` when the day has records), `[aria-label="前の週"]` / `[aria-label="次の週"]` |
 | Stay cover photo | `.stay-cover` (opens the photo list); without a readable image the row falls back to `.photo-thumb` |
@@ -106,7 +106,7 @@ Importing selects the latest date in the file, so the day switches without touch
 | Corrections section | `.day-corrections`, undo button text `取り消す` |
 | Stay places | `.stay-places-header` (expand), `.stay-place-row` (open history) |
 | Place history | `[aria-label="訪問履歴"]`; edit icon `場所に名前を付ける` / `場所の名前を変更` |
-| Period tabs (all mode) | `[aria-label="期間"] [role="tab"]`: `全期間` / `1年` / `30日` |
+| Period tabs (all mode) | `[aria-label="期間"] [role="radio"]`: `全期間` / `1年` / `30日` |
 | Export dialog | the **last** `[role="dialog"]` (the settings screen is also one), summary `位置 N件 · 写真と動画 M件` |
 
 ### Gotchas

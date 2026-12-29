@@ -1,6 +1,7 @@
 import { dateKey, dayRange } from "./day";
 import { applyRemotePlaces, clearStoredEvents, clearUploadedPhotoIds, countDirtyEvents, countEvents, loadCorrections, loadEventsInRange, loadStoredPlaces, loadSyncState, loadUploadedPhotoIds, markPhotoUploaded, migrateLocalStorageValue, putLocalCorrections, putLocalEvents, updateSyncState } from "./timeline-db";
 import { MAX_CORRECTION_SPAN_MS, MAX_PLACE_ANCHORS, MAX_PLACE_RADIUS_METERS, MIN_PLACE_RADIUS_METERS, type PlaceAnchor, type TimelineCorrection, type TimelineCorrectionKind } from "./timeline-map";
+import { t } from "./i18n";
 
 export { dateKey };
 
@@ -433,14 +434,14 @@ async function readJson(file: Blob): Promise<unknown> {
   try {
     text = await file.text();
   } catch {
-    throw new Error("ファイルを読み込めませんでした。もう一度選択してください");
+    throw new Error(t("ファイルを読み込めませんでした。もう一度選択してください"));
   }
   try {
     return JSON.parse(text);
   } catch {
     // The parser's message is English and names a character offset; the user
     // needs to know that this is not a Remo export.
-    throw new Error("JSONファイルを読み込めませんでした。Remoから書き出したファイルを選んでください");
+    throw new Error(t("JSONファイルを読み込めませんでした。Remoから書き出したファイルを選んでください"));
   }
 }
 
@@ -465,14 +466,14 @@ export async function storeImportExtras(storageId: string, extras: ImportExtras)
 
 export async function readImport(file: Blob): Promise<LifeEvent[]> {
   const parsed = await readJson(file) as { schemaVersion?: unknown; events?: unknown[] };
-  if (parsed.schemaVersion !== 1) throw new Error("RemoのJSONバージョンが対応していません");
-  if (!Array.isArray(parsed.events)) throw new Error("RemoのJSONファイルではありません");
+  if (parsed.schemaVersion !== 1) throw new Error(t("RemoのJSONバージョンが対応していません"));
+  if (!Array.isArray(parsed.events)) throw new Error(t("RemoのJSONファイルではありません"));
 
   const imported = parsed.events.flatMap((value) => {
     const event = normalizeEvent(value);
     return event ? [event] : [];
   });
-  if (!imported.length && parsed.events.length) throw new Error("読み込めるタイムライン記録がありません");
+  if (!imported.length && parsed.events.length) throw new Error(t("読み込めるタイムライン記録がありません"));
   const importedAt = new Date().toISOString();
   return imported.map((event) => ({ ...event, updatedAt: importedAt }));
 }

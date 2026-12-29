@@ -1,3 +1,4 @@
+import { currentLanguage, type Language } from "./i18n";
 import { LifeEvent, MediaType, normalizeCorrection, normalizePlace, PhotoLocationSource, SyncCursor } from "./life-log";
 import { PendingDeletion, applyRemoteChanges, applyRemoteCorrections, applyRemotePlaces, countDirtyEvents, countRefusedPlacesAndCorrections, forgetRejectedEvents, loadDirtyCorrections, loadDirtyEvents, loadDirtyPlaces, loadPendingDeletes, loadRejectedEvents, loadSyncState, markCorrectionsSynced, markEventsRejected, markEventsSynced, markPlacesSynced, removePendingDeletes, requireEpoch, SyncStoppedError, updateSyncState } from "./timeline-db";
 
@@ -376,6 +377,40 @@ export async function deleteAccount(password: string): Promise<AccountDeletionRe
   if (response.status === 429) return "rate_limited";
   const payload = await response.json().catch(() => null) as { error?: { code?: string } } | null;
   return payload?.error?.code === "invalid_password" ? "invalid_password" : "failed";
+}
+
+export type AccountChangeError = "invalid_password" | "same_email" | "invalid_email" | "password_too_short" | "rate_limited" | "unauthorized" | "failed";
+const ACCOUNT_CHANGE_ERRORS: readonly string[] = ["invalid_password", "same_email", "invalid_email", "password_too_short"];
+
+/** Undefined when the account accepted the change. */
+async function changeAccount(path: string, body: unknown): Promise<AccountChangeError | undefined> {
+  const { method, headers, body: json } = jsonBody("POST", body);
+  // The mails this sends are written in this language.
+  const response = await fetch(`${baseURL}${path}`, { credentials: "include", method, headers: { ...headers, "Accept-Language": currentLanguage() }, body: json }).catch(() => undefined);
+  if (response?.ok) return undefined;
+  if (response?.status === 401) return "unauthorized";
+  if (response?.status === 429) return "rate_limited";
+  const payload = await response?.json().catch(() => null) as { error?: { code?: string } } | null | undefined;
+  const code = payload?.error?.code ?? "";
+  return ACCOUNT_CHANGE_ERRORS.includes(code) ? code as AccountChangeError : "failed";
+}
+
+/** Mails a link to the new address; the account moves there when it is opened. */
+export const changeEmail = (newEmail: string, password: string) => changeAccount("/api/v1/account/email", { newEmail, password });
+
+/** Signs out every other device of the account. */
+export const changePassword = (currentPassword: string, newPassword: string) => changeAccount("/api/v1/account/password", { currentPassword, newPassword });
+
+/** Display settings of the account; null until chosen on one of its devices. */
+export type AccountSettings = { theme: "system" | "light" | "dark" | null; language: Language | null };
+
+export async function loadAccountSettings(): Promise<AccountSettings | undefined> {
+  const payload = await (await request("/api/v1/me")).json() as { data?: { settings?: AccountSettings } };
+  return payload.data?.settings;
+}
+
+export async function saveAccountSettings(changes: { theme?: string; language?: string }): Promise<void> {
+  await request("/api/v1/account/settings", jsonBody("PUT", changes));
 }
 
 /** `write` tokens may also change named places and corrections. */

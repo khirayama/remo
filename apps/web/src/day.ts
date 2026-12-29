@@ -27,3 +27,16 @@ export function weekDays(day: string): string[] {
   const sunday = shiftDay(day, -new Date(`${day}T00:00:00`).getDay());
   return Array.from({ length: 7 }, (_, index) => shiftDay(sunday, index));
 }
+
+/** Where a key takes the focus from [day] in the week: a day, a week or an end of the week. */
+export function dayForKey(key: string, day: string): string | undefined {
+  switch (key) {
+    case "ArrowLeft": return shiftDay(day, -1);
+    case "ArrowRight": return shiftDay(day, 1);
+    case "PageUp": return shiftDay(day, -7);
+    case "PageDown": return shiftDay(day, 7);
+    case "Home": return weekDays(day)[0];
+    case "End": return weekDays(day)[6];
+    default: return undefined;
+  }
+}

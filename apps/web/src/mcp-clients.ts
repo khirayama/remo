@@ -1,5 +1,6 @@
 // Setup snippets for AI tools that connect to the Remo MCP endpoint with a
 // bearer token. Keep them in step with docs/MCP.md.
+import { t } from "./i18n";
 
 export type McpClientExample = { name: string; location: string; snippet: string };
 
@@ -11,7 +12,7 @@ export function buildMcpClientExamples(endpoint: string, token: string): McpClie
   return [
     {
       name: "Claude Code",
-      location: "ターミナル",
+      location: t("ターミナル"),
       snippet: `claude mcp add --transport http remo ${endpoint} --header "${header}"`,
     },
     {
@@ -31,7 +32,7 @@ export function buildMcpClientExamples(endpoint: string, token: string): McpClie
     },
     {
       name: "Gemini CLI",
-      location: "ターミナル",
+      location: t("ターミナル"),
       snippet: `gemini mcp add --scope user --transport http --header "${header}" remo ${endpoint}`,
     },
   ];

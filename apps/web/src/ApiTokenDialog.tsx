@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { apiOrigin } from "./api-base";
 import { ApiToken, ApiTokenScope, createApiToken, deleteApiToken, listApiTokens, UnauthorizedError } from "./life-api";
 import { buildMcpClientExamples } from "./mcp-clients";
-import { Dialog, formatDate, Icon, IconButton, Spinner, Switch, TextField } from "./ui";
+import { announce, Dialog, formatDate, Icon, IconButton, Spinner, Switch, TextField } from "./ui";
+import { t } from "./i18n";
 
 /** The MCP endpoint, on the same origin as the API the app uses. */
 export const MCP_ENDPOINT_URL = `${apiOrigin}/api/mcp`;
@@ -13,8 +14,8 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   return <button type="button" className="text-button copy-button" onClick={() => {
     // The clipboard API is missing in insecure contexts; the token stays selectable.
     if (!navigator.clipboard) return;
-    void navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {});
-  }} aria-label={`${label}をコピー`}><Icon name="contentCopy" size={18}/>{copied ? "コピーしました" : "コピー"}</button>;
+    void navigator.clipboard.writeText(text).then(() => { setCopied(true); announce(t("コピーしました")); setTimeout(() => setCopied(false), 1500); }, () => {});
+  }} aria-label={t("{0}をコピー", label)}><Icon name="contentCopy" size={18}/>{copied ? t("コピーしました") : t("コピー")}</button>;
 }
 
 /**
@@ -35,7 +36,7 @@ export function ApiTokenDialog({ onDismiss, onUnauthorized }: { onDismiss: () =>
   };
 
   useEffect(() => {
-    listApiTokens().then(setTokens, (caught: unknown) => fail(caught, "トークンを読み込めませんでした。通信環境を確認してください"));
+    listApiTokens().then(setTokens, (caught: unknown) => fail(caught, t("トークンを読み込めませんでした。通信環境を確認してください")));
   }, []);
 
   async function issue() {
@@ -49,10 +50,10 @@ export function ApiTokenDialog({ onDismiss, onUnauthorized }: { onDismiss: () =>
         setName("");
         setScope("read");
       } else {
-        setError(result.error === "token_limit" ? "発行できるトークンの上限に達しています。不要なトークンを削除してください" : "トークンを発行できませんでした。通信環境を確認してください");
+        setError(result.error === "token_limit" ? t("発行できるトークンの上限に達しています。不要なトークンを削除してください") : t("トークンを発行できませんでした。通信環境を確認してください"));
       }
     } catch (caught) {
-      fail(caught, "トークンを発行できませんでした。通信環境を確認してください");
+      fail(caught, t("トークンを発行できませんでした。通信環境を確認してください"));
     }
     setBusy(false);
   }
@@ -65,7 +66,7 @@ export function ApiTokenDialog({ onDismiss, onUnauthorized }: { onDismiss: () =>
       setTokens((current) => current?.filter((item) => item.id !== token.id));
       if (created?.id === token.id) setCreated(undefined);
     } catch (caught) {
-      fail(caught, "トークンを削除できませんでした。通信環境を確認してください");
+      fail(caught, t("トークンを削除できませんでした。通信環境を確認してください"));
     }
     setBusy(false);
   }
@@ -73,43 +74,43 @@ export function ApiTokenDialog({ onDismiss, onUnauthorized }: { onDismiss: () =>
   if (created) {
     // The token is shown only once: a tap outside or Escape must not lose it,
     // so only the button closes this.
-    return <Dialog icon="key" title="トークンを発行しました" dismissable={false} onDismiss={() => setCreated(undefined)} actions={
-      <button type="button" className="text-button" onClick={() => setCreated(undefined)}>完了</button>
+    return <Dialog key="created" icon="key" title={t("トークンを発行しました")} dismissable={false} onDismiss={() => setCreated(undefined)} actions={
+      <button type="button" className="text-button" onClick={() => setCreated(undefined)}>{t("完了")}</button>
     }>
-      <p>このトークンは今だけ表示されます。閉じると再表示できないため、AIツールに設定してから閉じてください。</p>
-      <div className="token-value"><code>{created.token}</code><CopyButton text={created.token} label="トークン"/></div>
-      <div className="token-value"><code>{MCP_ENDPOINT_URL}</code><CopyButton text={MCP_ENDPOINT_URL} label="接続先URL"/></div>
+      <p>{t("このトークンは今だけ表示されます。閉じると再表示できないため、AIツールに設定してから閉じてください。")}</p>
+      <div className="token-value"><code>{created.token}</code><CopyButton text={created.token} label={t("トークン")}/></div>
+      <div className="token-value"><code>{MCP_ENDPOINT_URL}</code><CopyButton text={MCP_ENDPOINT_URL} label={t("接続先URL")}/></div>
       <div className="mcp-examples">
-        <strong className="dialog-strong">AIツールの設定例</strong>
+        <strong className="dialog-strong">{t("AIツールの設定例")}</strong>
         {buildMcpClientExamples(MCP_ENDPOINT_URL, created.token).map((example) => <details key={example.name}>
           <summary>{example.name}<small>{example.location}</small></summary>
-          <pre>{example.snippet}</pre>
-          <CopyButton text={example.snippet} label={`${example.name}の設定`}/>
+          <pre tabIndex={0} aria-label={t("{0}の設定", example.name)}>{example.snippet}</pre>
+          <CopyButton text={example.snippet} label={t("{0}の設定", example.name)}/>
         </details>)}
       </div>
     </Dialog>;
   }
 
-  return <Dialog icon="key" title="AIツールとの接続（MCP）" onDismiss={() => { if (!busy) onDismiss(); }} actions={
-    <button type="button" className="text-button" disabled={busy} onClick={onDismiss}>閉じる</button>
+  return <Dialog icon="key" title={t("AIツールとの接続（MCP）")} onDismiss={() => { if (!busy) onDismiss(); }} actions={
+    <button type="button" className="text-button" disabled={busy} onClick={onDismiss}>{t("閉じる")}</button>
   }>
-    <p>Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名・写真（縮小版）を読み取れるようにします。トークンを知っている人は記録と写真を見られるため、他人に共有しないでください。不要になったら削除してください。</p>
+    <p>{t("Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名・写真（縮小版）を読み取れるようにします。トークンを知っている人は記録と写真を見られるため、他人に共有しないでください。不要になったら削除してください。")}</p>
     <form className="token-form" onSubmit={(event) => { event.preventDefault(); if (!busy) void issue(); }}>
-      <TextField label="名前（任意）" value={name} maxLength={MAX_NAME_LENGTH} disabled={busy} onChange={(event) => setName(event.target.value)}/>
-      <button type="submit" className="filled-button" disabled={busy || tokens === undefined}>発行</button>
+      <TextField label={t("名前（任意）")} value={name} maxLength={MAX_NAME_LENGTH} disabled={busy} onChange={(event) => setName(event.target.value)}/>
+      <button type="submit" className="filled-button" disabled={busy || tokens === undefined}>{t("発行")}</button>
     </form>
     <div className="token-scope">
-      <span><strong>場所と補正の編集を許可</strong><small>AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。</small></span>
-      <Switch checked={scope === "write"} label="場所と補正の編集を許可" onChange={() => { if (!busy) setScope((current) => current === "write" ? "read" : "write"); }}/>
+      <span><strong>{t("場所と補正の編集を許可")}</strong><small>{t("AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。")}</small></span>
+      <Switch checked={scope === "write"} label={t("場所と補正の編集を許可")} onChange={() => { if (!busy) setScope((current) => current === "write" ? "read" : "write"); }}/>
     </div>
     {error && <p className="field-error" role="alert">{error}</p>}
     {tokens === undefined
       ? !error && <div className="token-loading"><Spinner size={20}/></div>
       : tokens.length === 0
-        ? <p>発行済みのトークンはありません。</p>
+        ? <p>{t("発行済みのトークンはありません。")}</p>
         : <ul className="token-list">{tokens.map((token) => <li key={token.id}>
-          <span><strong>{token.name || "名前なし"}{token.scope === "write" && <span className="token-badge">編集可</span>}</strong><small>{formatDate(new Date(token.createdAt))}に発行{token.expiresAt ? ` · ${formatDate(new Date(token.expiresAt))}まで有効` : ""}</small></span>
-          <IconButton icon="deleteOutline" label={`${token.name || "名前なし"}のトークンを削除`} disabled={busy} onClick={() => void revoke(token)}/>
+          <span><strong>{token.name || t("名前なし")}{token.scope === "write" && <span className="token-badge">{t("編集可")}</span>}</strong><small>{t("{0}に発行{1}", formatDate(new Date(token.createdAt)), token.expiresAt ? t(" · {0}まで有効", formatDate(new Date(token.expiresAt))) : "")}</small></span>
+          <IconButton icon="deleteOutline" label={t("{0}のトークンを削除", token.name || t("名前なし"))} disabled={busy} onClick={() => void revoke(token)}/>
         </li>)}</ul>}
   </Dialog>;
 }
