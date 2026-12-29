@@ -80,7 +80,7 @@ struct LogEntry: Codable, Identifiable, Equatable {
         self.clockBasis = clockBasis
     }
 
-    var displayTitle: String { source == .photo ? "写真" : "位置情報" }
+    var displayTitle: String { source == .photo ? tr("写真") : tr("位置情報") }
 }
 
 /// The app's single timeline. The UI, the location service and background
@@ -160,7 +160,7 @@ struct StayPlaceLabel: Equatable {
     let placeName: String?
     let address: String?
 
-    var primary: String { placeName ?? address ?? "滞在ポイント" }
+    var primary: String { placeName ?? address ?? tr("滞在ポイント") }
 
     /// A name to offer when the user names the place: a building or shop. The
     /// geocoder also answers with the street or town, which the address repeats.
@@ -201,7 +201,7 @@ final class StayPlaceLabelResolver: ObservableObject {
         let now = Date()
         guard failureGate.shouldAttempt(key, now: now) else { return nil }
         let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-        guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location, preferredLocale: RemoFormat.locale).first,
+        guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location, preferredLocale: RemoFormat.addressLocale).first,
               let label = stayPlaceLabel(placemark) else {
             failureGate.recordFailure(key, now: Date())
             return nil
@@ -274,6 +274,8 @@ func stayPlaceLabel(_ placemark: CLPlacemark) -> StayPlaceLabel? {
 
 struct ContentView: View {
     @EnvironmentObject private var auth: AuthStore
+    private let preferences = Preferences.shared
+
     var body: some View {
         Group {
             switch auth.phase {
@@ -282,6 +284,8 @@ struct ContentView: View {
             }
         }
         .tint(RemoStyle.green)
+        .preferredColorScheme(preferences.theme.colorScheme)
+        .environment(\.locale, RemoFormat.locale)
     }
 }
 
@@ -306,6 +310,7 @@ enum LocationAccess {
 
 private struct TrackerHomeView: View {
     @EnvironmentObject private var auth: AuthStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var store = LogStore.shared
     @ObservedObject private var namedPlaces = NamedPlaces.shared
     @ObservedObject private var corrections = TimelineCorrections.shared
@@ -336,6 +341,8 @@ private struct TrackerHomeView: View {
     @State private var confirmingDeleteAll = false
     @State private var confirmingAccountDeletion = false
     @State private var showingApiTokens = false
+    @State private var showingEmailChange = false
+    @State private var showingPasswordChange = false
     /// Mirrors the signed-in account's setting so the switch redraws.
     @State private var videoClipEnabled = VideoClipSettings.isEnabled()
     @State private var accountDeletionPassword = ""
@@ -392,14 +399,19 @@ private struct TrackerHomeView: View {
                 // editing uses the stored record, so an estimate is never taken
                 // for the position the photo was taken at.
                 onEditPhoto: { selectedLog = store.database.entry(id: $0.id) ?? $0 },
-                onOpenSettings: { withAnimation(.easeOut(duration: 0.25)) { showingSettings = true } },
+                onOpenSettings: { withMotion(.easeOut(duration: 0.25)) { showingSettings = true } },
                 onRenamePlace: renamePlace,
                 corrections: corrections.corrections,
                 onAddCorrection: addCorrection,
                 onRemoveCorrection: removeCorrection,
                 onSavePlaces: savePlaces,
                 stayIndex: stayIndex,
+                showingSettings: showingSettings,
+                covered: covered,
             )
+            // Settings covers the screen: what is under it takes neither VoiceOver nor the keyboard.
+            .disabled(showingSettings)
+            .accessibilityHidden(showingSettings)
             if showingSettings {
                 SettingsView(state: settingsState, actions: settingsActions)
                     .id(timeRevision)
@@ -410,10 +422,10 @@ private struct TrackerHomeView: View {
         .overlay(alignment: .bottom) {
             if let status { Snackbar(message: status).zIndex(2) }
         }
-        .animation(.easeOut(duration: 0.2), value: status)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: status)
         // The message is not focused, so VoiceOver has to be told about it.
         .onChange(of: status) { _, message in
-            if let message { AccessibilityNotification.Announcement(message).post() }
+            if let message { announce(message) }
         }
         .task(id: status) {
             guard status != nil else { return }
@@ -458,15 +470,24 @@ private struct TrackerHomeView: View {
         }
         .onChange(of: store.writeFailed) { _, failed in
             guard failed else { return }
-            status = "記録を保存できませんでした。端末の空き容量を確認してください"
+            status = tr("記録を保存できませんでした。端末の空き容量を確認してください")
             store.writeFailed = false
             // The scanned photo records may be what was lost.
             scannedLibraryRevision = nil
         }
-        .alert("記録を保存できません", isPresented: $showingStorageError) {
+        .onEscapeKey(when: showingStorageError) { showingStorageError = false }
+        .onEscapeKey(when: confirmingAccountDeletion) { accountDeletionPassword = ""; confirmingAccountDeletion = false }
+        .onEscapeKey(when: confirmingDeleteAll) { confirmingDeleteAll = false }
+        // Each of its choices changes something, so Esc leaves it up.
+        .onEscapeKey(when: ownershipConflict) {}
+        .onEscapeKey(when: confirmingReplace) {
+            confirmingReplace = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ownershipConflict = true }
+        }
+        .alert(tr("記録を保存できません"), isPresented: $showingStorageError) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("端末の記録用データベースを開けませんでした。空き容量を確認してから、Remoを開き直してください。記録は保存されません。")
+            Text(tr("端末の記録用データベースを開けませんでした。空き容量を確認してから、Remoを開き直してください。記録は保存されません。"))
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             locationAccess = .current
@@ -476,7 +497,7 @@ private struct TrackerHomeView: View {
             if TimeZone.current.identifier != dayZone.identifier { systemTimeChanged() }
             photoLibrary.reloadIfChanged()
             // While the app is in the background the access can be taken away and last night's sleep can arrive.
-            Task { await auth.refreshUserIfNeeded(); await refreshSleep(); await indexPhotos(syncAfter: false); await sync(force: true) }
+            Task { await auth.refreshAccount(); await refreshSleep(); await indexPhotos(syncAfter: false); await sync(force: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in systemTimeChanged() }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange).receive(on: DispatchQueue.main)) { _ in systemTimeChanged() }
@@ -488,11 +509,12 @@ private struct TrackerHomeView: View {
                 allLogs: store.database.entries(from: log.startedAt.addingTimeInterval(-3_600), to: log.startedAt.addingTimeInterval(3_600)),
                 onClose: { selectedLog = nil },
                 onUpdate: { updated in
+                    announce(tr("位置を保存しました"))
                     store.add(updated)
                     selectedLog = updated
                     Task { await sync(force: true) }
                 },
-                onDelete: { store.delete(log); selectedLog = nil; status = "記録を削除しました"; Task { await sync(force: true) } },
+                onDelete: { store.delete(log); selectedLog = nil; status = tr("記録を削除しました"); Task { await sync(force: true) } },
             )
         }
         .sheet(isPresented: $showingExport, onDismiss: {
@@ -500,15 +522,19 @@ private struct TrackerHomeView: View {
         }) {
             ExportRangeSheet(startDate: $exportStartDate, endDate: $exportEndDate, count: exportCounts) { exportRequested = true }
         }
-        .sheet(item: $exportFile) { file in ShareSheet(items: [file.url]) }
+        .sheet(item: $exportFile) { file in ShareSheet(items: [file.url]).onEscapeKey { exportFile = nil } }
         .sheet(isPresented: $showingApiTokens) {
             ApiTokenSheet {
                 syncStatus = sessionExpiredStatus
-                status = "ログインの有効期限が切れました。設定からもう一度ログインしてください"
+                status = tr("ログインの有効期限が切れました。設定からもう一度ログインしてください")
                 auth.expireSession()
             }
             .environmentObject(auth)
         }
+        .sheet(isPresented: $showingEmailChange) { EmailChangeSheet().environmentObject(auth) }
+        .sheet(isPresented: $showingPasswordChange) { PasswordChangeSheet().environmentObject(auth) }
+        // The system picker closes itself; this keeps Esc from closing settings under it.
+        .onEscapeKey(when: showingImportPicker) { showingImportPicker = false }
         .fileImporter(isPresented: $showingImportPicker, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
             Task { await importLogs(result) }
         }
@@ -528,9 +554,10 @@ private struct TrackerHomeView: View {
                 },
             )
         }
-        .onChange(of: auth.phase) { _, phase in
+        .onChange(of: auth.phase) { previous, phase in
             videoClipEnabled = VideoClipSettings.isEnabled()
             if phase == .signedIn {
+                if previous == .signedOut { announce(tr("ログインしました")) }
                 showingAuth = false
                 lastSyncAttemptAt = nil
                 lastPullAt = nil
@@ -542,47 +569,66 @@ private struct TrackerHomeView: View {
                 if syncStatus != sessionExpiredStatus { syncStatus = "端末に保存済み" }
             }
         }
-        .alert("アカウントを削除しますか？", isPresented: $confirmingAccountDeletion) {
-            SecureField("パスワード", text: $accountDeletionPassword)
-            Button("削除する", role: .destructive) { Task { await deleteAccount() } }
-            Button("キャンセル", role: .cancel) { accountDeletionPassword = "" }
+        .alert(tr("アカウントを削除しますか？"), isPresented: $confirmingAccountDeletion) {
+            SecureField(tr("パスワード"), text: $accountDeletionPassword)
+            // Return in the password field confirms, as in any dialog with one field.
+            Button(tr("削除する"), role: .destructive) { Task { await deleteAccount() } }
+                .keyboardShortcut(.defaultAction)
+            Button(tr("キャンセル"), role: .cancel) { accountDeletionPassword = "" }
         } message: {
-            Text("アカウントとクラウドのバックアップを削除します。この操作は元に戻せません。この端末の記録は残ります。")
+            Text(tr("アカウントとクラウドのバックアップを削除します。この操作は元に戻せません。この端末の記録は残ります。"))
         }
-        .alert("すべての記録を削除しますか？", isPresented: $confirmingDeleteAll) {
-            Button("すべて削除", role: .destructive) { Task { await deleteAllData() } }
-            Button("キャンセル", role: .cancel) {}
+        .alert(tr("すべての記録を削除しますか？"), isPresented: $confirmingDeleteAll) {
+            Button(tr("すべて削除"), role: .destructive) { Task { await deleteAllData() } }
+            Button(tr("キャンセル"), role: .cancel) {}
         } message: {
             Text(signedIn && !ownershipConflict
-                ? "この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。削除前に撮った写真は、再び取り込まれません。"
-                : "この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。削除前に撮った写真は、再び取り込まれません。")
+                ? tr("この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。この操作は元に戻せません。削除前に撮った写真は、再び取り込まれません。")
+                : tr("この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。この操作は元に戻せません。削除前に撮った写真は、再び取り込まれません。"))
         }
-        .alert("別のアカウントの記録があります", isPresented: $ownershipConflict) {
-            Button("このアカウントに保存") { resolveOwnership(replace: false) }
+        .alert(tr("別のアカウントの記録があります"), isPresented: $ownershipConflict) {
+            Button(tr("このアカウントに保存")) { resolveOwnership(replace: false) }
             // The next alert can only appear once this one has been dismissed.
-            Button("記録を削除して切り替える", role: .destructive) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { confirmingReplace = true } }
-            Button("ログアウト", role: .cancel) { Task { await auth.signOut() } }
+            Button(tr("記録を削除して切り替える"), role: .destructive) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { confirmingReplace = true } }
+            Button(tr("ログアウト"), role: .cancel) { Task { await auth.signOut() } }
         } message: {
-            Text("この端末には、別のアカウントでバックアップしていた記録が残っています。「このアカウントに保存」を選ぶと、残っている記録をログインしたアカウントにもバックアップします。自分の記録でない場合は選ばないでください。")
+            Text(tr("この端末には、別のアカウントでバックアップしていた記録が残っています。「このアカウントに保存」を選ぶと、残っている記録をログインしたアカウントにもバックアップします。自分の記録でない場合は選ばないでください。"))
         }
-        .alert("この端末の記録を削除しますか？", isPresented: $confirmingReplace) {
-            Button("削除して切り替える", role: .destructive) { resolveOwnership(replace: true) }
-            Button("キャンセル", role: .cancel) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ownershipConflict = true } }
+        .alert(tr("この端末の記録を削除しますか？"), isPresented: $confirmingReplace) {
+            Button(tr("削除して切り替える"), role: .destructive) { resolveOwnership(replace: true) }
+            Button(tr("キャンセル"), role: .cancel) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ownershipConflict = true } }
         } message: {
-            Text("別のアカウントで使っていた記録をこの端末から削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。削除前に撮った写真は、再び取り込まれません。")
+            Text(tr("別のアカウントで使っていた記録をこの端末から削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。削除前に撮った写真は、再び取り込まれません。"))
         }
     }
 
     private let sessionExpiredStatus = "再ログインが必要です"
     private let storageLimitStatus = "保存上限に達しました · 端末に保存済み"
+    private let backedUpStatus = "バックアップ済み"
+
+    /// `syncStatus` holds the Japanese text; it is translated only here.
+    private var syncStatusText: String {
+        // A refused record is not backed up: the status says so instead of
+        // claiming everything is in the backup.
+        syncStatus == backedUpStatus && rejectedRecords > 0
+            ? tr("バックアップ済み（{0}件は送信できません）", rejectedRecords)
+            : tr(syncStatus)
+    }
+
+    /// Something is presented over the home screen or settings.
+    private var covered: Bool {
+        selectedLog != nil || showingExport || exportFile != nil || showingImportPicker || showingApiTokens
+            || showingEmailChange || showingPasswordChange || showingAuth || showingIntro || showingStorageError
+            || confirmingDeleteAll || confirmingAccountDeletion || ownershipConflict || confirmingReplace
+    }
 
     private var settingsState: SettingsState {
-        SettingsState(autoCapture: capturing, isOnline: connectivity.isOnline, locationAccess: locationAccess, photoAccess: photoLibrary.hasAccess, sleepAccess: sleepAccess, syncStatus: syncStatus, lastBackupAt: lastBackupAt, rejectedRecords: rejectedRecords, videoClipEnabled: videoClipEnabled, email: auth.phase == .signedIn ? auth.user.flatMap { $0.email.isEmpty ? nil : $0.email } ?? "ログイン中" : nil)
+        SettingsState(autoCapture: capturing, isOnline: connectivity.isOnline, locationAccess: locationAccess, photoAccess: photoLibrary.hasAccess, sleepAccess: sleepAccess, syncStatus: syncStatusText, lastBackupAt: lastBackupAt, rejectedRecords: rejectedRecords, videoClipEnabled: videoClipEnabled, email: auth.phase == .signedIn ? auth.user.flatMap { $0.email.isEmpty ? nil : $0.email } ?? tr("ログイン中") : nil)
     }
 
     private var settingsActions: SettingsActions {
         SettingsActions(
-            onBack: { withAnimation(.easeOut(duration: 0.25)) { showingSettings = false } },
+            onBack: { withMotion(.easeOut(duration: 0.25)) { showingSettings = false } },
             onCapture: toggleCapture,
             onLocationAccess: requestLocationAccess,
             onPhotos: requestPhotoAccess,
@@ -594,10 +640,19 @@ private struct TrackerHomeView: View {
             },
             onImport: { showingImportPicker = true },
             onDeleteAll: { confirmingDeleteAll = true },
-            onBackup: { Task { await sync(force: true) } },
+            onBackup: {
+                Task {
+                    await sync(force: true)
+                    // Only a backup the user asked for says how it ended.
+                    if !syncInFlight { announce(syncStatusText) }
+                }
+            },
             onOpenAuth: { showingAuth = true },
             onSignOut: { Task { await auth.signOut() } },
             onDeleteAccount: { accountDeletionPassword = ""; confirmingAccountDeletion = true },
+            onChangeEmail: { showingEmailChange = true },
+            onChangePassword: { showingPasswordChange = true },
+            onDisplaySettings: { choice in Task { await auth.chooseDisplaySettings(choice) } },
             onApiTokens: { showingApiTokens = true },
             onVideoClip: setVideoClip,
         )
@@ -648,14 +703,14 @@ private struct TrackerHomeView: View {
         locationAccess = .current
         if capturing {
             automaticCapture.toggle()
-            status = "位置情報の記録を停止しました"
+            status = tr("位置情報の記録を停止しました")
         } else if canLocate {
             if !automaticCapture.isEnabled { automaticCapture.toggle() }
-            status = "位置情報の記録を開始しました"
+            status = tr("位置情報の記録を開始しました")
         } else if CLLocationManager().authorizationStatus == .notDetermined {
             if !automaticCapture.isEnabled { automaticCapture.toggle() } else { automaticCapture.startIfPossible() }
         } else {
-            status = "位置情報の記録には許可が必要です"
+            status = tr("位置情報の記録には許可が必要です")
             openAppSettings()
         }
     }
@@ -679,10 +734,10 @@ private struct TrackerHomeView: View {
         if sleepAccess == .notRequested {
             await SleepData.requestAccess()
             await refreshSleep()
-            if sleepAccess == .noData { status = "睡眠を読み取れません。ヘルスケアに睡眠の記録があるか確認してください" }
+            if sleepAccess == .noData { status = tr("睡眠を読み取れません。ヘルスケアに睡眠の記録があるか確認してください") }
         } else if let url = URL(string: "x-apple-health://") {
             // The access to health data is changed in the Health app, not on this app's page in Settings.
-            if await !UIApplication.shared.open(url) { status = "ヘルスケアアプリでRemoへの共有を確認してください" }
+            if await !UIApplication.shared.open(url) { status = tr("ヘルスケアアプリでRemoへの共有を確認してください") }
         }
     }
 
@@ -700,21 +755,25 @@ private struct TrackerHomeView: View {
             updatedAt: Date(timeIntervalSince1970: (Date().timeIntervalSince1970 * 1000).rounded() / 1000),
             deleted: name.isEmpty,
         ))
+        announce(name.isEmpty ? tr("場所の名前を削除しました") : tr("場所の名前を保存しました"))
         Task { await sync(force: true) }
     }
 
     private func savePlaces(_ places: [NamedPlace]) {
         for place in places { store.database.putPlace(place) }
+        announce(tr("場所を保存しました"))
         Task { await sync(force: true) }
     }
 
     private func addCorrection(_ kind: TimelineCorrectionKind, _ startedAt: Date, _ endedAt: Date) {
         store.database.putCorrection(TimelineCorrection(kind: kind, startedAt: startedAt, endedAt: endedAt))
+        announce(tr("補正しました"))
         Task { await sync(force: true) }
     }
 
     private func removeCorrection(_ correction: TimelineCorrection) {
         store.database.deleteCorrection(id: correction.id)
+        announce(tr("補正を取り消しました"))
         Task { await sync(force: true) }
     }
 
@@ -791,15 +850,11 @@ private struct TrackerHomeView: View {
             await photoLibrary.waitUntilLoaded()
             let photoBackup = try await PhotoBackup.uploadPending(assets: photoLibrary.assets, database: store.database)
             refreshRejectedCount()
-            // A refused record is not backed up: the status says so instead of
-            // claiming everything is in the backup.
             syncStatus = storageFull || photoBackup.storageFull
                 ? storageLimitStatus
                 : photoBackup.pending
                     ? "写真バックアップ待ち"
-                    : rejectedRecords > 0
-                        ? "バックアップ済み（\(rejectedRecords)件は送信できません）"
-                        : "バックアップ済み"
+                    : backedUpStatus
             // The clips follow their posters, on their own task.
             VideoClipBackup.shared.start()
             if photoBackup.more {
@@ -817,7 +872,7 @@ private struct TrackerHomeView: View {
             // The session ended (expired, or signed out everywhere): say so
             // instead of looking offline, and offer to sign in again.
             syncStatus = sessionExpiredStatus
-            status = "ログインの有効期限が切れました。設定からもう一度ログインしてください"
+            status = tr("ログインの有効期限が切れました。設定からもう一度ログインしてください")
             auth.expireSession()
         } catch is CancellationError {
             syncStatus = "端末に保存済み"
@@ -831,7 +886,7 @@ private struct TrackerHomeView: View {
             if case let .failure(error) = result { status = error.localizedDescription }
             return
         }
-        status = "JSONを読み込み中…"
+        status = tr("JSONを読み込み中…")
         let hasSecurityScope = url.startAccessingSecurityScopedResource()
         defer { if hasSecurityScope { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -849,10 +904,10 @@ private struct TrackerHomeView: View {
                 selectedDate = Calendar.current.startOfDay(for: latest.startedAt)
             }
             // Before the backup, which can take a while and has messages of its own.
-            status = "\(imported.entries.count)件の記録を読み込みました"
+            status = tr("{0}件の記録を読み込みました", imported.entries.count)
             await sync(force: true)
         } catch {
-            status = (error as? TimelineImportError)?.localizedDescription ?? "インポートに失敗しました"
+            status = (error as? TimelineImportError)?.localizedDescription ?? tr("インポートに失敗しました")
         }
     }
     private func requestPhotoAccess() { if photoLibrary.status == .notDetermined { photoLibrary.requestAccess() } else { openAppSettings() } }
@@ -894,7 +949,7 @@ private struct TrackerHomeView: View {
         let range = dayRange(startDate, endDate)
         let database = store.database
         let includesSleep = sleepAccess.requested
-        status = "JSONを書き出し中…"
+        status = tr("JSONを書き出し中…")
         Task {
             do {
                 // nil without the access: the export then has no sleep at all, rather than an empty list.
@@ -905,22 +960,22 @@ private struct TrackerHomeView: View {
                 exportFile = ExportFile(url: url)
                 status = nil
             } catch {
-                status = "エクスポートに失敗しました"
+                status = tr("エクスポートに失敗しました")
             }
         }
     }
     private func deleteAccount() async {
         let password = accountDeletionPassword
         accountDeletionPassword = ""
-        guard !password.isEmpty else { status = "パスワードを入力してください"; return }
-        status = "アカウントを削除中…"
+        guard !password.isEmpty else { status = tr("パスワードを入力してください"); return }
+        status = tr("アカウントを削除中…")
         if let error = await auth.deleteAccount(password: password) {
             status = error
             return
         }
         lastBackupAt = nil
         UserDefaults.standard.removeObject(forKey: "remo.last-backup-at")
-        status = "アカウントとクラウドのバックアップを削除しました。この端末の記録は残っています"
+        status = tr("アカウントとクラウドのバックアップを削除しました。この端末の記録は残っています")
     }
 
     private func deleteAllData() async {
@@ -936,12 +991,12 @@ private struct TrackerHomeView: View {
                 }
             }
             if automaticCapture.isEnabled { automaticCapture.toggle() }
-            status = "すべての記録を削除し、位置情報の記録を停止しました"
+            status = tr("すべての記録を削除し、位置情報の記録を停止しました")
         } catch SyncError.unauthorized {
             syncStatus = sessionExpiredStatus
-            status = "ログインの有効期限が切れたため削除できませんでした。もう一度ログインしてからお試しください"
+            status = tr("ログインの有効期限が切れたため削除できませんでした。もう一度ログインしてからお試しください")
             auth.expireSession()
-        } catch { status = "クラウドに接続できないため削除できませんでした" }
+        } catch { status = tr("クラウドに接続できないため削除できませんでした") }
     }
 }
 
@@ -972,15 +1027,16 @@ private struct IntroView: View {
 
     private var explanation: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("毎日を、静かに。\n自分のために。").font(RemoFont.display).foregroundStyle(RemoStyle.ink)
-            Text("Remoは位置と写真を1日の地図にまとめます。はじめに、次の許可を確認します。")
+            Text(tr("毎日を、静かに。\n自分のために。")).font(RemoFont.display).foregroundStyle(RemoStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(tr("Remoは位置と写真を1日の地図にまとめます。はじめに、次の許可を確認します。"))
                 .font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.inkSecondary)
             VStack(alignment: .leading, spacing: 16) {
-                introRow("location.fill", "位置情報", "移動中は10秒、静止中は5分ごとに現在地を記録します。アプリを閉じている間も記録するには、あとで「常に許可」を選んでください。")
-                introRow("figure.walk", "モーションとフィットネス", "静止しているかどうかを判定し、バッテリー消費を抑えるために使います。")
-                introRow("photo.on.rectangle", "写真", "撮影日時と位置をタイムラインに表示します。元の写真は端末から出ません（ログイン中は縮小画像をバックアップします）。")
+                introRow("location.fill", tr("位置情報"), tr("移動中は10秒、静止中は5分ごとに現在地を記録します。アプリを閉じている間も記録するには、あとで「常に許可」を選んでください。"))
+                introRow("figure.walk", tr("モーションとフィットネス"), tr("静止しているかどうかを判定し、バッテリー消費を抑えるために使います。"))
+                introRow("photo.on.rectangle", tr("写真"), tr("撮影日時と位置をタイムラインに表示します。元の写真は端末から出ません（ログイン中は縮小画像をバックアップします）。"))
             }
-            Text("記録は端末に保存され、ログインしたときだけバックアップされます。記録は設定からいつでも停止できます。")
+            Text(tr("記録は端末に保存され、ログインしたときだけバックアップされます。記録は設定からいつでも停止できます。"))
                 .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkTertiary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -989,12 +1045,12 @@ private struct IntroView: View {
     private var actions: some View {
         VStack(spacing: 20) {
             Button(action: onStart) {
-                Text("記録を始める").font(RemoFont.labelLarge).frame(maxWidth: .infinity).frame(minHeight: 48)
+                Text(tr("記録を始める")).font(RemoFont.labelLarge).frame(maxWidth: .infinity).frame(minHeight: 48)
             }
             .background(RemoStyle.green, in: Capsule())
             .foregroundStyle(RemoStyle.onGreen)
             Button(action: onLater) {
-                Text("あとで").font(RemoFont.labelLarge).frame(maxWidth: .infinity).frame(minHeight: 40)
+                Text(tr("あとで")).font(RemoFont.labelLarge).frame(maxWidth: .infinity).frame(minHeight: 44)
             }
             .foregroundStyle(RemoStyle.green)
         }
@@ -1002,12 +1058,13 @@ private struct IntroView: View {
 
     private func introRow(_ systemName: String, _ title: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: systemName).font(.system(size: 18)).foregroundStyle(RemoStyle.green).frame(width: 28)
+            Image(systemName: systemName).font(.system(size: 18)).foregroundStyle(RemoStyle.green).frame(width: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
                 Text(text).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1145,11 +1202,11 @@ private enum TimelineImportError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidDocument: return "RemoのJSONファイルではありません"
-        case .unsupportedVersion: return "RemoのJSONバージョンが対応していません"
-        case .noReadableEvents: return "読み込めるタイムライン記録がありません"
-        case .fileTooLarge: return "JSONファイルが大きすぎます（上限25 MiB）"
-        case .tooManyEvents: return "JSON内の記録が多すぎます（上限200,000件）"
+        case .invalidDocument: return tr("RemoのJSONファイルではありません")
+        case .unsupportedVersion: return tr("RemoのJSONバージョンが対応していません")
+        case .noReadableEvents: return tr("読み込めるタイムライン記録がありません")
+        case .fileTooLarge: return tr("JSONファイルが大きすぎます（上限25 MiB）")
+        case .tooManyEvents: return tr("JSON内の記録が多すぎます（上限200,000件）")
         }
     }
 }

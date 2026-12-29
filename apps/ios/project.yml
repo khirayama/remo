@@ -27,6 +27,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleLocalizations:
           - ja
+          - en
         # The app only uses HTTPS, which is exempt, so TestFlight does not stop
         # each build to ask about export compliance.
         ITSAppUsesNonExemptEncryption: false
@@ -54,6 +55,12 @@ targets:
       - path: Remo/Sources
       - Remo/Assets.xcassets
       - Remo/PrivacyInfo.xcprivacy
+      - path: Remo/Localization
+      # The texts of every platform.
+      - path: ../../shared/locales/en.json
+        buildPhase: resources
+      - path: ../../shared/licenses/manual-licenses.json
+        buildPhase: resources
     dependencies:
       - sdk: libsqlite3.tbd
     settings:
@@ -65,6 +72,8 @@ targets:
         Release:
           REMO_API_BASE_URL: https://remo-api.just-do-it-my-life.workers.dev
     scheme:
+      # The tests expect the Japanese texts.
+      language: ja
       testTargets:
         - RemoTests
 

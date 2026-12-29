@@ -11,12 +11,12 @@ struct ApiToken: Decodable, Identifiable, Equatable {
     /// "read" or "write": only a write token can change places and corrections.
     let scope: String?
 
-    var displayName: String { name.isEmpty ? "名前なし" : name }
+    var displayName: String { name.isEmpty ? tr("名前なし") : name }
     var canWrite: Bool { scope == "write" }
     var issuedAndExpiryText: String {
-        let issued = "\(formatDate(Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000)))に発行"
+        let issued = tr("{0}に発行", formatDate(Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000)))
         guard let expiresAt, expiresAt > 0 else { return issued }
-        return issued + " · \(formatDate(Date(timeIntervalSince1970: TimeInterval(expiresAt) / 1000)))まで有効"
+        return issued + tr(" · {0}まで有効", formatDate(Date(timeIntervalSince1970: TimeInterval(expiresAt) / 1000)))
     }
 }
 
@@ -77,6 +77,7 @@ struct ApiTokenSheet: View {
     @State private var error: String?
     @State private var issued: IssuedApiToken?
     @State private var expanded: String?
+    @AccessibilityFocusState private var headerFocused: Bool
 
     var body: some View {
         ScrollView {
@@ -91,9 +92,9 @@ struct ApiTokenSheet: View {
             HStack {
                 Spacer()
                 if issued != nil {
-                    Button("完了") { issued = nil; expanded = nil }.buttonStyle(TextActionStyle())
+                    Button(tr("完了")) { issued = nil; expanded = nil; headerFocused = true }.buttonStyle(TextActionStyle())
                 } else {
-                    Button("閉じる") { dismiss() }.buttonStyle(TextActionStyle()).disabled(busy)
+                    Button(tr("閉じる")) { dismiss() }.buttonStyle(TextActionStyle()).disabled(busy)
                 }
             }
             .padding(.horizontal, 12)
@@ -104,20 +105,23 @@ struct ApiTokenSheet: View {
         .presentationDetents([.large])
         .presentationCornerRadius(RemoRadius.extraLarge)
         .presentationBackground(RemoStyle.surface)
+        // A token shown once stays up; Esc must not reach what is under the sheet either.
+        .onEscapeKey { if !busy, issued == nil { dismiss() } }
         // Swiping away by accident would lose a token that is shown only once.
         .interactiveDismissDisabled(busy || issued != nil)
-        .task { await perform("読み込め") { tokens = try await auth.listApiTokens() } }
+        .task { await perform(tr("トークンを読み込めませんでした。通信環境を確認してください")) { tokens = try await auth.listApiTokens() } }
+        .onChange(of: error) { _, message in if let message { announce(message) } }
     }
 
     private var listContent: some View {
         VStack(alignment: .leading, spacing: 16) {
-            header(title: "AIツールとの接続（MCP）")
-            Text("Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名・写真（縮小版）を読み取れるようにします。トークンを知っている人は記録と写真を見られるため、他人に共有しないでください。不要になったら削除してください。")
+            header(title: tr("AIツールとの接続（MCP）"))
+            Text(tr("Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名・写真（縮小版）を読み取れるようにします。トークンを知っている人は記録と写真を見られるため、他人に共有しないでください。不要になったら削除してください。"))
                 .font(RemoFont.bodyMedium)
                 .foregroundStyle(RemoStyle.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                TextField("名前（任意）", text: $name)
+                TextField(tr("名前（任意）"), text: $name)
                     .font(RemoFont.bodyLarge)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 48)
@@ -128,7 +132,7 @@ struct ApiTokenSheet: View {
                     .onChange(of: name) { _, value in
                         if value.count > maxTokenNameLength { name = String(value.prefix(maxTokenNameLength)) }
                     }
-                Button("発行", action: issue)
+                Button(tr("発行"), action: issue)
                     .buttonStyle(PrimaryButtonStyle())
                     .frame(minWidth: 88)
                     .fixedSize(horizontal: true, vertical: false)
@@ -136,8 +140,8 @@ struct ApiTokenSheet: View {
             }
             Toggle(isOn: $canWrite) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("場所と補正の編集を許可").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
-                    Text("AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。")
+                    Text(tr("場所と補正の編集を許可")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
+                    Text(tr("AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。"))
                         .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -149,7 +153,7 @@ struct ApiTokenSheet: View {
             }
             if let tokens {
                 if tokens.isEmpty {
-                    Text("発行済みのトークンはありません。").font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkSecondary)
+                    Text(tr("発行済みのトークンはありません。")).font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkSecondary)
                 } else {
                     VStack(spacing: 0) {
                         ForEach(tokens) { token in
@@ -161,20 +165,23 @@ struct ApiTokenSheet: View {
                                         .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkTertiary)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityElement(children: .combine)
                                 if token.canWrite {
-                                    Text("編集可")
+                                    Text(tr("編集可"))
                                         .font(RemoFont.labelSmall)
                                         .foregroundStyle(RemoStyle.onGreenContainer)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3)
                                         .background(RemoStyle.greenContainer, in: Capsule())
-                                        .accessibilityLabel("書き込みできるトークン")
+                                        .accessibilityLabel(tr("書き込みできるトークン"))
                                 }
-                                IconButton(systemName: "trash", label: "\(token.displayName)のトークンを削除", tint: RemoStyle.inkSecondary, enabled: !busy) {
+                                IconButton(systemName: "trash", label: tr("{0}のトークンを削除", token.displayName), tint: RemoStyle.inkSecondary, enabled: !busy) {
                                     Task {
-                                        await perform("削除") {
+                                        await perform(tr("トークンを削除できませんでした。通信環境を確認してください")) {
                                             try await auth.deleteApiToken(id: token.id)
                                             self.tokens?.removeAll { $0.id == token.id }
+                                            announce(tr("トークンを削除しました"))
+                                            headerFocused = true
                                         }
                                     }
                                 }
@@ -191,14 +198,14 @@ struct ApiTokenSheet: View {
 
     private func issuedContent(_ issued: IssuedApiToken) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            header(title: "トークンを発行しました")
-            Text("このトークンは今だけ表示されます。閉じると再表示できないため、AIツールに設定してから閉じてください。")
+            header(title: tr("トークンを発行しました"))
+            Text(tr("このトークンは今だけ表示されます。閉じると再表示できないため、AIツールに設定してから閉じてください。"))
                 .font(RemoFont.bodyMedium)
                 .foregroundStyle(RemoStyle.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            CopyableValue(value: issued.token, label: "トークン")
-            CopyableValue(value: McpClientExamples.endpoint, label: "接続先URL")
-            Text("AIツールの設定例").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
+            CopyableValue(value: issued.token, label: tr("トークン"))
+            CopyableValue(value: McpClientExamples.endpoint, label: tr("接続先URL"))
+            Text(tr("AIツールの設定例")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
             VStack(spacing: 0) {
                 ForEach(McpClientExamples.build(endpoint: McpClientExamples.endpoint, token: issued.token), id: \.name) { example in
                     let open = expanded == example.name
@@ -210,12 +217,13 @@ struct ApiTokenSheet: View {
                             Text(example.name).font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.ink)
                             Text(example.location).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkTertiary).textLines(1)
                             Spacer()
-                            Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .medium)).foregroundStyle(RemoStyle.inkTertiary)
+                            Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .medium)).foregroundStyle(RemoStyle.inkTertiary).accessibilityHidden(true)
                         }
                         .padding(.vertical, 10)
-                        .contentShape(Rectangle())
+                        .contentShape(TapArea())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityValue(open ? tr("開いています") : tr("閉じています"))
                     if open {
                         ScrollView(.horizontal) {
                             Text(example.snippet)
@@ -227,7 +235,7 @@ struct ApiTokenSheet: View {
                         }
                         .background(RemoStyle.surfaceMuted, in: RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
                         HStack {
-                            CopyButton(text: example.snippet, label: "\(example.name)の設定")
+                            CopyButton(text: example.snippet, label: tr("{0}の設定", example.name))
                             Spacer()
                         }
                         .padding(.bottom, 4)
@@ -239,8 +247,10 @@ struct ApiTokenSheet: View {
 
     private func header(title: String) -> some View {
         VStack(spacing: 16) {
-            Image(systemName: "key").font(.system(size: 22)).foregroundStyle(RemoStyle.inkSecondary)
+            Image(systemName: "key").font(.system(size: 22)).foregroundStyle(RemoStyle.inkSecondary).accessibilityHidden(true)
             Text(title).font(RemoFont.dialogTitle).foregroundStyle(RemoStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($headerFocused)
         }
         .frame(maxWidth: .infinity)
     }
@@ -248,17 +258,19 @@ struct ApiTokenSheet: View {
     private func issue() {
         guard !busy, tokens != nil else { return }
         Task {
-            await perform("発行") {
+            await perform(tr("トークンを発行できませんでした。通信環境を確認してください")) {
                 let created = try await auth.createApiToken(name: name.trimmingCharacters(in: .whitespacesAndNewlines), canWrite: canWrite)
                 tokens = [created.summary] + (tokens ?? [])
                 name = ""
                 canWrite = false
                 issued = created
+                announce(tr("トークンを発行しました"))
+                headerFocused = true
             }
         }
     }
 
-    private func perform(_ action: String, _ body: () async throws -> Void) async {
+    private func perform(_ failure: String, _ body: () async throws -> Void) async {
         busy = true
         error = nil
         defer { busy = false }
@@ -268,9 +280,9 @@ struct ApiTokenSheet: View {
             dismiss()
             onSessionExpired()
         } catch ApiTokenError.limit {
-            error = "発行できるトークンの上限に達しています。不要なトークンを削除してください"
+            error = tr("発行できるトークンの上限に達しています。不要なトークンを削除してください")
         } catch {
-            self.error = "トークンを\(action)できませんでした。通信環境を確認してください"
+            self.error = failure
         }
     }
 }
@@ -308,14 +320,15 @@ private struct CopyButton: View {
                 options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)]
             )
             copied = true
+            announce(tr("コピーしました"))
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
                 copied = false
             }
         } label: {
-            Label(copied ? "コピーしました" : "コピー", systemImage: "doc.on.doc")
+            Label(copied ? tr("コピーしました") : tr("コピー"), systemImage: "doc.on.doc")
         }
         .buttonStyle(TextActionStyle())
-        .accessibilityLabel("\(label)をコピー")
+        .accessibilityLabel(tr("{0}をコピー", label))
     }
 }

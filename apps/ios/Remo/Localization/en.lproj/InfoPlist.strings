@@ -1,0 +1,5 @@
+"NSLocationWhenInUseUsageDescription" = "Your location is recorded to put each day's movements and stays together on a map timeline.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Your location is recorded, also while the app is closed, to put each day's movements and stays together on a map timeline.";
+"NSMotionUsageDescription" = "Used to tell whether you are still, so your location is recorded less often and the battery lasts longer.";
+"NSPhotoLibraryUsageDescription" = "Your photo library is read to build the timeline from when and where photos were taken. While you are signed in, reduced photos and still frames of videos are backed up, and videos too in low resolution (the first 60 seconds, with sound) if you turn that on in the settings.";
+"NSHealthShareUsageDescription" = "Sleep is read from Health and shown in the timeline of the day you woke up. While you are signed in, it is also backed up to the cloud.";

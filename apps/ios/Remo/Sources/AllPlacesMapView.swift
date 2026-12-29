@@ -55,6 +55,8 @@ struct AllPlacesMapView: UIViewRepresentable {
                 if let location = map.userLocation.location ?? CLLocationManager().location {
                     centerMap(map, on: location.coordinate, zoom: 16, insets: insets, animated: true)
                 }
+            case .zoomIn: zoomMap(map, by: 0.5, insets: insets)
+            case .zoomOut: zoomMap(map, by: 2, insets: insets)
             }
         }
     }
@@ -152,15 +154,23 @@ private final class PlaceMarkerView: MKAnnotationView {
         // Smaller circles on top so a frequent place never hides a rare one nearby.
         zPriority = place.selected ? .max : MKAnnotationViewZPriority(rawValue: Float(100 - place.radius))
         let stroke: CGFloat = place.selected ? 3 : 1
-        let size = (place.radius + stroke) * 2
+        // A small circle still takes a 44pt touch.
+        let size = max(44, (place.radius + stroke) * 2)
         image = UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { _ in
-            let circle = UIBezierPath(ovalIn: CGRect(x: stroke, y: stroke, width: place.radius * 2, height: place.radius * 2))
+            let inset = size / 2 - place.radius
+            let circle = UIBezierPath(ovalIn: CGRect(x: inset, y: inset, width: place.radius * 2, height: place.radius * 2))
             RemoMapColor.stay.withAlphaComponent(place.selected ? 0.9 : place.opacity).setFill()
             circle.fill()
             (place.selected ? UIColor.white : RemoMapColor.stay.withAlphaComponent(min(1, place.opacity + 0.3))).setStroke()
             circle.lineWidth = stroke
             circle.stroke()
         }
-        accessibilityLabel = "\(place.place.visits.count)回訪問した場所"
+        isAccessibilityElement = true
+        accessibilityTraits = place.selected ? [.button, .selected] : .button
+        accessibilityLabel = spokenLabel([
+            tr("{0}回訪問した場所", place.place.visits.count),
+            tr("合計{0}", activityDurationLabel(place.place.totalDuration)),
+            tr("最終 {0}", formatDate(place.place.lastVisitedAt)),
+        ])
     }
 }

@@ -127,7 +127,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         // user grants location access, without requiring a second in-app tap.
         let enabled = (UserDefaults.standard.object(forKey: enabledKey) as? Bool) ?? true
         isEnabled = enabled
-        status = enabled ? "通常10秒／静止時5分で記録中" : "自動記録はオフ"
+        status = enabled ? tr("通常10秒／静止時5分で記録中") : tr("自動記録はオフ")
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
@@ -148,36 +148,36 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
 
     func startIfPossible() {
         guard isEnabled else { return }
-        guard CLLocationManager.locationServicesEnabled() else { status = "位置情報サービスがオフです"; return }
+        guard CLLocationManager.locationServicesEnabled() else { status = tr("位置情報サービスがオフです"); return }
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             start()
             if manager.authorizationStatus == .authorizedWhenInUse { requestAlwaysUpgrade() }
         case .notDetermined:
-            status = "位置情報の許可を確認中…"
+            status = tr("位置情報の許可を確認中…")
             manager.requestWhenInUseAuthorization()
         case .denied, .restricted:
-            status = "設定から位置情報を許可してください"
+            status = tr("設定から位置情報を許可してください")
         @unknown default:
-            status = "位置情報の許可を確認中…"
+            status = tr("位置情報の許可を確認中…")
         }
     }
 
     func toggle() {
         if isEnabled { stop(); return }
-        guard CLLocationManager.locationServicesEnabled() else { status = "位置情報サービスがオフです"; return }
+        guard CLLocationManager.locationServicesEnabled() else { status = tr("位置情報サービスがオフです"); return }
         switch manager.authorizationStatus {
         case .authorizedAlways: activate()
         case .authorizedWhenInUse: activate(); requestAlwaysUpgrade()
         case .denied, .restricted:
             // The system no longer asks; recording starts once its settings allow it.
             setEnabled(true)
-            status = "設定から位置情報を許可してください"
+            status = tr("設定から位置情報を許可してください")
         default:
             // Kept before the answer arrives: the authorization change starts
             // the recording only when it is on.
             setEnabled(true)
-            status = "位置情報の許可を確認中…"
+            status = tr("位置情報の許可を確認中…")
             manager.requestWhenInUseAuthorization()
         }
     }
@@ -200,10 +200,10 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
 
     private func start() {
         guard manager.authorizationStatus == .authorizedAlways || manager.authorizationStatus == .authorizedWhenInUse else {
-            status = "設定から位置情報を許可してください"
+            status = tr("設定から位置情報を許可してください")
             return
         }
-        status = "通常10秒／静止時5分で記録中"
+        status = tr("通常10秒／静止時5分で記録中")
         // Opening the app while it rests in one place must not turn the GPS
         // back up: only movement ends the stationary mode.
         if mode == .stationary { return }
@@ -231,7 +231,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         lastAcceptedAccuracy = Double.greatestFiniteMagnitude
         lastLoggedUptime = nil
         lastLoggedEntry = nil
-        status = "自動記録はオフ"
+        status = tr("自動記録はオフ")
     }
 
     private func startActivityMonitoring() {
@@ -294,7 +294,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
                     return
                 }
             }
-            self.status = "位置情報を取得できませんでした"
+            self.status = tr("位置情報を取得できませんでした")
         }
     }
 
@@ -313,7 +313,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         lastAcceptedAccuracy = Double.greatestFiniteMagnitude
         lastLoggedUptime = nil
         lastLoggedEntry = nil
-        status = "設定から位置情報を許可してください"
+        status = tr("設定から位置情報を許可してください")
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -417,7 +417,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
                 self?.manager.requestLocation()
             }
         }
-        status = "通常10秒／静止時5分で記録中"
+        status = tr("通常10秒／静止時5分で記録中")
     }
 
     private func returnToNormalMode(_ reason: String) {
@@ -428,7 +428,7 @@ final class AutomaticCaptureService: NSObject, ObservableObject, CLLocationManag
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = kCLDistanceFilterNone
         manager.startUpdatingLocation()
-        status = "通常10秒／静止時5分で記録中"
+        status = tr("通常10秒／静止時5分で記録中")
     }
 
     private func onMovementDetected(_ reason: String) {

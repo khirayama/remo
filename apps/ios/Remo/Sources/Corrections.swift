@@ -10,9 +10,9 @@ enum TimelineCorrectionKind: String, Codable, CaseIterable {
 
     var label: String {
         switch self {
-        case .exclude: "測位を除外"
-        case .joinStay: "滞在をつなげる"
-        case .notStay: "滞在ではない"
+        case .exclude: tr("測位を除外")
+        case .joinStay: tr("滞在をつなげる")
+        case .notStay: tr("滞在ではない")
         }
     }
 }

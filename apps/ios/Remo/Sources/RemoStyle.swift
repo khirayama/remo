@@ -138,6 +138,7 @@ struct IconBadge: View {
             .foregroundStyle(tint)
             .frame(width: size, height: size)
             .background(container, in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
@@ -153,11 +154,15 @@ struct RemoGlyph: View {
     var weight: Font.Weight = .medium
 
     var body: some View {
-        if name == RemoGlyphName.place {
-            Image("Place").renderingMode(.template).resizable().scaledToFit().frame(width: size, height: size)
-        } else {
-            Image(systemName: name).font(.system(size: size * 0.84, weight: weight)).frame(width: size, height: size)
+        // Always beside text that says what it stands for.
+        Group {
+            if name == RemoGlyphName.place {
+                Image("Place").renderingMode(.template).resizable().scaledToFit().frame(width: size, height: size)
+            } else {
+                Image(systemName: name).font(.system(size: size * 0.84, weight: weight)).frame(width: size, height: size)
+            }
         }
+        .accessibilityHidden(true)
     }
 }
 
@@ -186,13 +191,17 @@ struct MapControlButton: View {
 
 /// 36×4 grab bar with 10/6pt breathing room.
 struct SheetHandle: View {
+    /// Where the handle is a control, it needs 3:1 against the sheet.
+    var color = RemoStyle.outlineStrong
+
     var body: some View {
         Capsule()
-            .fill(RemoStyle.outlineStrong)
+            .fill(color)
             .frame(width: 36, height: 4)
             .frame(maxWidth: .infinity)
             .padding(.top, 10)
             .padding(.bottom, 6)
+            .accessibilityHidden(true)
     }
 }
 
@@ -201,6 +210,7 @@ struct SectionLabel: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text).font(RemoFont.labelLarge).foregroundStyle(RemoStyle.inkSecondary)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -224,6 +234,7 @@ struct ActionRow<Trailing: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
             trailing
         }
         .padding(.horizontal, 16)
@@ -262,6 +273,7 @@ struct GroupDivider: View {
 struct RowChevron: View {
     var body: some View {
         Image(systemName: "chevron.right").font(.system(size: 14, weight: .medium)).foregroundStyle(RemoStyle.inkTertiary).frame(width: 20)
+            .accessibilityHidden(true)
     }
 }
 
@@ -290,7 +302,7 @@ struct TextActionStyle: ButtonStyle {
             .padding(.horizontal, 12)
             .frame(minHeight: 40)
             .background(configuration.isPressed ? color.opacity(0.1) : .clear, in: Capsule())
-            .contentShape(Capsule())
+            .contentShape(TapArea())
     }
 }
 
@@ -316,7 +328,6 @@ struct IconButton: View {
     }
 }
 
-/// Transient message pinned to the bottom of the screen, like a Material snackbar.
 /// Reaches the 44pt a finger needs, for a control drawn smaller than that.
 struct TapArea: Shape {
     func path(in rect: CGRect) -> Path {
@@ -324,12 +335,14 @@ struct TapArea: Shape {
     }
 }
 
+/// Transient message pinned to the bottom of the screen, like a Material snackbar.
 struct Snackbar: View {
     let message: String
     var body: some View {
         Text(message)
             .font(RemoFont.bodyMedium)
-            .foregroundStyle(RemoStyle.onNight)
+            // `ink` turns light in the dark appearance, so the text turns with it.
+            .foregroundStyle(RemoStyle.surface)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -355,9 +368,10 @@ struct RemoDatePickerSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("日付を選択").font(RemoFont.labelLarge).foregroundStyle(RemoStyle.inkSecondary).padding(.horizontal, 24).padding(.top, 24)
+            Text(tr("日付を選択")).font(RemoFont.labelLarge).foregroundStyle(RemoStyle.inkSecondary).padding(.horizontal, 24).padding(.top, 24)
+                .accessibilityAddTraits(.isHeader)
             Text(formatDate(value)).font(RemoFont.headline).foregroundStyle(RemoStyle.ink).padding(.horizontal, 24).padding(.top, 8)
-            DatePicker("日付", selection: $value, in: ...Date(), displayedComponents: .date)
+            DatePicker(tr("日付"), selection: $value, in: ...Date(), displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .labelsHidden()
                 .tint(RemoStyle.green)
@@ -366,8 +380,8 @@ struct RemoDatePickerSheet: View {
                 .padding(.horizontal, 12)
             HStack(spacing: 8) {
                 Spacer()
-                Button("キャンセル") { dismiss() }.buttonStyle(TextActionStyle())
-                Button("決定") { onConfirm(RemoFormat.calendar.startOfDay(for: value)); dismiss() }.buttonStyle(TextActionStyle())
+                Button(tr("キャンセル")) { dismiss() }.buttonStyle(TextActionStyle())
+                Button(tr("決定")) { onConfirm(RemoFormat.calendar.startOfDay(for: value)); dismiss() }.buttonStyle(TextActionStyle()).keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -375,21 +389,24 @@ struct RemoDatePickerSheet: View {
         // The calendar has a fixed size, and so does the sheet around it.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .background(RemoStyle.surface)
+        .onEscapeKey { dismiss() }
         .presentationDetents([.height(560)])
         .presentationCornerRadius(RemoRadius.extraLarge)
         .presentationBackground(RemoStyle.surface)
     }
 }
 
-// MARK: - Formatting (Japanese, matching Android's formatters)
+// MARK: - Formatting (matching Android's formatters)
 
 enum RemoFormat {
-    static let locale = Locale(identifier: "ja_JP")
+    static var locale: Locale { Locale(identifier: Preferences.shared.language == .en ? "en_US" : "ja_JP") }
+    /// Addresses are put together the Japanese way, in every language.
+    static let addressLocale = Locale(identifier: "ja_JP")
     /// Follows the system time zone: these live as long as the app, which can
     /// be carried into another zone.
     static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.locale = locale
+        calendar.locale = Locale(identifier: "ja_JP")
         calendar.timeZone = .autoupdatingCurrent
         return calendar
     }()
@@ -403,14 +420,20 @@ enum RemoFormat {
         return formatter
     }
 
-    static let dayTitle = formatter("M月d日（E）")
-    static let date = formatter("yyyy年M月d日（E）")
+    /// The Japanese pattern is the key of the English one, like any other text.
+    static func string(_ pattern: String, _ date: Date) -> String {
+        let localized = tr(pattern)
+        let key = "\(locale.identifier)|\(localized)" as NSString
+        if let cached = formatters.object(forKey: key) { return cached.string(from: date) }
+        let formatter = formatter(localized)
+        formatters.setObject(formatter, forKey: key)
+        return formatter.string(from: date)
+    }
+
+    private static let formatters = NSCache<NSString, DateFormatter>()
+
     static let time = formatter("HH:mm")
-    static let weekday = formatter("E")
     static let dayNumber = formatter("d")
-    static let dayTime = formatter("M月d日（E） HH:mm")
-    static let dateTime = formatter("yyyy年M月d日 HH:mm")
-    static let backup = formatter("M月d日 HH:mm")
 }
 
 /// The start, in `calendar`'s zone, of the calendar day `date` fell on in
@@ -426,44 +449,45 @@ func sameCalendarDay(_ date: Date, from zone: TimeZone, calendar: Calendar = .cu
     return min(next.startOfDay(for: moved), next.startOfDay(for: now))
 }
 
-/// "9月1日（火）"
-func formatDayTitle(_ date: Date) -> String { RemoFormat.dayTitle.string(from: date) }
-/// "2026年9月1日（火）"
-func formatDate(_ date: Date) -> String { RemoFormat.date.string(from: date) }
+/// "9月1日（火）" or "Tue, Sep 1"
+func formatDayTitle(_ date: Date) -> String { RemoFormat.string("M月d日（E）", date) }
+/// "2026年9月1日（火）" or "Tue, Sep 1, 2026"
+func formatDate(_ date: Date) -> String { RemoFormat.string("yyyy年M月d日（E）", date) }
 func formatTime(_ date: Date) -> String { RemoFormat.time.string(from: date) }
-func formatDayTime(_ date: Date) -> String { RemoFormat.dayTime.string(from: date) }
-func formatDateTime(_ date: Date) -> String { RemoFormat.dateTime.string(from: date) }
-func formatBackupTime(_ date: Date) -> String { RemoFormat.backup.string(from: date) }
+func formatDayTime(_ date: Date) -> String { RemoFormat.string("M月d日（E） HH:mm", date) }
+func formatDateTime(_ date: Date) -> String { RemoFormat.string("yyyy年M月d日 HH:mm", date) }
+func formatBackupTime(_ date: Date) -> String { RemoFormat.string("M月d日 HH:mm", date) }
 
 /// "2026年 · 今日" — the year plus a relative hint for recent days.
 func formatDaySubtitle(_ date: Date, now: Date = Date()) -> String {
     let calendar = RemoFormat.calendar
-    let year = "\(calendar.component(.year, from: date))年"
-    if calendar.isDate(date, inSameDayAs: now) { return "\(year) · 今日" }
-    if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "\(year) · 昨日" }
+    let year = tr("{0}年", calendar.component(.year, from: date))
+    if calendar.isDate(date, inSameDayAs: now) { return tr("{0} · 今日", year) }
+    if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return tr("{0} · 昨日", year) }
     return year
 }
 
 func activityDurationLabel(_ duration: TimeInterval) -> String {
-    if duration < 60 { return "1分未満" }
+    if duration < 60 { return tr("1分未満") }
     let minutes = Int(duration / 60)
     let hours = minutes / 60
     let remainder = minutes % 60
-    return hours > 0 ? "\(hours)時間\(remainder > 0 ? "\(remainder)分" : "")" : "\(minutes)分"
+    guard hours > 0 else { return tr("{0}分", minutes) }
+    return remainder > 0 ? tr("{0}時間{1}分", hours, remainder) : tr("{0}時間", hours)
 }
 
 func formatDistance(_ distance: Double?) -> String {
-    guard let distance, distance.isFinite else { return "距離不明" }
+    guard let distance, distance.isFinite else { return tr("距離不明") }
     return distance < 1_000 ? "\(Int(distance)) m" : String(format: "%.1f km", distance / 1_000)
 }
 
 func mediaCountLabel(_ log: LogEntry) -> String {
-    log.mediaType == .video ? "動画 \(log.photoCount)本" : "写真 \(log.photoCount)枚"
+    log.mediaType == .video ? tr("動画 {0}本", log.photoCount) : tr("写真 {0}枚", log.photoCount)
 }
 
 func mediaSummary(photoCount: Int, videoCount: Int) -> String {
-    let summary = [photoCount > 0 ? "写真 \(photoCount)枚" : nil, videoCount > 0 ? "動画 \(videoCount)本" : nil].compactMap { $0 }.joined(separator: " · ")
-    return summary.isEmpty ? "メディアなし" : summary
+    let summary = [photoCount > 0 ? tr("写真 {0}枚", photoCount) : nil, videoCount > 0 ? tr("動画 {0}本", videoCount) : nil].compactMap { $0 }.joined(separator: " · ")
+    return summary.isEmpty ? tr("メディアなし") : summary
 }
 
 func mediaSummary(_ logs: [LogEntry]) -> String {
@@ -475,7 +499,7 @@ func mediaSummary(_ logs: [LogEntry]) -> String {
 
 func formatCoordinates(_ log: LogEntry) -> String { formatCoordinates(latitude: log.latitude, longitude: log.longitude) }
 func formatCoordinates(latitude: Double?, longitude: Double?) -> String {
-    guard hasUsableCoordinates(latitude, longitude), let latitude, let longitude else { return "位置情報なし" }
+    guard hasUsableCoordinates(latitude, longitude), let latitude, let longitude else { return tr("位置情報なし") }
     return String(format: "%.5f, %.5f", latitude, longitude)
 }
 

@@ -8,6 +8,17 @@ struct RemoUser: Decodable, Equatable {
     let name: String
 }
 
+/// `GET /api/v1/me`
+private struct Account: Decodable {
+    let id: String
+    let email: String
+    let name: String
+    /// Missing from an API that predates the settings.
+    let settings: DisplaySettings?
+
+    var user: RemoUser { RemoUser(id: id, email: email, name: name) }
+}
+
 enum AuthPhase: Equatable {
     case loading
     case signedOut
@@ -34,7 +45,7 @@ final class AuthStore: ObservableObject {
 
     func authenticate(email: String, password: String, signUp: Bool) async {
         guard !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, password.count >= 8 else {
-            errorMessage = "メールアドレスと8文字以上のパスワードが必要です"
+            errorMessage = tr("メールアドレスと8文字以上のパスワードが必要です")
             return
         }
         isSubmitting = true
@@ -57,30 +68,32 @@ final class AuthStore: ObservableObject {
             guard (200..<300).contains(http.statusCode) else {
                 // The server may require a confirmed address before the first sign-in.
                 if topLevelCode(from: data) == "EMAIL_NOT_VERIFIED" {
-                    throw AuthError.server("メールアドレスの確認が必要です。届いた確認メールのリンクを開いてから、もう一度ログインしてください")
+                    throw AuthError.server(tr("メールアドレスの確認が必要です。届いた確認メールのリンクを開いてから、もう一度ログインしてください"))
                 }
-                if http.statusCode == 429 { throw AuthError.server("試行回数が多すぎます。しばらくしてから再度お試しください") }
-                throw AuthError.server(message(from: data) ?? topLevelMessage(from: data) ?? "認証に失敗しました")
+                if http.statusCode == 429 { throw AuthError.server(tr("試行回数が多すぎます。しばらくしてから再度お試しください")) }
+                throw AuthError.server(message(from: data) ?? topLevelMessage(from: data) ?? tr("認証に失敗しました"))
             }
             guard let value = http.value(forHTTPHeaderField: "set-auth-token"), !value.isEmpty else {
                 throw AuthError.server(signUp
-                    ? "確認メールを送信しました。メール内のリンクを開いてからログインしてください"
-                    : "認証トークンを取得できませんでした")
+                    ? tr("確認メールを送信しました。メール内のリンクを開いてからログインしてください")
+                    : tr("認証トークンを取得できませんでした"))
             }
             guard KeychainToken.save(value) else {
-                throw AuthError.server("ログイン情報を端末に安全に保存できませんでした。もう一度お試しください")
+                throw AuthError.server(tr("ログイン情報を端末に安全に保存できませんでした。もう一度お試しください"))
             }
             token = value
-            let currentUser = try await fetchCurrentUser(token: value)
-            user = currentUser
-            Self.storeUser(currentUser)
+            let revision = Preferences.shared.revision
+            let account = try await fetchAccount(token: value)
+            user = account.user
+            Self.storeUser(account.user)
             phase = .signedIn
+            await settle(account, since: revision)
         } catch {
             token = nil
             KeychainToken.remove()
             Self.clearStoredUserID()
             phase = .signedOut
-            errorMessage = (error as? AuthError)?.localizedDescription ?? "APIに接続できませんでした"
+            errorMessage = (error as? AuthError)?.localizedDescription ?? tr("APIに接続できませんでした")
         }
     }
 
@@ -104,7 +117,7 @@ final class AuthStore: ObservableObject {
     /// the current password. Returns an error message, or nil once the account
     /// is gone and this device is signed out. Local records are kept.
     func deleteAccount(password: String) async -> String? {
-        guard let token else { return "ログインしていません" }
+        guard let token else { return tr("ログインしていません") }
         do {
             var request = URLRequest(url: endpointURL("api/v1/account/delete"))
             request.httpMethod = "POST"
@@ -114,12 +127,12 @@ final class AuthStore: ObservableObject {
             let (data, response) = try await AppConfig.data(for: request)
             let http = try httpResponse(response)
             guard (200..<300).contains(http.statusCode) else {
-                if errorCode(from: data) == "invalid_password" { return "パスワードが正しくありません" }
-                if http.statusCode == 429 { return "試行回数が多すぎます。しばらくしてから再度お試しください" }
-                return "アカウントを削除できませんでした"
+                if errorCode(from: data) == "invalid_password" { return tr("パスワードが正しくありません") }
+                if http.statusCode == 429 { return tr("試行回数が多すぎます。しばらくしてから再度お試しください") }
+                return tr("アカウントを削除できませんでした")
             }
         } catch {
-            return "APIに接続できませんでした"
+            return tr("APIに接続できませんでした")
         }
         VideoClipBackup.shared.cancel()
         LifeEventSync.forgetAccount()
@@ -139,6 +152,8 @@ final class AuthStore: ObservableObject {
         var request = URLRequest(url: endpointURL(path))
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        // The language of the mails this may send.
+        request.setValue(Preferences.shared.language.rawValue, forHTTPHeaderField: "Accept-Language")
         if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)
@@ -156,10 +171,12 @@ final class AuthStore: ObservableObject {
             return
         }
         do {
-            let current = try await fetchCurrentUser(token: token)
-            user = current
-            Self.storeUser(current)
+            let revision = Preferences.shared.revision
+            let account = try await fetchAccount(token: token)
+            user = account.user
+            Self.storeUser(account.user)
             phase = .signedIn
+            await settle(account, since: revision)
         } catch AuthError.unauthorized {
             expireSession()
         } catch {
@@ -173,18 +190,47 @@ final class AuthStore: ObservableObject {
         }
     }
 
-    /// Retries the account details after a launch that could not read them
-    /// (offline, 429, 5xx). The stored token is only dropped when the server
-    /// rejects it.
-    func refreshUserIfNeeded() async {
-        guard phase == .signedIn, user == nil, let token else { return }
+    /// Reads the account details again: a launch may not have reached the API
+    /// (offline, 429, 5xx), and the address and the settings can change on
+    /// another device or in a mail. The stored token is only dropped when the
+    /// server rejects it.
+    func refreshAccount() async {
+        guard phase == .signedIn, let token else { return }
         do {
-            let current = try await fetchCurrentUser(token: token)
-            user = current
-            Self.storeUser(current)
+            let revision = Preferences.shared.revision
+            let account = try await fetchAccount(token: token)
+            guard self.token == token else { return }
+            if user != account.user { user = account.user }
+            Self.storeUser(account.user)
+            await settle(account, since: revision)
         } catch AuthError.unauthorized {
             expireSession()
         } catch {}
+    }
+
+    /// Applies at once. Without a connection the account gets the choice the
+    /// next time its details are read.
+    func chooseDisplaySettings(_ choice: DisplaySettings) async {
+        Preferences.shared.choose(choice, accountID: signedInID)
+        if signedInID != nil { await saveDisplaySettings(choice) }
+    }
+
+    private var signedInID: String? { phase == .signedIn ? user?.id : nil }
+
+    private func settle(_ account: Account, since revision: Int) async {
+        guard let settings = account.settings, Preferences.shared.revision == revision else { return }
+        let missing = Preferences.shared.settle(with: settings, accountID: account.id)
+        if !missing.isEmpty { await saveDisplaySettings(missing) }
+    }
+
+    private func saveDisplaySettings(_ settings: DisplaySettings) async {
+        let revision = Preferences.shared.revision
+        var body: [String: Any] = [:]
+        body["theme"] = settings.theme?.rawValue
+        body["language"] = settings.language?.rawValue
+        guard let (_, http) = try? await sessionRequest("api/v1/account/settings", method: "PUT", json: body),
+              (200..<300).contains(http.statusCode), Preferences.shared.revision == revision else { return }
+        Preferences.shared.markSaved(settings)
     }
 
     /// The server no longer accepts the stored session: sign out locally so
@@ -224,16 +270,16 @@ final class AuthStore: ObservableObject {
         UserDefaults.standard.removeObject(forKey: accountNameKey)
     }
 
-    private func fetchCurrentUser(token: String) async throws -> RemoUser {
+    private func fetchAccount(token: String) async throws -> Account {
         var request = URLRequest(url: endpointURL("api/v1/me"))
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await AppConfig.data(for: request)
         let http = try httpResponse(response)
         if http.statusCode == 401 { throw AuthError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {
-            throw AuthError.server(message(from: data) ?? "セッションが無効です")
+            throw AuthError.server(message(from: data) ?? tr("セッションが無効です"))
         }
-        return try JSONDecoder().decode(APIResponse<RemoUser>.self, from: data).data
+        return try JSONDecoder().decode(APIResponse<Account>.self, from: data).data
     }
 
     private func endpointURL(_ path: String) -> URL {
@@ -241,7 +287,7 @@ final class AuthStore: ObservableObject {
     }
 
     private func httpResponse(_ response: URLResponse) throws -> HTTPURLResponse {
-        guard let http = response as? HTTPURLResponse else { throw AuthError.server("不正なレスポンスです") }
+        guard let http = response as? HTTPURLResponse else { throw AuthError.server(tr("不正なレスポンスです")) }
         return http
     }
 
@@ -286,7 +332,7 @@ private enum AuthError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case let .server(message): return message
-        case .unauthorized: return "セッションが無効です"
+        case .unauthorized: return tr("セッションが無効です")
         }
     }
 }

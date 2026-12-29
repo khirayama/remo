@@ -16,13 +16,13 @@ struct AuthView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    IconButton(systemName: "xmark", label: "閉じる", tint: RemoStyle.onNight, action: onClose).offset(x: -12)
+                    IconButton(systemName: "xmark", label: tr("閉じる"), tint: RemoStyle.onNight, action: onClose).offset(x: -12)
                     Spacer()
                 }
                 .frame(minHeight: 56)
 
                 HStack(spacing: 8) {
-                    Image("AppMark")
+                    Image(decorative: "AppMark")
                         .resizable()
                         .scaledToFill()
                         .scaleEffect(1.3)
@@ -32,12 +32,13 @@ struct AuthView: View {
                 }
                 .padding(.top, 8)
 
-                Text("毎日を、静かに。\n自分のために。")
+                Text(tr("毎日を、静かに。\n自分のために。"))
                     .font(RemoFont.display)
                     .foregroundStyle(RemoStyle.onNight)
                     .lineSpacing(4)
                     .padding(.top, 24)
-                Text("位置と写真を1日の地図にまとめて、あとから眺められます。ログインすると記録がバックアップされ、Webや他の端末でも見られます。")
+                    .accessibilityAddTraits(.isHeader)
+                Text(tr("位置と写真を1日の地図にまとめて、あとから眺められます。ログインすると記録がバックアップされ、Webや他の端末でも見られます。"))
                     .font(RemoFont.bodyMedium)
                     .foregroundStyle(RemoStyle.onNightMuted)
                     .lineSpacing(4)
@@ -46,12 +47,13 @@ struct AuthView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     ModeSegments(signUp: $signUp) { auth.errorMessage = nil }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(signUp ? "はじめましょう" : "おかえりなさい").font(RemoFont.headline).foregroundStyle(RemoStyle.ink)
-                        Text(signUp ? "メールアドレスとパスワードで登録します。" : "登録したメールアドレスでログインします。")
+                        Text(signUp ? tr("はじめましょう") : tr("おかえりなさい")).font(RemoFont.headline).foregroundStyle(RemoStyle.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(signUp ? tr("メールアドレスとパスワードで登録します。") : tr("登録したメールアドレスでログインします。"))
                             .font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkSecondary)
                     }
-                    AuthField(icon: "envelope", label: "メールアドレス", focused: focusedField == .email) {
-                        TextField("", text: $email, prompt: Text("メールアドレス").foregroundStyle(RemoStyle.inkSecondary))
+                    AuthField(icon: "envelope", focused: focusedField == .email) {
+                        TextField(tr("メールアドレス"), text: $email, prompt: Text(tr("メールアドレス")).foregroundStyle(RemoStyle.inkSecondary))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.emailAddress)
@@ -61,28 +63,28 @@ struct AuthView: View {
                             .onSubmit { focusedField = .password }
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        AuthField(icon: "lock", label: "パスワード", focused: focusedField == .password) {
+                        AuthField(icon: "lock", focused: focusedField == .password) {
                             Group {
-                                if showPassword { TextField("", text: $password, prompt: Text("パスワード").foregroundStyle(RemoStyle.inkSecondary)) }
-                                else { SecureField("", text: $password, prompt: Text("パスワード").foregroundStyle(RemoStyle.inkSecondary)) }
+                                if showPassword { TextField(tr("パスワード"), text: $password, prompt: Text(tr("パスワード")).foregroundStyle(RemoStyle.inkSecondary)) }
+                                else { SecureField(tr("パスワード"), text: $password, prompt: Text(tr("パスワード")).foregroundStyle(RemoStyle.inkSecondary)) }
                             }
                             .textContentType(signUp ? .newPassword : .password)
                             .focused($focusedField, equals: .password)
                             .submitLabel(.done)
                             .onSubmit(submit)
                             Button { showPassword.toggle() } label: {
-                                Image(systemName: showPassword ? "eye.slash" : "eye").font(.system(size: 17)).foregroundStyle(RemoStyle.inkSecondary).frame(width: 40, height: 40)
+                                Image(systemName: showPassword ? "eye.slash" : "eye").font(.system(size: 17)).foregroundStyle(RemoStyle.inkSecondary).frame(width: 44, height: 44)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(showPassword ? "パスワードを隠す" : "パスワードを表示")
+                            .accessibilityLabel(showPassword ? tr("パスワードを隠す") : tr("パスワードを表示"))
                         }
                         if signUp {
-                            Text("8文字以上").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).padding(.leading, 16)
+                            Text(tr("8文字以上")).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).padding(.leading, 16)
                         }
                     }
                     if let error = auth.errorMessage {
                         HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "exclamationmark.circle").font(.system(size: 16)).foregroundStyle(RemoStyle.danger).frame(width: 20, height: 20)
+                            Image(systemName: "exclamationmark.circle").font(.system(size: 16)).foregroundStyle(RemoStyle.danger).frame(width: 20, height: 20).accessibilityHidden(true)
                             Text(error).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.danger).padding(.top, 2)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -90,8 +92,10 @@ struct AuthView: View {
                         .background(RemoStyle.dangerContainer, in: RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
                     }
                     Button(action: submit) {
-                        if auth.isSubmitting { ProgressView().tint(RemoStyle.onGreen) } else { Text(signUp ? "アカウントを作成" : "ログイン") }
+                        if auth.isSubmitting { ProgressView().tint(RemoStyle.onGreen) } else { Text(signUp ? tr("アカウントを作成") : tr("ログイン")) }
                     }
+                    // The spinner has no name of its own.
+                    .accessibilityLabel(signUp ? tr("アカウントを作成") : tr("ログイン"))
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(auth.isSubmitting)
                 }
@@ -99,7 +103,7 @@ struct AuthView: View {
                 .background(RemoStyle.surface, in: RoundedRectangle(cornerRadius: RemoRadius.extraLarge, style: .continuous))
                 .padding(.top, 24)
 
-                Button("ログインせずに使う", action: onClose)
+                Button(tr("ログインせずに使う"), action: onClose)
                     .buttonStyle(TextActionStyle(color: RemoStyle.onNightMuted))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
@@ -111,6 +115,14 @@ struct AuthView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(RemoStyle.night.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .accessibilityAction(.escape, onClose)
+        .onEscapeKey(onClose)
+        .onChange(of: auth.errorMessage) { _, message in
+            guard let message else { return }
+            announce(message)
+            // Back to the first field to fill in; with both filled, to the address.
+            focusedField = !email.isEmpty && password.isEmpty ? .password : .email
+        }
     }
 
     private func submit() {
@@ -125,13 +137,13 @@ private struct ModeSegments: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            segment("ログイン", value: false)
+            segment(tr("ログイン"), value: false)
             Rectangle().fill(RemoStyle.outlineStrong).frame(width: 1)
-            segment("新規登録", value: true)
+            segment(tr("新規登録"), value: true)
         }
-        .frame(minHeight: 40)
+        .frame(minHeight: 44)
         .clipShape(Capsule())
-        .overlay(Capsule().stroke(RemoStyle.outlineStrong, lineWidth: 1))
+        .overlay(Capsule().stroke(RemoStyle.inkTertiary, lineWidth: 1))
     }
 
     private func segment(_ title: String, value: Bool) -> some View {
@@ -145,6 +157,7 @@ private struct ModeSegments: View {
                 .foregroundStyle(signUp == value ? RemoStyle.onGreenContainer : RemoStyle.inkSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(signUp == value ? RemoStyle.greenContainer : RemoStyle.surface)
+                .selectionOutline(signUp == value, in: Rectangle())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -155,13 +168,12 @@ private struct ModeSegments: View {
 /// 56pt outlined field with a leading icon; the outline turns green while focused.
 private struct AuthField<Content: View>: View {
     let icon: String
-    let label: String
     let focused: Bool
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 18)).foregroundStyle(focused ? RemoStyle.green : RemoStyle.inkSecondary).frame(width: 24)
+            Image(systemName: icon).font(.system(size: 18)).foregroundStyle(focused ? RemoStyle.green : RemoStyle.inkSecondary).frame(width: 24).accessibilityHidden(true)
             content
         }
         .font(RemoFont.bodyLarge)
@@ -171,8 +183,6 @@ private struct AuthField<Content: View>: View {
         .padding(.trailing, 4)
         .frame(minHeight: 56)
         .background(RemoStyle.surface, in: RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous).stroke(focused ? RemoStyle.green : RemoStyle.outlineStrong, lineWidth: focused ? 2 : 1))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
+        .overlay(RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous).stroke(focused ? RemoStyle.green : RemoStyle.inkTertiary, lineWidth: focused ? 2 : 1))
     }
 }

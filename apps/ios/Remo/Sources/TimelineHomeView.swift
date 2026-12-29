@@ -62,6 +62,18 @@ struct TimelineHomeView: View {
     let onSavePlaces: ([NamedPlace]) -> Void
     @ObservedObject var stayIndex: StayIndexStore
     @ObservedObject private var namedPlaces = NamedPlaces.shared
+    /// The settings screen covers the home screen.
+    let showingSettings: Bool
+    /// Something is presented over the home screen, so its shortcuts are off.
+    let covered: Bool
+
+    @State private var showingDatePicker = false
+    @AccessibilityFocusState private var accessibilityFocus: HomeFocus?
+    /// The day whose summary was last spoken.
+    @State private var announcedDate: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum HomeFocus { case handle, settings, replay }
 
     @State private var snapshot = TimelineRenderSnapshot(logs: [])
     @State private var snapshotRevision = 0
@@ -94,11 +106,43 @@ struct TimelineHomeView: View {
     @State private var allPlacesCamera = AllPlacesCamera()
     /// Bumped when the network returns so lazily resolved rows retry.
     @State private var labelRevision = 0
+    @State private var announcePeriod = false
     /// Bumped when the corrections or named places change, so rebuilding the
     /// timeline does not depend on a signature built from every record.
     @State private var adjustmentsRevision = 0
 
     private var loaded: Bool { loadedDate == date }
+
+    private var modalOpen: Bool {
+        covered || photoSelection != nil || historyTarget != nil || namingCoordinate != nil || showingDatePicker
+    }
+
+    private var commands: HomeCommands {
+        guard !modalOpen, !showingSettings else { return HomeCommands(state: "off") }
+        func go(_ days: Int) -> (() -> Void)? {
+            guard mode == .day, let next = steppedDay(from: date, by: days) else { return nil }
+            return { date = next }
+        }
+        let today = RemoFormat.calendar.startOfDay(for: Date())
+        return HomeCommands(
+            state: "\(date.timeIntervalSince1970) \(mode)",
+            previousDay: go(-1),
+            nextDay: go(1),
+            previousWeek: go(-7),
+            nextWeek: go(7),
+            today: mode == .day && date != today ? { date = today } : nil,
+            showDay: { mode = .day },
+            showAll: { mode = .all },
+            settings: onOpenSettings,
+            zoomIn: { cameraRequest = MapCameraRequest(kind: .zoomIn) },
+            zoomOut: { cameraRequest = MapCameraRequest(kind: .zoomOut) },
+        )
+    }
+
+    private struct AnnouncementKey: Equatable {
+        let loadedDate: Date?
+        let sleep: TimeInterval
+    }
 
     /// Everything a rebuild depends on, as cheap values.
     private struct SnapshotKey: Equatable {
@@ -181,7 +225,10 @@ struct TimelineHomeView: View {
                             time: replay.time(at: replayProgress),
                             progress: Binding(get: { replayProgress }, set: { replayPlaying = false; self.replayProgress = $0 }),
                             playing: $replayPlaying,
-                            onClose: stopReplay,
+                            onClose: {
+                                stopReplay()
+                                accessibilityFocus = .replay
+                            },
                         )
                     }
                     .padding(.horizontal, 12)
@@ -190,6 +237,36 @@ struct TimelineHomeView: View {
                     .ignoresSafeArea(edges: .bottom)
                 }
             }
+        }
+        .focusedSceneValue(\.homeCommands, commands)
+        .task(id: AnnouncementKey(loadedDate: loadedDate, sleep: sleep.reduce(0) { $0 + $1.duration })) {
+            // Nothing is spoken for the day the app opens on.
+            guard let loadedDate, loadedDate == date else { return }
+            guard let announced = announcedDate else { announcedDate = loadedDate; return }
+            guard announced != loadedDate else { return }
+            // Sleep is read apart from the records and arrives a moment later.
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            announcedDate = loadedDate
+            let summary = DaySummary(snapshot: snapshot, sleep: sleep)
+            announce(spokenDaySummary(date: loadedDate, distance: summary.distance, stayCount: summary.stayCount, mediaCount: summary.mediaCount, sleep: summary.sleep))
+        }
+        .onChange(of: period) { _, _ in announcePeriod = true }
+        .onChange(of: places) { _, places in
+            guard announcePeriod, mode == .all, let places else { return }
+            announcePeriod = false
+            announce(spokenLabel([period.label, places.isEmpty ? tr("この期間の滞在はありません") : tr("{0}か所", places.count)]))
+        }
+        .onChange(of: showingSettings) { _, showing in
+            guard !showing else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                accessibilityFocus = .settings
+            }
+        }
+        // The list row that opened the history is hidden once the sheet collapsed.
+        .onChange(of: historyTarget == nil) { _, closed in
+            if closed, mode == .all, !expanded { accessibilityFocus = .handle }
         }
         .task(id: replayPhoto?.id) {
             // The marker's thumbnail is too small for the pop, so a larger one is loaded for it.
@@ -206,13 +283,16 @@ struct TimelineHomeView: View {
             if (replayProgress ?? 0) >= 1 { replayProgress = 0 }
             var last = ContinuousClock.now
             while !Task.isCancelled, replayPlaying, let progress = replayProgress, progress < 1 {
-                try? await Task.sleep(for: .milliseconds(16))
+                // With reduced motion the replay moves in steps instead of gliding.
+                try? await Task.sleep(for: .milliseconds(reduceMotion ? 1500 : 16))
+                // Closed while waiting: writing the progress would bring the replay back.
+                guard !Task.isCancelled, replayPlaying else { break }
                 let now = ContinuousClock.now
                 let elapsed = (now - last) / .seconds(1)
                 last = now
                 replayProgress = min(1, progress + elapsed / replayPlaybackDuration)
             }
-            if replayProgress != nil { replayPlaying = false }
+            if !Task.isCancelled, replayProgress != nil { replayPlaying = false }
         }
         // Picking an activity in the sheet hands the map back to that activity.
         .onChange(of: focus) { _, focus in if focus != nil { stopReplay() } }
@@ -335,26 +415,32 @@ struct TimelineHomeView: View {
         historyTarget = PlaceHistoryTarget(coordinate: place.coordinate, label: allPlaceLabels[place.id], visits: place.visits, period: period)
     }
 
+    private func setExpanded(_ value: Bool) {
+        withMotion(.spring(response: 0.32, dampingFraction: 0.86)) { expanded = value }
+    }
+
     private var mapControls: some View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    MapControlButton(systemName: "gearshape", label: "設定", action: onOpenSettings)
+                    MapControlButton(systemName: "gearshape", label: tr("設定"), action: onOpenSettings)
+                        .accessibilityFocused($accessibilityFocus, equals: .settings)
                     RecordingPill(recording: isCapturing, online: isOnline, action: onOpenSettings)
                 }
                 ModeToggle(mode: $mode)
             }
             Spacer(minLength: 0)
             if canLocate {
-                MapControlButton(systemName: "scope", label: "現在地を表示") { cameraRequest = MapCameraRequest(kind: .currentLocation) }
+                MapControlButton(systemName: "scope", label: tr("現在地を表示")) { cameraRequest = MapCameraRequest(kind: .currentLocation) }
             }
             if mode == .all {
-                MapControlButton(systemName: "arrow.up.left.and.arrow.down.right", label: "すべての滞在場所を表示", enabled: !(places ?? []).isEmpty) {
+                MapControlButton(systemName: "arrow.up.left.and.arrow.down.right", label: tr("すべての滞在場所を表示"), enabled: !(places ?? []).isEmpty) {
                     cameraRequest = MapCameraRequest(kind: .fitDay)
                 }
             } else {
-                MapControlButton(systemName: "play.fill", label: "この日をリプレイ", enabled: snapshot.replay != nil && replayProgress == nil, action: startReplay)
-                MapControlButton(systemName: "arrow.up.left.and.arrow.down.right", label: "この日の記録全体を表示", enabled: !snapshot.mapCoordinates.isEmpty) {
+                MapControlButton(systemName: "play.fill", label: tr("この日をリプレイ"), enabled: snapshot.replay != nil && replayProgress == nil, action: startReplay)
+                    .accessibilityFocused($accessibilityFocus, equals: .replay)
+                MapControlButton(systemName: "arrow.up.left.and.arrow.down.right", label: tr("この日の記録全体を表示"), enabled: !snapshot.mapCoordinates.isEmpty) {
                     cameraRequest = MapCameraRequest(kind: .fitDay)
                 }
             }
@@ -368,23 +454,28 @@ struct TimelineHomeView: View {
             .onChanged { value in dragOffset = -value.translation.height }
             .onEnded { value in
                 let projected = (expanded ? maxHeight : peekHeight) - value.predictedEndTranslation.height
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                withMotion(.spring(response: 0.32, dampingFraction: 0.86)) {
                     expanded = projected > (peekHeight + maxHeight) / 2
                     dragOffset = 0
                 }
             }
+        // Collapsed, only the header shows: what is below it is out of reach.
+        let listShown = height > peekHeight + 1
         return VStack(spacing: 0) {
             VStack(spacing: 0) {
-                SheetHandle()
-                    .contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { expanded.toggle() } }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(expanded ? "シートを閉じる" : "シートを開く")
+                Button { setExpanded(!expanded) } label: {
+                    SheetHandle(color: RemoStyle.inkTertiary).contentShape(TapArea())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tr("記録の一覧"))
+                .accessibilityValue(expanded ? tr("開いています") : tr("閉じています"))
+                .accessibilityAdjustableAction { setExpanded($0 == .increment) }
+                .accessibilityFocused($accessibilityFocus, equals: .handle)
                 if mode == .all {
                     AllPlacesHeader(period: $period)
                     AllPlacesSummaryRow(places: places, stays: periodStays, progress: stayIndex.progress)
                 } else {
-                    DayHeader(date: $date).id(timeRevision)
+                    DayHeader(date: $date, showingPicker: $showingDatePicker).id(timeRevision)
                     DaySummaryRow(summary: DaySummary(snapshot: snapshot, sleep: sleep), loaded: loaded)
                 }
             }
@@ -409,17 +500,19 @@ struct TimelineHomeView: View {
                     bottomPadding: safeBottom + 24,
                     onSelect: { place in
                         selectPlace(place)
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { expanded = false }
+                        setExpanded(false)
                     },
                 )
                 .id(timeRevision)
+                .disabled(!listShown)
+                .accessibilityHidden(!listShown)
                 .gesture(drag, including: expanded ? .subviews : .all)
             } else {
             TimelineSheetList(
                 date: $date,
                 recordsRevision: recordsRevision,
                 // Collapsed, the top of the list still shows behind the home indicator.
-                showsWeek: height > peekHeight + 1,
+                showsWeek: listShown,
                 snapshot: snapshot,
                 loaded: loaded,
                 assetIndex: assetIndex,
@@ -444,6 +537,8 @@ struct TimelineHomeView: View {
                 onOpenHistory: { historyTarget = $0 },
             )
             .id(timeRevision)
+            .disabled(!listShown)
+            .accessibilityHidden(!listShown)
             // Collapsed, the whole sheet drags; open, the list scrolls instead.
             .gesture(drag, including: expanded ? .subviews : .all)
             }
@@ -453,6 +548,7 @@ struct TimelineHomeView: View {
         .background(RemoStyle.surface)
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: RemoRadius.extraLarge, topTrailingRadius: RemoRadius.extraLarge, style: .continuous))
         .shadow(color: .black.opacity(0.12), radius: 8, y: -1)
+        .accessibilityAction(.escape) { if expanded { setExpanded(false) } }
     }
 }
 
@@ -461,6 +557,7 @@ struct TimelineHomeView: View {
 private struct ReplayPop<Content: View>: View {
     let id: String?
     @ViewBuilder let content: Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -473,7 +570,7 @@ private struct ReplayPop<Content: View>: View {
                     ))
             }
         }
-        .animation(.spring(response: 0.38, dampingFraction: 0.6), value: id)
+        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.6), value: id)
     }
 }
 
@@ -513,7 +610,7 @@ private struct ReplayPhotoPop: View {
             .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(mediaSummary(photoCount: cluster.photoCount, videoCount: cluster.videoCount))
+        .accessibilityLabel(spokenLabel([cluster.entries.first.map { formatTime($0.startedAt) }, mediaSummary(photoCount: cluster.photoCount, videoCount: cluster.videoCount)]))
     }
 }
 
@@ -523,8 +620,8 @@ private struct ReplaySleepPop: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: moment.wake ? "sun.max" : "moon.zzz").foregroundStyle(RemoStyle.indigo)
-            Text(moment.wake ? "起床" : "就寝").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
+            Image(systemName: moment.wake ? "sun.max" : "moon.zzz").foregroundStyle(RemoStyle.indigo).accessibilityHidden(true)
+            Text(moment.wake ? tr("起床") : tr("就寝")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
             Text(formatTime(moment.time)).font(RemoFont.titleSmall.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary)
         }
         .padding(.leading, 12)
@@ -532,6 +629,7 @@ private struct ReplaySleepPop: View {
         .padding(.vertical, 8)
         .background(RemoStyle.surface, in: Capsule())
         .shadow(color: .black.opacity(0.18), radius: 3, y: 1.5)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -542,9 +640,9 @@ private struct ReplayStayPop: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "mappin.and.ellipse").foregroundStyle(RemoStyle.green)
+            Image(systemName: "mappin.and.ellipse").foregroundStyle(RemoStyle.green).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(label?.primary ?? "滞在").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
+                Text(label?.primary ?? tr("滞在")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
                 Text(stayTimeRange(stay)).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
             }
         }
@@ -553,6 +651,7 @@ private struct ReplayStayPop: View {
         .padding(.vertical, 8)
         .background(RemoStyle.surface, in: Capsule())
         .shadow(color: .black.opacity(0.18), radius: 3, y: 1.5)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -562,20 +661,26 @@ private struct ReplayBar: View {
     @Binding var progress: Double
     @Binding var playing: Bool
     let onClose: () -> Void
+    @AccessibilityFocusState private var playFocused: Bool
 
     var body: some View {
         HStack(spacing: 4) {
             Button { playing.toggle() } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
             }
-            .accessibilityLabel(playing ? "一時停止" : "再生")
-            Text(formatTime(time)).font(RemoFont.labelLarge.monospacedDigit())
+            .accessibilityLabel(playing ? tr("一時停止") : tr("再生"))
+            .accessibilityFocused($playFocused)
+            Text(formatTime(time)).font(RemoFont.labelLarge.monospacedDigit()).accessibilityHidden(true)
             Slider(value: $progress, in: 0...1).tint(RemoStyle.tealDark).padding(.horizontal, 12)
+                .accessibilityLabel(tr("リプレイの位置"))
+                .accessibilityValue(formatTime(time))
             Button(action: onClose) {
                 Image(systemName: "xmark").frame(width: 44, height: 44)
             }
-            .accessibilityLabel("リプレイを閉じる")
+            .accessibilityLabel(tr("リプレイを閉じる"))
+            .onEscapeKey(onClose)
         }
+        .onAppear { playFocused = true }
         .foregroundStyle(RemoStyle.ink)
         .buttonStyle(.plain)
         .padding(.horizontal, 4)
@@ -600,8 +705,10 @@ private struct RecordingPill: View {
             .padding(.vertical, 8)
             .background(RemoStyle.surface, in: Capsule())
             .shadow(color: .black.opacity(0.18), radius: 3, y: 1.5)
+            .contentShape(TapArea())
         }
         .buttonStyle(.plain)
+        .accessibilityHint(tr("設定を開く"))
     }
 }
 
@@ -609,7 +716,8 @@ private struct RecordingPill: View {
 
 private struct DayHeader: View {
     @Binding var date: Date
-    @State private var showingPicker = false
+    @Binding var showingPicker: Bool
+    @AccessibilityFocusState private var titleFocused: Bool
 
     private var isToday: Bool { RemoFormat.calendar.isDateInToday(date) || date > Date() }
 
@@ -622,19 +730,27 @@ private struct DayHeader: View {
                         Text(formatDaySubtitle(date)).font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkSecondary)
                     }
                     Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(RemoStyle.inkSecondary).frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .contentShape(RoundedRectangle(cornerRadius: RemoRadius.medium))
             }
             .buttonStyle(.plain)
-            .accessibilityHint("日付を選択")
+            .accessibilityHint(tr("日付を選択"))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($titleFocused)
             Spacer(minLength: 0)
             if !isToday {
-                Button("今日") { date = RemoFormat.calendar.startOfDay(for: Date()) }.buttonStyle(TextActionStyle())
+                // The button goes away once pressed.
+                Button(tr("今日")) {
+                    date = RemoFormat.calendar.startOfDay(for: Date())
+                    titleFocused = true
+                }
+                .buttonStyle(TextActionStyle())
             }
-            IconButton(systemName: "chevron.left", label: "前の日") { shift(-1) }
-            IconButton(systemName: "chevron.right", label: "次の日", enabled: !isToday) { shift(1) }
+            IconButton(systemName: "chevron.left", label: tr("前の日")) { shift(-1) }
+            IconButton(systemName: "chevron.right", label: tr("次の日"), enabled: !isToday) { shift(1) }
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
@@ -647,6 +763,8 @@ private struct DayHeader: View {
     private func shift(_ amount: Int) {
         guard let next = RemoFormat.calendar.date(byAdding: .day, value: amount, to: date) else { return }
         date = min(RemoFormat.calendar.startOfDay(for: next), RemoFormat.calendar.startOfDay(for: Date()))
+        // The "next day" button is disabled on today.
+        if amount > 0, isToday { titleFocused = true }
     }
 }
 
@@ -687,7 +805,7 @@ private struct WeekStrip: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(0...TimelineWeek.index(of: Date()), id: \.self) { index in
-                    WeekRow(week: index, date: $date, recordsRevision: recordsRevision)
+                    WeekRow(week: index, date: $date, recordsRevision: recordsRevision, onPage: page)
                         .containerRelativeFrame(.horizontal)
                 }
             }
@@ -698,7 +816,18 @@ private struct WeekStrip: View {
         .scrollIndicators(.hidden)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, 4)
-        .onChange(of: date) { _, date in withAnimation { week = TimelineWeek.index(of: date) } }
+        .onChange(of: date) { _, date in withMotion { week = TimelineWeek.index(of: date) } }
+        .accessibilityElement(children: .contain)
+        .accessibilityScrollAction { edge in
+            if edge == .leading { page(-1) } else if edge == .trailing { page(1) }
+        }
+    }
+
+    /// Shows another week without leaving the day, like a swipe.
+    private func page(_ amount: Int) {
+        let next = min(max(0, (week ?? 0) + amount), TimelineWeek.index(of: Date()))
+        withMotion { week = next }
+        AccessibilityNotification.PageScrolled(formatDayTitle(TimelineWeek.days(of: next).days[0])).post()
     }
 }
 
@@ -706,6 +835,7 @@ private struct WeekRow: View {
     let week: Int
     @Binding var date: Date
     let recordsRevision: Int
+    let onPage: (Int) -> Void
     @State private var recorded: Set<Date> = []
 
     var body: some View {
@@ -716,20 +846,23 @@ private struct WeekRow: View {
                 let selected = day == date, future = day > now, marked = recorded.contains(day)
                 Button { date = day } label: {
                     VStack(spacing: 0) {
-                        Text(RemoFormat.weekday.string(from: day)).font(RemoFont.labelSmall)
+                        Text(RemoFormat.string("E", day)).font(RemoFont.labelSmall)
                             .foregroundStyle(selected ? RemoStyle.onGreenContainer : future ? RemoStyle.inkTertiary : RemoStyle.inkSecondary)
                         Text(RemoFormat.dayNumber.string(from: day)).font(RemoFont.titleSmall.monospacedDigit())
                             .foregroundStyle(selected ? RemoStyle.onGreenContainer : future ? RemoStyle.inkTertiary : RemoStyle.ink)
-                        Circle().fill(marked ? RemoStyle.green : .clear).frame(width: 5, height: 5).padding(.top, 3)
+                        Circle().fill(marked ? RemoStyle.green : .clear).frame(width: 5, height: 5).padding(.top, 3).accessibilityHidden(true)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                     .background(selected ? RemoStyle.greenContainer : .clear, in: RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
+                    .selectionOutline(selected, in: RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(future)
-                .accessibilityLabel(formatDayTitle(day) + (marked ? "、記録あり" : ""))
+                .accessibilityAction(named: tr("前の週")) { onPage(-1) }
+                .accessibilityAction(named: tr("次の週")) { onPage(1) }
+                .accessibilityLabel(formatDayTitle(day) + (marked ? tr("、記録あり") : ""))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -766,9 +899,9 @@ private struct DaySummaryRow: View {
     var body: some View {
         HStack(spacing: 8) {
             if !loaded {
-                Text("読み込み中…").font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkTertiary)
+                Text(tr("読み込み中…")).font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkTertiary)
             } else if summary.isEmpty {
-                Text("記録はありません").font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkTertiary)
+                Text(tr("記録はありません")).font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkTertiary)
             } else {
                 // All four chips are wider than a phone: the words and some of the spacing go before anything is cut off.
                 ViewThatFits(in: .horizontal) {
@@ -783,14 +916,15 @@ private struct DaySummaryRow: View {
         .padding(.horizontal, 20)
         .padding(.top, 2)
         .padding(.bottom, 12)
+        .accessibilityElement(children: .combine)
     }
 
     private func chips(compact: Bool) -> some View {
         HStack(spacing: compact ? 6 : 8) {
             if summary.distance >= 1 { SummaryChip(systemName: "point.topleft.down.to.point.bottomright.curvepath", tint: RemoStyle.teal, text: formatDistance(summary.distance), compact: compact) }
-            if summary.stayCount > 0 { SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: compact ? "\(summary.stayCount)" : "滞在 \(summary.stayCount)", compact: compact, label: "滞在 \(summary.stayCount)") }
-            if summary.mediaCount > 0 { SummaryChip(systemName: "camera", tint: RemoStyle.amber, text: "\(summary.mediaCount)", compact: compact, label: "写真と動画 \(summary.mediaCount)件") }
-            if summary.sleep > 0 { SummaryChip(systemName: "moon", tint: RemoStyle.indigo, text: compact ? activityDurationLabel(summary.sleep) : "睡眠 \(activityDurationLabel(summary.sleep))", compact: compact, label: "睡眠 \(activityDurationLabel(summary.sleep))") }
+            if summary.stayCount > 0 { SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: compact ? "\(summary.stayCount)" : tr("滞在 {0}", summary.stayCount), compact: compact, label: tr("滞在 {0}", summary.stayCount)) }
+            if summary.mediaCount > 0 { SummaryChip(systemName: "camera", tint: RemoStyle.amber, text: "\(summary.mediaCount)", compact: compact, label: tr("写真と動画 {0}件", summary.mediaCount)) }
+            if summary.sleep > 0 { SummaryChip(systemName: "moon", tint: RemoStyle.indigo, text: compact ? activityDurationLabel(summary.sleep) : tr("睡眠 {0}", activityDurationLabel(summary.sleep)), compact: compact, label: tr("睡眠 {0}", activityDurationLabel(summary.sleep))) }
         }
     }
 }
@@ -804,6 +938,7 @@ private struct ChipRow<Chips: View>: View {
             HStack(spacing: 8) { chips }
             VStack(alignment: .leading, spacing: 8) { chips }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -923,17 +1058,17 @@ private struct TimelineSheetList: View {
                     Color.clear.frame(height: 0).id("top")
                     WeekStrip(date: $date, recordsRevision: recordsRevision)
                         .opacity(showsWeek ? 1 : 0)
-                        .accessibilityHidden(!showsWeek)
                     if !loaded {
                         ProgressView().tint(RemoStyle.green).frame(maxWidth: .infinity).padding(.vertical, 32)
                     } else if items.isEmpty {
                         EmptyTimeline(isCapturing: isCapturing)
                     } else {
                         HStack {
-                            SectionLabel("タイムライン")
+                            SectionLabel(tr("タイムライン"))
                             Spacer()
-                            Text("\(items.count)件").font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary)
+                            Text(tr("{0}件", items.count)).font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary)
                         }
+                        .accessibilityElement(children: .combine)
                         .padding(.horizontal, 20)
                         .padding(.top, 8)
                         .padding(.bottom, 4)
@@ -987,7 +1122,7 @@ private struct TimelineSheetList: View {
             .scrollDisabled(!expanded)
             .scrollIndicators(.hidden)
             // A collapsed sheet should always show the day header, not a mid-list row.
-            .onChange(of: expanded) { _, value in if !value { withAnimation { reader.scrollTo("top", anchor: .top) } } }
+            .onChange(of: expanded) { _, value in if !value { withMotion { reader.scrollTo("top", anchor: .top) } } }
             .onChange(of: date) { _, _ in reader.scrollTo("top", anchor: .top) }
         }
     }
@@ -1050,6 +1185,8 @@ private struct TimelineRowFrame<Badge: View, Content: View>: View {
             .minimumScaleFactor(0.5)
             .frame(width: timeColumnWidth, alignment: .trailing)
             .padding(.top, 16)
+            // Each row's label says its times.
+            .accessibilityHidden(true)
             badge.padding(.top, 8).padding(.horizontal, 8)
             content.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
         }
@@ -1066,22 +1203,43 @@ private struct TimelineRowFrame<Badge: View, Content: View>: View {
     }
 }
 
-private struct RowCard<Content: View>: View {
+/// A timeline row's card. Its title is one button, spoken as `label`; the
+/// photos and actions below are buttons of their own, not parts of it.
+private struct RowCard<Content: View, Controls: View>: View {
     let selected: Bool
     let selectedColor: Color
+    let label: String
+    let hasControls: Bool
     let action: () -> Void
     @ViewBuilder let content: Content
+    @ViewBuilder let controls: Controls
 
     var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) { content }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+        let shape = RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: action) {
+                VStack(alignment: .leading, spacing: 0) { content }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, hasControls ? 0 : 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(shape)
+            }
+            .buttonStyle(CardPressStyle())
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            VStack(alignment: .leading, spacing: 0) { controls }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(selected ? selectedColor : .clear, in: RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.bottom, hasControls ? 10 : 0)
         }
-        .buttonStyle(CardPressStyle())
+        .background {
+            shape.fill(selected ? selectedColor : .clear)
+                .contentShape(shape)
+                .onTapGesture(perform: action)
+                .accessibilityHidden(true)
+        }
+        .selectionOutline(selected, in: shape)
     }
 }
 
@@ -1140,19 +1298,16 @@ private struct ActivityRow: View {
             if isStay { IconBadge(systemName: RemoGlyphName.place, tint: RemoStyle.green, container: RemoStyle.greenContainer) }
             else { IconBadge(systemName: "point.topleft.down.to.point.bottomright.curvepath", tint: RemoStyle.teal, container: RemoStyle.tealContainer) }
         } content: {
-            RowCard(selected: selected, selectedColor: isStay ? RemoStyle.greenContainer : RemoStyle.tealContainer, action: onClick) {
+            RowCard(selected: selected, selectedColor: isStay ? RemoStyle.greenContainer : RemoStyle.tealContainer, label: spoken, hasControls: !activity.photos.isEmpty || (isStay && selected), action: onClick) {
                 if isStay {
-                    RowTitle(title: label?.primary ?? "滞在", trailing: activityDurationLabel(activity.duration))
+                    RowTitle(title: label?.primary ?? tr("滞在"), trailing: activityDurationLabel(activity.duration))
                     if let address = label?.address, address != label?.primary { RowSubtitle(text: address) }
                 } else {
-                    RowTitle(title: activity.isMostlyUntracked ? "記録なし" : "移動", trailing: activityDurationLabel(activity.duration))
-                    RowSubtitle(text: activity.isMostlyUntracked
-                        ? "直線距離 \(formatDistance(activity.distance))"
-                        : activity.untracked > 0
-                            ? "\(formatDistance(activity.distance))・うち記録なし \(activityDurationLabel(activity.untracked))"
-                            : formatDistance(activity.distance))
+                    RowTitle(title: activity.isMostlyUntracked ? tr("記録なし") : tr("移動"), trailing: activityDurationLabel(activity.duration))
+                    RowSubtitle(text: movementDetail)
                 }
                 ForEach(sleep, id: \.startedAt) { SleepLine(session: $0) }
+            } controls: {
                 if !activity.photos.isEmpty {
                     if isStay {
                         StayCover(entries: activity.photos, assetIndex: assetIndex) { onSelectPhotos(activity.photos) }
@@ -1163,25 +1318,25 @@ private struct ActivityRow: View {
                 if isStay, selected {
                     if let onNamePlace {
                         Button(action: onNamePlace) {
-                            Label("名前を付ける", systemImage: "pencil")
+                            Label(tr("名前を付ける"), systemImage: "pencil")
                         }
                         .buttonStyle(TextActionStyle())
                         .padding(.top, 6)
                         .padding(.leading, -12)
                     }
                     Button(action: onOpenHistory) {
-                        Label("この場所の訪問履歴", systemImage: "clock.arrow.circlepath")
+                        Label(tr("この場所の訪問履歴"), systemImage: "clock.arrow.circlepath")
                     }
                     .buttonStyle(TextActionStyle())
                     .padding(.top, 6)
                     .padding(.leading, -12)
                     HStack(spacing: 16) {
                         if canJoinPrevious {
-                            Button("前の滞在とつなげる", action: onJoinPrevious)
-                                .accessibilityHint("2つの滞在を1つにまとめます")
+                            Button(tr("前の滞在とつなげる"), action: onJoinPrevious)
+                                .accessibilityHint(tr("2つの滞在を1つにまとめます"))
                         }
-                        Button("滞在ではない", action: onNotStay)
-                            .accessibilityHint("この滞在を移動として扱います")
+                        Button(tr("滞在ではない"), action: onNotStay)
+                            .accessibilityHint(tr("この滞在を移動として扱います"))
                     }
                     .buttonStyle(TextActionStyle())
                     .padding(.top, 4)
@@ -1189,6 +1344,23 @@ private struct ActivityRow: View {
                 }
             }
         }
+    }
+
+    private var movementDetail: String {
+        activity.isMostlyUntracked
+            ? tr("直線距離 {0}", formatDistance(activity.distance))
+            : activity.untracked > 0
+                ? tr("{0}・うち記録なし {1}", formatDistance(activity.distance), activityDurationLabel(activity.untracked))
+                : formatDistance(activity.distance)
+    }
+
+    private var spoken: String {
+        let title = isStay ? label?.primary ?? tr("滞在") : activity.isMostlyUntracked ? tr("記録なし") : tr("移動")
+        let detail = isStay ? label?.address.flatMap { $0 == label?.primary ? nil : $0 } : movementDetail
+        // An unnamed place would otherwise not say that it is a stay.
+        let kind = isStay && label != nil ? tr("滞在") : nil
+        return spokenLabel([spokenTimeRange(activity.startedAt, activity.endedAt), kind, title, activityDurationLabel(activity.duration), detail]
+            + sleep.map { tr("睡眠 {0}", activityDurationLabel($0.duration)) })
     }
 }
 
@@ -1204,16 +1376,17 @@ private struct OutlierSection: View {
             HStack(spacing: 12) {
                 IconBadge(systemName: "location.slash", tint: RemoStyle.amber, container: RemoStyle.amberContainer)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("飛んだ測位 \(candidates.count)か所").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
-                    Text("遠くへ飛んで戻る測位です。除外すると移動の線がなめらかになります。")
+                    Text(tr("飛んだ測位 {0}か所", candidates.count)).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(tr("遠くへ飛んで戻る測位です。除外すると移動の線がなめらかになります。"))
                         .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).textLines(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button("除外する") {
+                Button(tr("除外する")) {
                     for candidate in candidates { onExclude(candidate) }
                 }
                 .buttonStyle(TextActionStyle())
-                .accessibilityHint("飛んだ測位をすべて除外します")
+                .accessibilityHint(tr("飛んだ測位をすべて除外します"))
             }
             .padding(.leading, 20)
             .padding(.trailing, 16)
@@ -1232,9 +1405,10 @@ private struct CorrectionsSection: View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(RemoStyle.outline).frame(height: 1).padding(.horizontal, 20)
             HStack(spacing: 8) {
-                Text("この日の補正").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
+                Text(tr("この日の補正")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("\(corrections.count)件").font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary)
+                Text(tr("{0}件", corrections.count)).font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary)
             }
             .padding(.leading, 20)
             .padding(.trailing, 16)
@@ -1260,9 +1434,11 @@ private struct CorrectionsSection: View {
                             .textLines(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("取り消す") { onRemove(correction) }
+                    .accessibilityElement(children: .combine)
+                    Button(tr("取り消す")) { onRemove(correction) }
                         .buttonStyle(TextActionStyle())
-                        .accessibilityHint("この補正を元に戻します")
+                        .accessibilityLabel(spokenLabel([tr("取り消す"), correction.kind.label, spokenTimeRange(correction.startedAt, correction.endedAt)]))
+                        .accessibilityHint(tr("この補正を元に戻します"))
                 }
                 .padding(.leading, 20)
                 .padding(.trailing, 16)
@@ -1278,8 +1454,8 @@ private struct SleepLine: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Image(systemName: "moon").font(.system(size: 13, weight: .medium)).foregroundStyle(RemoStyle.indigo).frame(width: 16, height: 16)
-            Text("睡眠 \(activityDurationLabel(session.duration))").font(RemoFont.labelLarge.monospacedDigit()).foregroundStyle(RemoStyle.ink).textLines(1).padding(.leading, 6)
+            Image(systemName: "moon").font(.system(size: 13, weight: .medium)).foregroundStyle(RemoStyle.indigo).frame(width: 16, height: 16).accessibilityHidden(true)
+            Text(tr("睡眠 {0}", activityDurationLabel(session.duration))).font(RemoFont.labelLarge.monospacedDigit()).foregroundStyle(RemoStyle.ink).textLines(1).padding(.leading, 6)
             Text("\(formatTime(session.startedAt))–\(formatTime(session.endedAt))").font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary).textLines(1).padding(.leading, 8)
         }
         .padding(.horizontal, 10)
@@ -1298,9 +1474,11 @@ private struct SleepRow: View {
         TimelineRowFrame(startedAt: session.startedAt, endedAt: session.endedAt, isFirst: isFirst, isLast: isLast) {
             IconBadge(systemName: "moon", tint: RemoStyle.indigo, container: RemoStyle.indigoContainer)
         } content: {
-            RowTitle(title: "睡眠", trailing: activityDurationLabel(session.duration))
+            RowTitle(title: tr("睡眠"), trailing: activityDurationLabel(session.duration))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenLabel([spokenTimeRange(session.startedAt, session.endedAt), tr("睡眠"), activityDurationLabel(session.duration)]))
         }
     }
 }
@@ -1317,11 +1495,20 @@ private struct PhotoGroupRow: View {
         TimelineRowFrame(startedAt: first, endedAt: formatTime(first) == formatTime(last) ? nil : last, isFirst: isFirst, isLast: isLast) {
             IconBadge(systemName: "camera", tint: RemoStyle.amber, container: RemoStyle.amberContainer)
         } content: {
-            RowCard(selected: false, selectedColor: .clear, action: onClick) {
-                RowTitle(title: mediaSummary(entries), trailing: nil)
-                if entries.allSatisfy({ !hasUsableCoordinates($0.latitude, $0.longitude) }) { RowSubtitle(text: "位置情報なし") }
-                PhotoStrip(entries: entries, assetIndex: assetIndex, onOpen: onClick)
+            let unplaced = entries.allSatisfy { !hasUsableCoordinates($0.latitude, $0.longitude) }
+            Button(action: onClick) {
+                VStack(alignment: .leading, spacing: 0) {
+                    RowTitle(title: mediaSummary(entries), trailing: nil)
+                    if unplaced { RowSubtitle(text: tr("位置情報なし")) }
+                    PhotoTiles(entries: entries, assetIndex: assetIndex)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(RoundedRectangle(cornerRadius: RemoRadius.medium, style: .continuous))
             }
+            .buttonStyle(CardPressStyle())
+            .accessibilityLabel(spokenLabel([spokenTimeRange(first, formatTime(first) == formatTime(last) ? nil : last), mediaSummary(entries), unplaced ? tr("位置情報なし") : nil]))
         }
     }
 }
@@ -1366,7 +1553,7 @@ private struct StayCover: View {
                         }
                         .overlay(alignment: .bottomTrailing) {
                             if count > 1 {
-                                Text(hasVideo ? mediaSummary(entries) : "\(count)枚")
+                                Text(hasVideo ? mediaSummary(entries) : tr("{0}枚", count))
                                     .font(RemoFont.labelMedium.monospacedDigit()).foregroundStyle(.white)
                                     .padding(.horizontal, 10).padding(.vertical, 4)
                                     .background(.black.opacity(0.55), in: Capsule())
@@ -1400,15 +1587,24 @@ private struct PhotoStrip: View {
     let onOpen: () -> Void
 
     var body: some View {
+        // Every thumbnail opens the same list, so they are one control.
+        Button(action: onOpen) { PhotoTiles(entries: entries, assetIndex: assetIndex) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(mediaSummary(entries))
+    }
+}
+
+private struct PhotoTiles: View {
+    let entries: [LogEntry]
+    let assetIndex: PhotoAssetIndex<PHAsset>
+
+    var body: some View {
         let visible = Array(entries.prefix(4))
         let hidden = entries.dropFirst(visible.count).reduce(0) { $0 + $1.photoCount }
         HStack(spacing: 6) {
             ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
-                Button(action: onOpen) {
-                    PhotoThumbnail(entry: entry, asset: assetIndex.nearest(to: entry), overlay: index == visible.count - 1 && hidden > 0 ? "+\(hidden)" : nil)
-                        .frame(width: 52, height: 52)
-                }
-                .buttonStyle(.plain)
+                PhotoThumbnail(entry: entry, asset: assetIndex.nearest(to: entry), overlay: index == visible.count - 1 && hidden > 0 ? "+\(hidden)" : nil)
+                    .frame(width: 52, height: 52)
             }
         }
         .padding(.top, 10)
@@ -1424,14 +1620,15 @@ private struct StayPlacesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(RemoStyle.outline).frame(height: 1).padding(.horizontal, 20)
-            Button { withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() } } label: {
+            Button { withMotion(.easeOut(duration: 0.2)) { expanded.toggle() } } label: {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("滞在した場所").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
-                        Text("\(places.count)か所 · 同じ場所の滞在はまとめています").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
+                        Text(tr("滞在した場所")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
+                        Text(tr("{0}か所 · 同じ場所の滞在はまとめています", places.count)).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(RemoStyle.inkSecondary).frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
                 }
                 .padding(.leading, 20)
                 .padding(.trailing, 16)
@@ -1439,7 +1636,8 @@ private struct StayPlacesSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(RowButtonStyle())
-            .accessibilityHint(expanded ? "閉じる" : "開く")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(expanded ? tr("開いています") : tr("閉じています"))
             if expanded {
                 let ordered = places.sorted { $0.visitCount != $1.visitCount ? $0.visitCount > $1.visitCount : $0.totalDuration > $1.totalDuration }
                 ForEach(ordered) { place in
@@ -1447,7 +1645,7 @@ private struct StayPlacesSection: View {
                         StayPlaceRow(place: place, label: labels[place.id])
                     }
                     .buttonStyle(RowButtonStyle())
-                    .accessibilityHint("訪問履歴を表示")
+                    .accessibilityHint(tr("訪問履歴を表示"))
                 }
             }
         }
@@ -1466,14 +1664,14 @@ private struct StayPlaceRow: View {
                 Text(label?.primary ?? formatCoordinates(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude))
                     .font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
                 if let address = label?.address, address != label?.primary { RowSubtitle(text: address) }
-                Text("\(place.visitCount)回 · 合計\(activityDurationLabel(place.totalDuration)) · \(place.visits.sorted { $0.startedAt < $1.startedAt }.map { formatTime($0.startedAt) }.joined(separator: " / "))")
+                Text(tr("{0}回 · 合計{1} · {2}", place.visitCount, activityDurationLabel(place.totalDuration), place.visits.sorted { $0.startedAt < $1.startedAt }.map { formatTime($0.startedAt) }.joined(separator: " / ")))
                     .font(RemoFont.labelMedium.monospacedDigit())
                     .foregroundStyle(RemoStyle.inkTertiary)
                     .textLines(2)
                     .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(RemoStyle.inkTertiary).frame(maxHeight: .infinity)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(RemoStyle.inkTertiary).frame(maxHeight: .infinity).accessibilityHidden(true)
         }
         .padding(.leading, 20)
         .padding(.trailing, 16)
@@ -1486,16 +1684,18 @@ private struct StayPlaceRow: View {
 private extension View {
     /// Names a place, renames it, or removes its name (an empty name).
     func placeNameAlert(isPresented: Binding<Bool>, named: NamedPlace?, draft: Binding<String>, onSave: @escaping (String) -> Void) -> some View {
-        alert(named != nil ? "場所の名前を変更" : "場所に名前を付ける", isPresented: isPresented) {
-            TextField("名前", text: draft)
-            Button("保存") {
+        onEscapeKey(when: isPresented.wrappedValue) { isPresented.wrappedValue = false }
+        .alert(named != nil ? tr("場所の名前を変更") : tr("場所に名前を付ける"), isPresented: isPresented) {
+            TextField(tr("名前"), text: draft)
+            Button(tr("保存")) {
                 let name = String(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
                 if !name.isEmpty { onSave(name) }
             }
-            if named != nil { Button("名前を削除", role: .destructive) { onSave("") } }
-            Button("キャンセル", role: .cancel) {}
+            .keyboardShortcut(.defaultAction)
+            if named != nil { Button(tr("名前を削除"), role: .destructive) { onSave("") } }
+            Button(tr("キャンセル"), role: .cancel) {}
         } message: {
-            Text("自宅や職場などの名前を付けると、住所の代わりに表示されます。ログイン中は他の端末にも同期されます。")
+            Text(tr("自宅や職場などの名前を付けると、住所の代わりに表示されます。ログイン中は他の端末にも同期されます。"))
         }
     }
 }
@@ -1524,7 +1724,7 @@ private struct PlaceHistorySheet: View {
     @State private var droppedAnchors = 0
     @ObservedObject private var namedPlaces = NamedPlaces.shared
 
-    private var droppedAnchorsMessage: String { "追加できる基準点は\(maxPlaceAnchors)か所までのため、\(droppedAnchors)か所をまとめられませんでした" }
+    private var droppedAnchorsMessage: String { tr("追加できる基準点は{0}か所までのため、{1}か所をまとめられませんでした", maxPlaceAnchors, droppedAnchors) }
 
     var body: some View {
         let named = namedPlaces.place(at: target.coordinate)
@@ -1534,16 +1734,17 @@ private struct PlaceHistorySheet: View {
             SheetHandle()
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(named?.name ?? "訪問履歴").font(RemoFont.headline).foregroundStyle(RemoStyle.ink).textLines(1)
-                    Text("\(detail) · \(named == nil ? "100m以内の滞在" : "この場所の滞在")")
+                    Text(named?.name ?? tr("訪問履歴")).font(RemoFont.headline).foregroundStyle(RemoStyle.ink).textLines(1)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(detail + " · " + (named == nil ? tr("100m以内の滞在") : tr("この場所の滞在")))
                         .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).textLines(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                IconButton(systemName: "pencil", label: named != nil ? "場所の名前を変更" : "場所に名前を付ける") {
+                IconButton(systemName: "pencil", label: named != nil ? tr("場所の名前を変更") : tr("場所に名前を付ける")) {
                     draftName = named?.name ?? ""
                     naming = true
                 }
-                IconButton(systemName: "xmark", label: "閉じる", action: onClose)
+                IconButton(systemName: "xmark", label: tr("閉じる"), action: onClose)
             }
             .padding(.leading, 20)
             .padding(.trailing, 8)
@@ -1568,6 +1769,8 @@ private struct PlaceHistorySheet: View {
             if let visits = target.visits, openedPlaces == places { return history = stayVisitHistory(visits: visits) }
             if let stays { history = stayVisitHistory(from: stays.filter { target.period.includes($0) }, target: target.coordinate, places: places) }
         }
+        .accessibilityAction(.escape, onClose)
+        .onEscapeKey(onClose)
         .placeNameAlert(isPresented: $naming, named: named, draft: $draftName, onSave: onRename)
     }
 
@@ -1586,13 +1789,13 @@ private struct PlaceHistorySheet: View {
                     if merging { mergeCandidates(named) }
                 }
                 ChipRow {
-                    SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: "\(history.visits.count)回")
-                    SummaryChip(systemName: "calendar", tint: RemoStyle.teal, text: "\(history.dayCount)日")
-                    SummaryChip(systemName: "clock.arrow.circlepath", tint: RemoStyle.amber, text: "合計\(activityDurationLabel(history.totalDuration))")
+                    SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: tr("{0}回", history.visits.count))
+                    SummaryChip(systemName: "calendar", tint: RemoStyle.teal, text: tr("{0}日", history.dayCount))
+                    SummaryChip(systemName: "clock.arrow.circlepath", tint: RemoStyle.amber, text: tr("合計{0}", activityDurationLabel(history.totalDuration)))
                 }
                 .padding(.horizontal, 20)
                 if let first = history.visits.last {
-                    Text("\(formatDate(first.startedAt))から記録")
+                    Text(tr("{0}から記録", formatDate(first.startedAt)))
                         .font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary)
                         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4)
                 }
@@ -1606,7 +1809,7 @@ private struct PlaceHistorySheet: View {
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(RemoStyle.inkTertiary)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(RemoStyle.inkTertiary).accessibilityHidden(true)
                         }
                         .padding(.leading, 20)
                         .padding(.trailing, 16)
@@ -1614,7 +1817,7 @@ private struct PlaceHistorySheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(RowButtonStyle())
-                    .accessibilityHint("この日を表示")
+                    .accessibilityHint(tr("この日を表示"))
                 }
             }
             .padding(.bottom, 16)
@@ -1626,7 +1829,7 @@ private struct PlaceHistorySheet: View {
         let anchors = placeAnchors(named)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("半径").font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkSecondary)
+                Text(tr("半径")).font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkSecondary).accessibilityHidden(true)
                 ForEach(placeRadiusChoices, id: \.self) { choice in
                     let selected = Int(anchors[0].radiusMeters) == Int(choice)
                     Button { updateRadius(choice, named) } label: {
@@ -1636,9 +1839,11 @@ private struct PlaceHistorySheet: View {
                             .padding(.horizontal, 10)
                             .frame(minHeight: 26)
                             .background(selected ? RemoStyle.greenContainer : RemoStyle.surfaceMuted, in: Capsule())
+                            .selectionOutline(selected, in: Capsule())
                             .contentShape(TapArea())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(tr("半径{0}メートル", Int(choice)))
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
                 Spacer(minLength: 0)
@@ -1647,21 +1852,22 @@ private struct PlaceHistorySheet: View {
                 Text(droppedAnchorsMessage).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.danger).fixedSize(horizontal: false, vertical: true)
             }
             if anchors.count > 1 {
-                Text("追加の基準点 \(anchors.count - 1)か所").font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkSecondary)
+                Text(tr("追加の基準点 {0}か所", anchors.count - 1)).font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkSecondary)
                 ForEach(Array(anchors.dropFirst().enumerated()), id: \.offset) { index, anchor in
                     HStack(spacing: 8) {
-                        Image(systemName: "mappin.and.ellipse").font(.system(size: 12)).foregroundStyle(RemoStyle.inkTertiary)
+                        Image(systemName: "mappin.and.ellipse").font(.system(size: 12)).foregroundStyle(RemoStyle.inkTertiary).accessibilityHidden(true)
                         Text("\(formatCoordinates(latitude: anchor.latitude, longitude: anchor.longitude)) · \(Int(anchor.radiusMeters))m")
                             .font(RemoFont.labelMedium.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary).textLines(1)
                         Spacer(minLength: 0)
-                        Button("外す") { removeAnchor(at: index, named) }
+                        Button(tr("外す")) { removeAnchor(at: index, named) }
                             .buttonStyle(TextActionStyle())
-                            .accessibilityHint("この基準点を外します")
+                            .accessibilityLabel(spokenLabel([tr("外す"), formatCoordinates(latitude: anchor.latitude, longitude: anchor.longitude)]))
+                            .accessibilityHint(tr("この基準点を外します"))
                     }
                 }
             }
-            Button(merging ? "近くの場所をまとめるのをやめる" : "近くの場所をまとめる") {
-                withAnimation(.easeOut(duration: 0.2)) { merging.toggle() }
+            Button(merging ? tr("近くの場所をまとめるのをやめる") : tr("近くの場所をまとめる")) {
+                withMotion(.easeOut(duration: 0.2)) { merging.toggle() }
             }
             .buttonStyle(TextActionStyle())
             .disabled(stays == nil)
@@ -1682,27 +1888,27 @@ private struct PlaceHistorySheet: View {
         let full = (named.anchors ?? []).count >= maxPlaceAnchors
         let candidates = full ? [] : nearbyPlaces(named)
         return VStack(alignment: .leading, spacing: 0) {
-            Text("1km以内の、近い順").font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary).padding(.horizontal, 20).padding(.bottom, 4)
+            Text(tr("1km以内の、近い順")).font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary).padding(.horizontal, 20).padding(.bottom, 4)
             if candidates.isEmpty {
-                Text(full ? "これ以上基準点を追加できません（\(maxPlaceAnchors)か所まで）" : "まとめられる場所はありません").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).padding(.horizontal, 20)
+                Text(full ? tr("これ以上基準点を追加できません（{0}か所まで）", maxPlaceAnchors) : tr("まとめられる場所はありません")).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).padding(.horizontal, 20)
             }
             ForEach(candidates) { candidate in
                 Button { merge(candidate, into: named) } label: {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(candidate.title).font(RemoFont.bodyLarge).foregroundStyle(RemoStyle.ink).textLines(1)
-                            Text("\(formatDistance(candidate.distanceMeters)) · \(candidate.place == nil ? "滞在のまとまり" : "名前付きの場所")")
+                            Text(formatDistance(candidate.distanceMeters) + " · " + (candidate.place == nil ? tr("滞在のまとまり") : tr("名前付きの場所")))
                                 .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary).textLines(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "plus.circle").font(.system(size: 18)).foregroundStyle(RemoStyle.green)
+                        Image(systemName: "plus.circle").font(.system(size: 18)).foregroundStyle(RemoStyle.green).accessibilityHidden(true)
                     }
                     .padding(.vertical, 8)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 20)
-                .accessibilityHint("この場所をまとめます")
+                .accessibilityHint(tr("この場所をまとめます"))
             }
         }
         .padding(.bottom, 8)
@@ -1775,8 +1981,8 @@ private struct PlaceHistorySheet: View {
             other.updatedAt = Self.now
             places.append(other)
         }
-        withAnimation(.easeOut(duration: 0.2)) { merging = false }
-        if merged.dropped > 0 { AccessibilityNotification.Announcement(droppedAnchorsMessage).post() }
+        withMotion(.easeOut(duration: 0.2)) { merging = false }
+        if merged.dropped > 0 { announce(droppedAnchorsMessage) }
         onSavePlaces(places)
     }
 }
@@ -1788,7 +1994,7 @@ private struct ModeToggle: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach([(HomeMode.day, "日ごと"), (HomeMode.all, "すべて")], id: \.1) { value, label in
+            ForEach([(HomeMode.day, tr("日ごと")), (HomeMode.all, tr("すべて"))], id: \.1) { value, label in
                 Button { mode = value } label: {
                     Text(label)
                         .font(RemoFont.labelLarge)
@@ -1798,6 +2004,7 @@ private struct ModeToggle: View {
                         .padding(.horizontal, 14)
                         .frame(minHeight: 30)
                         .background(mode == value ? RemoStyle.greenContainer : .clear, in: Capsule())
+                        .selectionOutline(mode == value, in: Capsule())
                         .contentShape(TapArea())
                 }
                 .buttonStyle(.plain)
@@ -1832,7 +2039,8 @@ private struct AllPlacesHeader: View {
     }
 
     private var title: some View {
-        Text("滞在した場所").font(RemoFont.title).foregroundStyle(RemoStyle.ink).textLines(1)
+        Text(tr("滞在した場所")).font(RemoFont.title).foregroundStyle(RemoStyle.ink).textLines(1)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var periods: some View {
@@ -1846,6 +2054,7 @@ private struct AllPlacesHeader: View {
                         .padding(.horizontal, 12)
                         .frame(minHeight: 28)
                         .background(period == value ? RemoStyle.greenContainer : .clear, in: Capsule())
+                        .selectionOutline(period == value, in: Capsule())
                         .contentShape(TapArea())
                 }
                 .buttonStyle(.plain)
@@ -1866,17 +2075,17 @@ private struct AllPlacesSummaryRow: View {
         HStack(spacing: 8) {
             if let places, let stays {
                 if places.isEmpty {
-                    Text("この期間の滞在はありません").font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkTertiary)
+                    Text(tr("この期間の滞在はありません")).font(RemoFont.bodyMedium).foregroundStyle(RemoStyle.inkTertiary)
                 } else {
                     ChipRow {
-                        SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: "\(places.count)か所")
-                        SummaryChip(systemName: "calendar", tint: RemoStyle.teal, text: "\(Set(stays.map { stayDayKey($0.startedAt) }).count)日")
-                        SummaryChip(systemName: "clock.arrow.circlepath", tint: RemoStyle.amber, text: "滞在 \(stays.count)回")
+                        SummaryChip(systemName: RemoGlyphName.place, tint: RemoStyle.green, text: tr("{0}か所", places.count))
+                        SummaryChip(systemName: "calendar", tint: RemoStyle.teal, text: tr("{0}日", Set(stays.map { stayDayKey($0.startedAt) }).count))
+                        SummaryChip(systemName: "clock.arrow.circlepath", tint: RemoStyle.amber, text: tr("滞在 {0}回", stays.count))
                     }
                 }
             } else {
                 ProgressView().tint(RemoStyle.green)
-                Text("過去の記録を集計しています…" + (progress.map { $0.total > 0 ? " \($0.done)/\($0.total)日" : "" } ?? ""))
+                Text(tr("過去の記録を集計しています…") + (progress.map { $0.total > 0 ? tr(" {0}/{1}日", $0.done, $0.total) : "" } ?? ""))
                     .font(RemoFont.bodyMedium.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary)
             }
             Spacer(minLength: 0)
@@ -1885,6 +2094,7 @@ private struct AllPlacesSummaryRow: View {
         .padding(.horizontal, 20)
         .padding(.top, 2)
         .padding(.bottom, 12)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1905,10 +2115,11 @@ private struct AllPlacesList: View {
                     Color.clear.frame(height: 0).id("top")
                     if !places.isEmpty {
                         HStack {
-                            SectionLabel("訪問回数の多い順")
+                            SectionLabel(tr("訪問回数の多い順"))
                             Spacer()
-                            Text("同じ場所はまとめています").font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary)
+                            Text(tr("同じ場所はまとめています")).font(RemoFont.labelMedium).foregroundStyle(RemoStyle.inkTertiary)
                         }
+                        .accessibilityElement(children: .combine)
                         .padding(.horizontal, 20)
                         .padding(.top, 8)
                         .padding(.bottom, 4)
@@ -1918,7 +2129,8 @@ private struct AllPlacesList: View {
                             AllTimePlaceRow(place: place, label: labels[place.id], selected: place.id == selectedPlaceID)
                         }
                         .buttonStyle(RowButtonStyle())
-                        .accessibilityHint("訪問履歴を表示")
+                        .accessibilityHint(tr("訪問履歴を表示"))
+                        .accessibilityAddTraits(place.id == selectedPlaceID ? .isSelected : [])
                         // Lazily resolved, so only places scrolled into view hit the geocoder.
                         .task(id: "\(place.id)@\(labelRevision)") {
                             guard labels[place.id] == nil, let label = await StayPlaceLabelResolver.label(for: place.coordinate) else { return }
@@ -1930,7 +2142,7 @@ private struct AllPlacesList: View {
             }
             .scrollDisabled(!expanded)
             .scrollIndicators(.hidden)
-            .onChange(of: expanded) { _, value in if !value { withAnimation { reader.scrollTo("top", anchor: .top) } } }
+            .onChange(of: expanded) { _, value in if !value { withMotion { reader.scrollTo("top", anchor: .top) } } }
         }
     }
 }
@@ -1947,18 +2159,20 @@ private struct AllTimePlaceRow: View {
                 Text(label?.primary ?? formatCoordinates(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude))
                     .font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).textLines(1)
                 if let address = label?.address, address != label?.primary { RowSubtitle(text: address) }
-                Text("\(place.visits.count)回 · \(place.dayCount)日 · 合計\(activityDurationLabel(place.totalDuration)) · 最終 \(formatDate(place.lastVisitedAt))")
+                Text(tr("{0}回 · {1}日 · 合計{2} · 最終 {3}", place.visits.count, place.dayCount, activityDurationLabel(place.totalDuration), formatDate(place.lastVisitedAt)))
                     .font(RemoFont.labelMedium.monospacedDigit())
-                    .foregroundStyle(RemoStyle.inkTertiary)
+                    // Tertiary text is too faint on the selected row's tint.
+                    .foregroundStyle(selected ? RemoStyle.inkSecondary : RemoStyle.inkTertiary)
                     .textLines(2)
                     .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(RemoStyle.inkTertiary).frame(maxHeight: .infinity)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(RemoStyle.inkTertiary).frame(maxHeight: .infinity).accessibilityHidden(true)
         }
         .padding(.leading, 20)
         .padding(.trailing, 16)
         .padding(.vertical, 8)
+        .selectionOutline(selected, in: Rectangle())
         .background(selected ? RemoStyle.greenContainer : .clear)
         .contentShape(Rectangle())
     }
@@ -1970,8 +2184,8 @@ private struct EmptyTimeline: View {
     var body: some View {
         VStack(spacing: 0) {
             IconBadge(systemName: "calendar.badge.exclamationmark", tint: RemoStyle.inkSecondary, container: RemoStyle.surfaceMuted, size: 56, iconSize: 28)
-            Text("この日の記録はありません").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).padding(.top, 16)
-            Text(isCapturing ? "移動や滞在、撮影した写真がここに並びます。" : "設定で位置情報の記録をオンにすると、移動や滞在がここに並びます。")
+            Text(tr("この日の記録はありません")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink).padding(.top, 16)
+            Text(isCapturing ? tr("移動や滞在、撮影した写真がここに並びます。") : tr("設定で位置情報の記録をオンにすると、移動や滞在がここに並びます。"))
                 .font(RemoFont.bodySmall)
                 .foregroundStyle(RemoStyle.inkSecondary)
                 .multilineTextAlignment(.center)
@@ -2009,7 +2223,7 @@ struct PhotoThumbnail: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: RemoRadius.small, style: .continuous))
-        .accessibilityLabel(isVideo ? "動画" : "写真")
+        .accessibilityLabel(isVideo ? tr("動画") : tr("写真"))
         .task(id: asset?.localIdentifier ?? entry.id) {
             image = if let asset {
                 await PhotoLibraryStore.thumbnail(for: asset, size: CGSize(width: requestSize * 2, height: requestSize * 2))

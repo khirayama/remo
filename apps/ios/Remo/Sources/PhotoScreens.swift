@@ -26,14 +26,15 @@ struct PhotoListSheet: View {
             SheetHandle()
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("写真と動画").font(RemoFont.headline).foregroundStyle(RemoStyle.ink)
+                    Text(tr("写真と動画")).font(RemoFont.headline).foregroundStyle(RemoStyle.ink)
+                        .accessibilityAddTraits(.isHeader)
                     if let first = sorted.first?.startedAt, let last = sorted.last?.startedAt {
                         let range = formatTime(first) == formatTime(last) ? formatTime(first) : "\(formatTime(first))–\(formatTime(last))"
                         Text("\(mediaSummary(sorted)) · \(range)").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                IconButton(systemName: "xmark", label: "閉じる", action: onClose)
+                IconButton(systemName: "xmark", label: tr("閉じる"), action: onClose)
             }
             .padding(.leading, 20)
             .padding(.trailing, 8)
@@ -45,15 +46,19 @@ struct PhotoListSheet: View {
                         // has, and show every photo of a record with several once all are backed up.
                         let asset = assetIndex.nearest(to: entry)
                         if let ids = remoteIDs[entry.id], !ids.isEmpty, asset == nil || (entry.photoCount > 1 && ids.count >= entry.photoCount) {
-                            ForEach(ids, id: \.self) { digest in
+                            ForEach(Array(ids.enumerated()), id: \.element) { index, digest in
                                 Button { viewing = ViewedPhoto(entry: entry, digest: digest) } label: {
                                     RemotePhotoTile(entry: entry, digest: digest)
-                                }.buttonStyle(.plain)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(spokenLabel([entry.mediaType == .video ? tr("動画") : tr("写真"), formatTime(entry.startedAt), ids.count > 1 ? "\(index + 1)/\(ids.count)" : nil]))
                             }
                         } else {
                             Button { viewing = ViewedPhoto(entry: entry, digest: nil) } label: {
                                 PhotoGridTile(entry: entry, asset: asset)
-                            }.buttonStyle(.plain)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(spokenLabel([mediaCountLabel(entry), formatTime(entry.startedAt)]))
                         }
                     }
                 }
@@ -62,6 +67,8 @@ struct PhotoListSheet: View {
             }
         }
         .background(RemoStyle.surface)
+        .accessibilityAction(.escape, onClose)
+        .onEscapeKey(onClose)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
         .presentationCornerRadius(RemoRadius.extraLarge)
@@ -106,7 +113,6 @@ private struct RemotePhotoTile: View {
                 }
             }
             .task(id: digest) { image = await PhotoBackup.remoteImage(eventID: entry.id, digest: digest) }
-            .accessibilityLabel(entry.mediaType == .video ? "動画" : "写真")
     }
 }
 
@@ -144,6 +150,7 @@ struct PhotoViewer: View {
     @State private var image: UIImage?
     @State private var loading: Bool
     @StateObject private var video = VideoPlayback()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(entry: LogEntry, asset: PHAsset?, remoteDigest: String? = nil, onClose: @escaping () -> Void, onEditLocation: @escaping () -> Void) {
         self.entry = entry
@@ -165,49 +172,57 @@ struct PhotoViewer: View {
                 VideoPlayer(player: player).padding(.top, 72).padding(.bottom, 96)
             } else if !video.frames.isEmpty {
                 Image(uiImage: video.frames[video.frameIndex]).resizable().scaledToFit().ignoresSafeArea()
-                Button { if video.stepping { video.pauseFrames() } else { video.play(posterImage: image) } } label: {
+                    .accessibilityHidden(true)
+                // With reduced motion the frames do not turn over by themselves: each press shows the next.
+                Button {
+                    if reduceMotion { video.nextFrame() } else if video.stepping { video.pauseFrames() } else { video.play(posterImage: image) }
+                } label: {
                     Color.clear.contentShape(Rectangle())
                         .overlay { if !video.stepping { playGlyph } }
                 }
                 .buttonStyle(.plain)
                 .padding(.vertical, 96)
-                .accessibilityLabel(video.stepping ? "一時停止" : "再生")
+                .accessibilityLabel(reduceMotion ? tr("次のコマ") : video.stepping ? tr("一時停止") : tr("再生"))
+                .accessibilityValue(tr("コマ {0} / {1}", video.frameIndex + 1, video.frames.count))
             } else if let image {
                 Image(uiImage: image).resizable().scaledToFit().ignoresSafeArea()
+                    .accessibilityLabel(isVideo ? tr("動画") : tr("写真"))
                 if video.preparing {
                     ProgressView().tint(.white).controlSize(.large)
                 } else if isVideo && video.playable {
-                    Button { video.play(posterImage: image) } label: { playGlyph }
+                    Button { video.play(posterImage: image, autoStep: !reduceMotion) } label: { playGlyph }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("再生")
+                        .accessibilityLabel(tr("再生"))
                 }
             } else if isVideo && video.playable {
                 // No poster could be loaded, but the video itself may play.
                 if video.preparing {
                     ProgressView().tint(.white).controlSize(.large)
                 } else {
-                    Button { video.play(posterImage: nil) } label: { playGlyph }
+                    Button { video.play(posterImage: nil, autoStep: !reduceMotion) } label: { playGlyph }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("再生")
+                        .accessibilityLabel(tr("再生"))
                 }
             } else if loading {
                 ProgressView().tint(.white).controlSize(.large)
             } else {
                 VStack(spacing: 0) {
-                    Image(systemName: "photo.badge.exclamationmark").font(.system(size: 36)).foregroundStyle(.white.opacity(0.6))
-                    Text("端末の写真ライブラリに見つかりません").font(RemoFont.bodyMedium).foregroundStyle(.white.opacity(0.8)).padding(.top, 12)
-                    Text("撮影日時と位置の記録だけが残っています").font(RemoFont.bodySmall).foregroundStyle(.white.opacity(0.6)).padding(.top, 4)
+                    Image(systemName: "photo.badge.exclamationmark").font(.system(size: 36)).foregroundStyle(.white.opacity(0.6)).accessibilityHidden(true)
+                    Text(tr("端末の写真ライブラリに見つかりません")).font(RemoFont.bodyMedium).foregroundStyle(.white.opacity(0.8)).padding(.top, 12)
+                    Text(tr("撮影日時と位置の記録だけが残っています")).font(RemoFont.bodySmall).foregroundStyle(.white.opacity(0.6)).padding(.top, 4)
                 }
                 .padding(32)
             }
         }
         .overlay(alignment: .top) {
             HStack(spacing: 4) {
-                IconButton(systemName: "xmark", label: "閉じる", tint: .white, action: onClose)
+                IconButton(systemName: "xmark", label: tr("閉じる"), tint: .white, action: onClose)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(formatDayTime(entry.startedAt)).font(RemoFont.titleSmall).foregroundStyle(.white)
                     Text(mediaCountLabel(entry)).font(RemoFont.bodySmall).foregroundStyle(.white.opacity(0.7))
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
             }
             .padding(.leading, 4)
@@ -221,20 +236,21 @@ struct PhotoViewer: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(formatCoordinates(entry)).font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(.white.opacity(0.75))
                     if isEstimatedPhotoLocation(entry) {
-                        Text("位置ログから推定").font(RemoFont.labelSmall).foregroundStyle(.white.opacity(0.6))
+                        Text(tr("位置ログから推定")).font(RemoFont.labelSmall).foregroundStyle(.white.opacity(0.6))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: onEditLocation) {
                     HStack(spacing: 8) {
                         RemoGlyph(name: RemoGlyphName.place, size: 18)
-                        Text("位置を補正").font(RemoFont.labelLarge)
+                        Text(tr("位置を補正")).font(RemoFont.labelLarge)
                     }
                     .foregroundStyle(.white)
                     .padding(.leading, 12)
                     .padding(.trailing, 16)
                     .frame(minHeight: 40)
                     .background(.white.opacity(0.16), in: Capsule())
+                    .contentShape(TapArea())
                 }
                 .buttonStyle(.plain)
             }
@@ -245,6 +261,8 @@ struct PhotoViewer: View {
             .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .bottom))
         }
         .preferredColorScheme(.dark)
+        .accessibilityAction(.escape, onClose)
+        .onEscapeKey(onClose)
         .task(id: asset?.localIdentifier ?? entry.id) {
             image = if let remoteDigest {
                 await PhotoBackup.remoteImage(eventID: entry.id, digest: remoteDigest)
@@ -254,6 +272,7 @@ struct PhotoViewer: View {
                 await PhotoBackup.remoteThumbnail(eventID: entry.id)
             }
             loading = false
+            if image == nil, !video.playable, !Task.isCancelled { announce(tr("端末の写真ライブラリに見つかりません")) }
         }
         .task(id: asset?.localIdentifier ?? entry.id) {
             if entry.mediaType == .video { await video.load(entry: entry, asset: asset, digest: remoteDigest) }
@@ -263,6 +282,7 @@ struct PhotoViewer: View {
 
     private var playGlyph: some View {
         Image(systemName: "play.circle").font(.system(size: 48, weight: .light)).foregroundStyle(.white.opacity(0.9))
+            .accessibilityHidden(true)
     }
 }
 
@@ -273,11 +293,11 @@ func isEstimatedPhotoLocation(_ entry: LogEntry) -> Bool {
 }
 
 private func locationSourceLabel(_ entry: LogEntry) -> String {
-    if !hasUsableCoordinates(entry.latitude, entry.longitude) { return "位置情報なし" }
+    if !hasUsableCoordinates(entry.latitude, entry.longitude) { return tr("位置情報なし") }
     switch entry.locationSource {
-    case .inferred: return "位置ログから補正済み"
-    case .manual: return "手動で補正済み"
-    default: return "撮影時の位置"
+    case .inferred: return tr("位置ログから補正済み")
+    case .manual: return tr("手動で補正済み")
+    default: return tr("撮影時の位置")
     }
 }
 
@@ -294,6 +314,9 @@ struct PhotoLocationEditor: View {
     @State private var longitudeText: String
     @State private var showManualInput = false
     @State private var confirmingDelete = false
+    @FocusState private var focusedField: CoordinateInput?
+
+    private enum CoordinateInput { case latitude, longitude }
 
     init(entry: LogEntry, allLogs: [LogEntry], onClose: @escaping () -> Void, onUpdate: @escaping (LogEntry) -> Void, onDelete: @escaping () -> Void) {
         self.entry = entry
@@ -335,9 +358,10 @@ struct PhotoLocationEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                IconButton(systemName: "xmark", label: "閉じる", action: onClose)
+                IconButton(systemName: "xmark", label: tr("閉じる"), action: onClose)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("写真の位置").font(RemoFont.title).foregroundStyle(RemoStyle.ink)
+                    Text(tr("写真の位置")).font(RemoFont.title).foregroundStyle(RemoStyle.ink)
+                        .accessibilityAddTraits(.isHeader)
                     Text("\(formatDayTime(entry.startedAt)) · \(mediaCountLabel(entry))").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
                 }
                 Spacer(minLength: 0)
@@ -358,22 +382,24 @@ struct PhotoLocationEditor: View {
                         Text(locationSourceLabel(entry)).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
                         Text(formatCoordinates(entry)).font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(RemoStyle.inkSecondary)
                         if let original, current.map({ $0.latitude != original.latitude || $0.longitude != original.longitude }) ?? true {
-                            Text("撮影時の位置  \(formatCoordinates(latitude: original.latitude, longitude: original.longitude))")
+                            Text(tr("撮影時の位置  {0}", formatCoordinates(latitude: original.latitude, longitude: original.longitude)))
                                 .font(RemoFont.bodySmall.monospacedDigit()).foregroundStyle(RemoStyle.inkTertiary).padding(.top, 2)
                         }
                     }
                     .padding(.horizontal, 4)
+                    .accessibilityElement(children: .combine)
 
                     if let suggestion {
                         HStack(spacing: 12) {
-                            Image(systemName: "wand.and.stars").font(.system(size: 20)).foregroundStyle(RemoStyle.green).frame(width: 24, height: 24)
+                            Image(systemName: "wand.and.stars").font(.system(size: 20)).foregroundStyle(RemoStyle.green).frame(width: 24, height: 24).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text("位置ログから候補があります").font(RemoFont.titleSmall).foregroundStyle(RemoStyle.onGreenContainer)
-                                Text("撮影の\(formatSuggestionTime(suggestion.timeDistance)) · \(formatSuggestionDistance(suggestion.distanceFromOriginalMeters))")
+                                Text(tr("位置ログから候補があります")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.onGreenContainer)
+                                Text(tr("撮影の{0} · {1}", formatSuggestionTime(suggestion.timeDistance), formatSuggestionDistance(suggestion.distanceFromOriginalMeters)))
                                     .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            Button("適用") {
+                            .accessibilityElement(children: .combine)
+                            Button(tr("適用")) {
                                 let candidate = CLLocationCoordinate2D(latitude: suggestion.latitude, longitude: suggestion.longitude)
                                 latitudeText = editableCoordinate(candidate.latitude)
                                 longitudeText = editableCoordinate(candidate.longitude)
@@ -388,24 +414,31 @@ struct PhotoLocationEditor: View {
                     }
 
                     VStack(spacing: 0) {
-                        ActionRow(systemName: showManualInput ? "chevron.up" : "chevron.down", title: "緯度・経度を入力") {
-                            withAnimation(.easeOut(duration: 0.2)) { showManualInput.toggle() }
+                        ActionRow(systemName: showManualInput ? "chevron.up" : "chevron.down", title: tr("緯度・経度を入力")) {
+                            withMotion(.easeOut(duration: 0.2)) { showManualInput.toggle() }
                         }
+                        .accessibilityValue(showManualInput ? tr("開いています") : tr("閉じています"))
                         if showManualInput {
                             HStack(spacing: 8) {
-                                CoordinateField(label: "緯度", text: $latitudeText)
-                                CoordinateField(label: "経度", text: $longitudeText)
+                                CoordinateField(label: tr("緯度"), text: $latitudeText)
+                                    .focused($focusedField, equals: .latitude)
+                                    .submitLabel(.next)
+                                    .onSubmit { focusedField = .longitude }
+                                CoordinateField(label: tr("経度"), text: $longitudeText)
+                                    .focused($focusedField, equals: .longitude)
+                                    .submitLabel(.done)
+                                    .onSubmit(submitCoordinates)
                             }
                             .padding(.horizontal, 16)
                             .padding(.bottom, coordinate == nil && (!latitudeText.isEmpty || !longitudeText.isEmpty) ? 8 : 16)
                             if coordinate == nil && (!latitudeText.isEmpty || !longitudeText.isEmpty) {
-                                Text("緯度・経度を数値で入力してください").font(RemoFont.bodySmall).foregroundStyle(RemoStyle.danger)
+                                Text(tr("緯度・経度を数値で入力してください")).font(RemoFont.bodySmall).foregroundStyle(RemoStyle.danger)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 12)
                             }
                         }
                         if let original, entry.locationSource != .exif {
                             GroupDivider()
-                            ActionRow(systemName: "arrow.uturn.backward", title: "撮影時の位置に戻す") {
+                            ActionRow(systemName: "arrow.uturn.backward", title: tr("撮影時の位置に戻す")) {
                                 latitudeText = editableCoordinate(original.latitude)
                                 longitudeText = editableCoordinate(original.longitude)
                                 save(original, source: .exif)
@@ -413,10 +446,10 @@ struct PhotoLocationEditor: View {
                         }
                         if current != nil {
                             GroupDivider()
-                            ActionRow(systemName: "location.slash", title: "位置情報を削除") { save(nil, source: .removed) }
+                            ActionRow(systemName: "location.slash", title: tr("位置情報を削除")) { save(nil, source: .removed) }
                         }
                         GroupDivider()
-                        ActionRow(systemName: "trash", title: "この写真の記録を削除", tint: RemoStyle.danger) { confirmingDelete = true }
+                        ActionRow(systemName: "trash", title: tr("この写真の記録を削除"), tint: RemoStyle.danger) { confirmingDelete = true }
                     }
                     .background(RemoStyle.surface, in: RoundedRectangle(cornerRadius: RemoRadius.large, style: .continuous))
                     .clipShape(RoundedRectangle(cornerRadius: RemoRadius.large, style: .continuous))
@@ -426,23 +459,37 @@ struct PhotoLocationEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
 
-            Button("この位置で保存") { if let coordinate { save(coordinate, source: .manual) } }
+            Button(tr("この位置で保存")) { if let coordinate { save(coordinate, source: .manual) } }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(!changed)
                 .padding(16)
                 .background(Rectangle().fill(RemoStyle.surface).shadow(color: .black.opacity(0.1), radius: 8, y: -2).ignoresSafeArea(edges: .bottom))
         }
         .background(RemoStyle.background)
-        .alert("この写真の記録を削除しますか？", isPresented: $confirmingDelete) {
-            Button("削除する", role: .destructive, action: onDelete)
-            Button("キャンセル", role: .cancel) {}
+        .accessibilityAction(.escape, onClose)
+        .onEscapeKey(onClose)
+        .onEscapeKey(when: confirmingDelete) { confirmingDelete = false }
+        .alert(tr("この写真の記録を削除しますか？"), isPresented: $confirmingDelete) {
+            Button(tr("削除する"), role: .destructive, action: onDelete)
+            Button(tr("キャンセル"), role: .cancel) {}
         } message: {
-            Text("Remoのタイムラインから削除します。端末の写真そのものは削除されません。")
+            Text(tr("Remoのタイムラインから削除します。端末の写真そのものは削除されません。"))
         }
         .onChange(of: entry.updatedAt) { _, _ in
             latitudeText = editableCoordinate(entry.latitude)
             longitudeText = editableCoordinate(entry.longitude)
         }
+    }
+
+    /// Return in the last coordinate field saves, or goes to the field to fix.
+    private func submitCoordinates() {
+        if let coordinate {
+            if changed { save(coordinate, source: .manual) }
+            return
+        }
+        let latitude = Double(latitudeText.trimmingCharacters(in: .whitespaces))
+        focusedField = latitude.map { (-90...90).contains($0) } == true ? .longitude : .latitude
+        announce(tr("緯度・経度を数値で入力してください"))
     }
 
     private func save(_ next: CLLocationCoordinate2D?, source: PhotoLocationSource) {
@@ -467,21 +514,21 @@ private struct CoordinateField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(RemoFont.labelSmall).foregroundStyle(focused ? RemoStyle.green : RemoStyle.inkSecondary)
+            Text(label).font(RemoFont.labelSmall).foregroundStyle(focused ? RemoStyle.green : RemoStyle.inkSecondary).accessibilityHidden(true)
             TextField(label, text: $text).font(RemoFont.bodyLarge.monospacedDigit()).keyboardType(.numbersAndPunctuation).focused($focused)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 56)
-        .overlay(RoundedRectangle(cornerRadius: RemoRadius.extraSmall, style: .continuous).stroke(focused ? RemoStyle.green : RemoStyle.outlineStrong, lineWidth: focused ? 2 : 1))
+        .overlay(RoundedRectangle(cornerRadius: RemoRadius.extraSmall, style: .continuous).stroke(focused ? RemoStyle.green : RemoStyle.inkTertiary, lineWidth: focused ? 2 : 1))
     }
 }
 
 private func formatSuggestionTime(_ value: TimeInterval) -> String {
     let minutes = Int(value / 60)
-    return minutes < 1 ? "1分以内" : "約\(minutes)分以内"
+    return minutes < 1 ? tr("1分以内") : tr("約{0}分以内", minutes)
 }
 
 private func formatSuggestionDistance(_ value: Double?) -> String {
-    guard let value else { return "元の位置との距離は不明" }
-    return value < 1_000 ? "元の位置から約\(Int(value))m" : String(format: "元の位置から約%.1fkm", value / 1_000)
+    guard let value else { return tr("元の位置との距離は不明") }
+    return value < 1_000 ? tr("元の位置から約{0}m", Int(value)) : tr("元の位置から約{0}km", String(format: "%.1f", value / 1_000))
 }

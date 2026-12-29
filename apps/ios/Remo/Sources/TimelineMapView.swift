@@ -25,7 +25,7 @@ struct TimelineMapFocus: Equatable {
 
 /// A one-shot camera instruction from the floating map controls.
 struct MapCameraRequest: Equatable {
-    enum Kind { case currentLocation, fitDay }
+    enum Kind { case currentLocation, fitDay, zoomIn, zoomOut }
     let kind: Kind
     let id = UUID()
 }
@@ -97,6 +97,8 @@ struct TimelineMapView: UIViewRepresentable {
             switch cameraRequest.kind {
             case .fitDay: coordinator.fitDay(animated: true)
             case .currentLocation: coordinator.moveToCurrentLocation(animated: true)
+            case .zoomIn: zoomMap(map, by: 0.5, insets: insets)
+            case .zoomOut: zoomMap(map, by: 2, insets: insets)
             }
         }
     }
@@ -189,7 +191,8 @@ struct TimelineMapView: UIViewRepresentable {
             let stays = snapshot.analysis.stayClusters.map { stay in
                 let label = labels[stay.id]
                 let annotation = StayAnnotation(stayID: stay.id, coordinate: stay.coordinate)
-                annotation.title = label?.primary ?? "滞在"
+                annotation.title = label?.primary ?? tr("滞在")
+                annotation.spoken = spokenTimeRange(stay.startedAt, stay.endedAt)
                 annotation.details = [label?.address.flatMap { $0 == label?.primary ? nil : $0 }, stayTimeRange(stay)].compactMap { $0 }.joined(separator: "\n")
                 return annotation
             }
@@ -276,7 +279,7 @@ struct TimelineMapView: UIViewRepresentable {
             }
             if let hit, let annotation = map.annotations.compactMap({ $0 as? StayAnnotation }).first(where: { $0.stayID == hit.stayID }) {
                 circleSelection = (annotation, Date())
-                map.selectAnnotation(annotation, animated: true)
+                map.selectAnnotation(annotation, animated: !UIAccessibility.isReduceMotionEnabled)
             }
         }
 
@@ -339,6 +342,7 @@ struct TimelineMapView: UIViewRepresentable {
                 return view
             }
             if annotation is ReplayHeadAnnotation {
+                // Moves many times a second; the replay bar says where it is.
                 let view = mapView.dequeueReusableAnnotationView(withIdentifier: ReplayHeadView.reuseID) ?? ReplayHeadView(annotation: annotation, reuseIdentifier: ReplayHeadView.reuseID)
                 view.annotation = annotation
                 return view
@@ -346,6 +350,7 @@ struct TimelineMapView: UIViewRepresentable {
             if let stay = annotation as? StayAnnotation {
                 let view = mapView.dequeueReusableAnnotationView(withIdentifier: StayInfoView.reuseID, for: stay) as! StayInfoView
                 view.configure(details: stay.details)
+                view.accessibilityLabel = spokenLabel([stay.title, stay.spoken])
                 return view
             }
             return nil
@@ -404,6 +409,16 @@ private func visibleArea(_ map: MKMapView, insets: UIEdgeInsets, padding: CGFloa
     map.bounds.inset(by: UIEdgeInsets(top: insets.top + padding, left: insets.left + padding, bottom: insets.bottom + padding, right: insets.right + padding))
 }
 
+/// Scales the visible map by `factor` around the middle of the uncovered part.
+func zoomMap(_ map: MKMapView, by factor: Double, insets: UIEdgeInsets) {
+    let area = visibleArea(map, insets: insets)
+    guard map.bounds.width > 0, area.width > 0, area.height > 0 else { return }
+    let middle = MKMapPoint(map.convert(CGPoint(x: area.midX, y: area.midY), toCoordinateFrom: map))
+    let scale = map.visibleMapRect.size.width / Double(map.bounds.width) * factor
+    let rect = MKMapRect(x: middle.x - Double(area.width) * scale / 2, y: middle.y - Double(area.height) * scale / 2, width: Double(area.width) * scale, height: Double(area.height) * scale)
+    showMapRect(map, rect, insets: insets, padding: 0, animated: true)
+}
+
 /// Places `rect` centered and fitted inside the visible area. MapKit's own
 /// `edgePadding` also applies the view's safe area, so the math is done here.
 private func showMapRect(_ map: MKMapView, _ rect: MKMapRect, insets: UIEdgeInsets, padding: CGFloat, animated: Bool) {
@@ -418,7 +433,7 @@ private func showMapRect(_ map: MKMapView, _ rect: MKMapRect, insets: UIEdgeInse
         width: Double(map.bounds.width) * scale,
         height: Double(map.bounds.height) * scale,
     )
-    map.setVisibleMapRect(visible, animated: animated)
+    map.setVisibleMapRect(visible, animated: animated && !UIAccessibility.isReduceMotionEnabled)
 }
 
 func centerMap(_ map: MKMapView, on coordinate: CLLocationCoordinate2D, zoom: Double, insets: UIEdgeInsets, animated: Bool, keepCloserZoom: Bool = false) {
@@ -580,6 +595,8 @@ private final class ReplayHeadView: MKAnnotationView {
         zPriority = .max
         canShowCallout = false
         isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
         image = UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22)).image { context in
             context.cgContext.setShadow(offset: CGSize(width: 0, height: 1), blur: 2, color: UIColor.black.withAlphaComponent(0.27).cgColor)
             UIColor.white.setFill()
@@ -616,6 +633,7 @@ private final class StayAnnotation: NSObject, MKAnnotation {
     let coordinate: CLLocationCoordinate2D
     var title: String?
     var details = ""
+    var spoken = ""
 
     init(stayID: String, coordinate: CLLocationCoordinate2D) {
         self.stayID = stayID
@@ -641,10 +659,12 @@ private final class StayInfoView: MKAnnotationView {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
         // A transparent image keeps MapKit treating the view as visible, which
         // callouts require.
-        image = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { _ in }
+        image = UIGraphicsImageRenderer(size: CGSize(width: 44, height: 44)).image { _ in }
         backgroundColor = .clear
         canShowCallout = true
         displayPriority = .required
+        isAccessibilityElement = true
+        accessibilityTraits = .button
         detailLabel.numberOfLines = 0
         detailLabel.font = .systemFont(ofSize: 12)
         detailLabel.textColor = .secondaryLabel
@@ -668,6 +688,8 @@ private final class PhotoMarkerView: MKAnnotationView {
         displayPriority = .required
         zPriority = .max
         collisionMode = .circle
+        isAccessibilityElement = true
+        accessibilityTraits = .button
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -676,6 +698,7 @@ private final class PhotoMarkerView: MKAnnotationView {
         let isVideo = cluster.entries.first?.mediaType == .video
         image = photoMarkerImage(thumbnail: thumbnail, count: cluster.photoCount + cluster.videoCount, isVideo: isVideo)
         centerOffset = .zero
+        accessibilityLabel = spokenLabel([cluster.entries.first.map { formatTime($0.startedAt) }, mediaSummary(photoCount: cluster.photoCount, videoCount: cluster.videoCount)])
     }
 }
 
@@ -739,13 +762,31 @@ struct LocationPicker: View {
     let value: CLLocationCoordinate2D?
     let onChange: (CLLocationCoordinate2D) -> Void
     @State private var position: MapCameraPosition = .automatic
+    @State private var center: CLLocationCoordinate2D?
 
     var body: some View {
+        VStack(spacing: 8) {
+            picker
+            // Tapping the map has no keyboard or VoiceOver equivalent of its own.
+            Button {
+                guard let center else { return }
+                onChange(center)
+                announce(tr("ピンを地図の中央に設定しました"))
+            } label: {
+                Label(tr("地図の中央に設定"), systemImage: "scope")
+            }
+            .buttonStyle(TextActionStyle())
+            .disabled(center == nil)
+        }
+    }
+
+    private var picker: some View {
         MapReader { proxy in
             Map(position: $position) {
-                if let value { Marker("写真", coordinate: value).tint(RemoStyle.danger) }
+                if let value { Marker(tr("写真"), coordinate: value).tint(RemoStyle.danger) }
             }
             .mapStyle(.standard(pointsOfInterest: .excludingAll))
+            .onMapCameraChange { center = $0.region.center }
             .onTapGesture { point in
                 if let coordinate = proxy.convert(point, from: .local) { onChange(coordinate) }
             }
@@ -753,7 +794,7 @@ struct LocationPicker: View {
         .frame(height: 240)
         .clipShape(RoundedRectangle(cornerRadius: RemoRadius.large, style: .continuous))
         .overlay(alignment: .top) {
-            Text("地図をタップして位置を選択")
+            Text(tr("地図をタップして位置を選択"))
                 .font(RemoFont.labelMedium)
                 .foregroundStyle(RemoStyle.ink)
                 .padding(.horizontal, 12)
@@ -768,6 +809,6 @@ struct LocationPicker: View {
 
     private func recenter() {
         guard let value else { return }
-        withAnimation { position = .region(MKCoordinateRegion(center: value, latitudinalMeters: 700, longitudinalMeters: 700)) }
+        withMotion { position = .region(MKCoordinateRegion(center: value, latitudinalMeters: 700, longitudinalMeters: 700)) }
     }
 }

@@ -104,19 +104,20 @@ final class VideoPlayback: ObservableObject {
         remote = videos.first { $0.poster == poster }
     }
 
-    func play(posterImage: UIImage?) {
+    /// `autoStep` turns backed up frames over by themselves.
+    func play(posterImage: UIImage?, autoStep: Bool = true) {
         if let player { player.play(); return }
         if !frames.isEmpty { step(); return }
         guard preparation == nil else { return }
         preparing = true
         preparation = Task {
-            await prepare(posterImage: posterImage)
+            await prepare(posterImage: posterImage, autoStep: autoStep)
             preparing = false
             preparation = nil
         }
     }
 
-    private func prepare(posterImage: UIImage?) async {
+    private func prepare(posterImage: UIImage?, autoStep: Bool) async {
         if let local {
             if let item = await Self.playerItem(local) {
                 start(AVPlayer(playerItem: item))
@@ -137,7 +138,7 @@ final class VideoPlayback: ObservableObject {
         // The poster alone is nothing to play; try again on the next tap.
         guard images.count > (posterImage == nil ? 0 : 1) else { return }
         frames = images
-        step()
+        if autoStep { step() }
     }
 
     private func start(_ player: AVPlayer) {
@@ -184,6 +185,11 @@ final class VideoPlayback: ObservableObject {
                 frameIndex = (frameIndex + 1) % frames.count
             }
         }
+    }
+
+    func nextFrame() {
+        pauseFrames()
+        if !frames.isEmpty { frameIndex = (frameIndex + 1) % frames.count }
     }
 
     func pauseFrames() {

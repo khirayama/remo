@@ -33,11 +33,11 @@ enum McpClientExamples {
             """
         }
         return [
-            McpClientExample(name: "Claude Code", location: "ターミナル", snippet: "claude mcp add --transport http remo \(endpoint) --header \"\(header)\""),
+            McpClientExample(name: "Claude Code", location: tr("ターミナル"), snippet: "claude mcp add --transport http remo \(endpoint) --header \"\(header)\""),
             McpClientExample(name: "Codex", location: "~/.codex/config.toml", snippet: "[mcp_servers.remo]\nurl = \"\(endpoint)\"\nhttp_headers = { \"Authorization\" = \"Bearer \(token)\" }"),
             McpClientExample(name: "Cursor", location: "~/.cursor/mcp.json", snippet: jsonConfig(root: "mcpServers", type: nil)),
             McpClientExample(name: "VS Code", location: "MCP: Open User Configuration", snippet: jsonConfig(root: "servers", type: "http")),
-            McpClientExample(name: "Gemini CLI", location: "ターミナル", snippet: "gemini mcp add --scope user --transport http --header \"\(header)\" remo \(endpoint)"),
+            McpClientExample(name: "Gemini CLI", location: tr("ターミナル"), snippet: "gemini mcp add --scope user --transport http --header \"\(header)\" remo \(endpoint)"),
         ]
     }
 }

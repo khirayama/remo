@@ -133,5 +133,6 @@ struct RemoApp: App {
             ContentView()
                 .environmentObject(auth)
         }
+        .commands { RemoCommands() }
     }
 }

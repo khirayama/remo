@@ -245,9 +245,9 @@ enum PlacePeriod: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .all: "全期間"
-        case .year: "1年"
-        case .month: "30日"
+        case .all: tr("全期間")
+        case .year: tr("1年")
+        case .month: tr("30日")
         }
     }
 

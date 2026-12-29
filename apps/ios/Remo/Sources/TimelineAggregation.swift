@@ -1433,7 +1433,8 @@ func elapsedStayLabel(_ duration: TimeInterval) -> String {
     let minutes = max(1, Int((duration / 60).rounded()))
     let hours = minutes / 60
     let remainder = minutes % 60
-    return hours > 0 ? "\(hours)時間\(remainder > 0 ? "\(remainder)分" : "")" : "\(minutes)分"
+    guard hours > 0 else { return tr("{0}分", minutes) }
+    return remainder > 0 ? tr("{0}時間{1}分", hours, remainder) : tr("{0}時間", hours)
 }
 
 func buildMovementSegments(_ logs: [LogEntry], analysis: TimelineAnalysis? = nil) -> [RouteSegment] {
