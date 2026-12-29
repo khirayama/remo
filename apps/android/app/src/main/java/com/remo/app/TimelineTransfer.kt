@@ -16,8 +16,8 @@ import java.util.TimeZone
 import kotlin.math.abs
 
 private const val TIMELINE_SCHEMA_VERSION = 1
-private const val NOT_REMO_JSON = "RemoのJSONファイルではありません"
-private const val UNSUPPORTED_VERSION = "RemoのJSONバージョンが対応していません"
+private val NOT_REMO_JSON: String get() = tr("RemoのJSONファイルではありません")
+private val UNSUPPORTED_VERSION: String get() = tr("RemoのJSONバージョンが対応していません")
 private const val IMPORT_BATCH = 2_000
 
 /** Everything a Remo JSON document carries. */
@@ -97,7 +97,7 @@ internal class TimelineArchiveReader(private val input: InputStream, private val
         }
         if (!hasVersion) throw IllegalArgumentException(UNSUPPORTED_VERSION)
         if (!hasEvents) throw IllegalArgumentException(NOT_REMO_JSON)
-        if (read > 0 && decoded == 0) throw IllegalArgumentException("読み込めるタイムライン記録がありません")
+        if (read > 0 && decoded == 0) throw IllegalArgumentException(tr("読み込めるタイムライン記録がありません"))
     }
 
     private inline fun forEachObject(reader: JsonReader, use: (JSONObject?) -> Unit) {

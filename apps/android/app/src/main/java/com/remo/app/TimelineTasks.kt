@@ -33,7 +33,7 @@ class TimelineTasks : ViewModel() {
 
     fun export(uri: Uri, from: String, to: String) {
         viewModelScope.launch {
-            status = "JSONを書き出し中…"
+            status = tr("JSONを書き出し中…")
             status = try {
                 // Written a day at a time, so a year of records is never held in memory.
                 withContext(Dispatchers.IO) {
@@ -43,26 +43,26 @@ class TimelineTasks : ViewModel() {
                     } else null
                     context.contentResolver.openOutputStream(uri)?.use { output ->
                         writeTimelineExport(output, LogStore.get(context), from, to, sleep) { writer, fromMs, toMs -> CaptureDiagnostics.writeExport(context, writer, fromMs, toMs) }
-                    } ?: error("ファイルを開けませんでした")
+                    } ?: error(tr("ファイルを開けませんでした"))
                 }
-                "JSONを書き出しました"
+                tr("JSONを書き出しました")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.e(TAG, "export failed", error)
-                "エクスポートに失敗しました"
+                tr("エクスポートに失敗しました")
             }
         }
     }
 
     fun import(uri: Uri) = changeRecords(::importErrorMessage) {
-        status = "JSONを読み込み中…"
+        status = tr("JSONを読み込み中…")
         val imported = withContext(Dispatchers.IO) {
-            importTimeline(LogStore.get(context)) { context.contentResolver.openInputStream(uri) ?: error("ファイルを開けませんでした") }
+            importTimeline(LogStore.get(context)) { context.contentResolver.openInputStream(uri) ?: error(tr("ファイルを開けませんでした")) }
         }
         importedDay = imported.latestAt?.let(::dayKey)
         // Before the backup, which can take a while and has messages of its own.
-        status = "${imported.count}件の記録を読み込みました"
+        status = tr("{0}件の記録を読み込みました", imported.count)
         recordsReplaced = true
     }
 
@@ -72,11 +72,11 @@ class TimelineTasks : ViewModel() {
     }) {
         BackupCoordinator.deleteAll(context)
         autoCapture = false
-        status = "すべての記録を削除し、位置情報の記録を停止しました"
+        status = tr("すべての記録を削除し、位置情報の記録を停止しました")
     }
 
     /** Removes the other account's records and shows those of the signed-in one. */
-    fun replaceRecords() = changeRecords({ "記録を切り替えられませんでした。端末の空き容量を確認してください" }) {
+    fun replaceRecords() = changeRecords({ tr("記録を切り替えられませんでした。端末の空き容量を確認してください") }) {
         BackupCoordinator.replaceRecords(context)
         recordsReplaced = true
     }

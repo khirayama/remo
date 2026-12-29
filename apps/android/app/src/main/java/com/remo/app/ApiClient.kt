@@ -12,8 +12,11 @@ import java.net.URLEncoder
 
 data class RemoUser(val id: String, val email: String, val name: String)
 
+/** `GET /api/v1/me`. [settings] is null from an API that predates them. */
+data class Account(val user: RemoUser, val settings: DisplaySettings?)
+
 /** The session token exists but the Keystore is temporarily unreadable; do not treat this as a 401. */
-class TokenUnavailableException : Exception("端末の保存領域を一時的に読み取れません。もう一度お試しください")
+class TokenUnavailableException : Exception(tr("端末の保存領域を一時的に読み取れません。もう一度お試しください"))
 
 data class ApiToken(val id: String, val name: String, val createdAt: Long, val expiresAt: Long? = null, val scope: String = "read") {
     val canWrite: Boolean get() = scope == "write"
@@ -89,16 +92,19 @@ object ApiClient {
         response.headers["set-auth-token"]?.takeIf(String::isNotBlank)
             ?: throw ApiException(
                 response.statusCode,
-                "ログインには成功しましたが、認証トークンを取得できませんでした（set-auth-tokenヘッダーなし）",
+                tr("ログインには成功しましたが、認証トークンを取得できませんでした（set-auth-tokenヘッダーなし）"),
                 code = "MISSING_AUTH_TOKEN",
             )
     }
 
-    suspend fun currentUser(token: String? = null): RemoUser = withContext(Dispatchers.IO) {
+    suspend fun account(token: String? = null): Account = withContext(Dispatchers.IO) {
         val response = request("GET", "/api/v1/me", token = token ?: requireToken())
         requireSuccess(response)
         val user = JSONObject(response.body).getJSONObject("data")
-        RemoUser(user.getString("id"), user.getString("email"), user.getString("name"))
+        Account(
+            RemoUser(user.getString("id"), user.getString("email"), user.getString("name")),
+            user.optJSONObject("settings")?.let(DisplaySettings::of),
+        )
     }
 
     suspend fun signOut() {
@@ -371,12 +377,30 @@ object ApiClient {
         if (response.statusCode !in 200..299) {
             val code = runCatching { JSONObject(response.body).optJSONObject("error")?.optString("code") }.getOrNull()
             val message = when {
-                code == "invalid_password" -> "パスワードが正しくありません"
-                response.statusCode == 429 -> "試行回数が多すぎます。しばらくしてから再度お試しください"
-                else -> "アカウントを削除できませんでした [HTTP ${response.statusCode}]"
+                code == "invalid_password" -> tr("パスワードが正しくありません")
+                response.statusCode == 429 -> tr("試行回数が多すぎます。しばらくしてから再度お試しください")
+                else -> tr("アカウントを削除できませんでした [HTTP {0}]", response.statusCode)
             }
             throw ApiException(response.statusCode, message, code)
         }
+    }
+
+    /** The server mails a link to the new address; opening it completes the change. */
+    suspend fun changeEmail(newEmail: String, password: String) =
+        changeAccount("email", JSONObject().put("newEmail", newEmail).put("password", password))
+
+    /** Signs out every other device. */
+    suspend fun changePassword(currentPassword: String, newPassword: String) =
+        changeAccount("password", JSONObject().put("currentPassword", currentPassword).put("newPassword", newPassword))
+
+    private suspend fun changeAccount(path: String, body: JSONObject): Unit = withContext(Dispatchers.IO) {
+        requireSuccess(request("POST", "/api/v1/account/$path", body.toString(), requireToken()))
+    }
+
+    /** Only the settings that are not null are written. */
+    suspend fun saveSettings(settings: DisplaySettings): Unit = withContext(Dispatchers.IO) {
+        val body = JSONObject().putOpt("theme", settings.theme?.value).putOpt("language", settings.language?.value)
+        requireSuccess(request("PUT", "/api/v1/account/settings", body.toString(), requireToken()))
     }
 
     /** Tokens for the external API (MCP). The plain token is only returned when it is issued. */
@@ -400,7 +424,7 @@ object ApiClient {
 
     private fun requireToken(): String = when (val stored = SecureTokenStore.read()) {
         is TokenResult.Available -> stored.token
-        TokenResult.Missing -> throw ApiException(401, "ログインが必要です", "missing_token")
+        TokenResult.Missing -> throw ApiException(401, tr("ログインが必要です"), "missing_token")
         TokenResult.Unavailable -> throw TokenUnavailableException()
     }
 
@@ -448,6 +472,8 @@ object ApiClient {
             // A redirect would carry the bearer token to another URL.
             instanceFollowRedirects = false
             setRequestProperty("Accept", "application/json")
+            // The language of the mails the request may send.
+            setRequestProperty("Accept-Language", Preferences.language.value)
             if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
             if (body != null) {
                 doOutput = true
@@ -486,11 +512,11 @@ object ApiClient {
         val error = payload.optJSONObject("error")
         val message = error?.optString("message")?.takeIf(String::isNotBlank)
             ?: payload.optString("message").takeIf(String::isNotBlank)
-            ?: "通信に失敗しました"
+            ?: tr("通信に失敗しました")
         val code = error?.optString("code")?.takeIf(String::isNotBlank)
             ?: payload.optString("code").takeIf(String::isNotBlank)
         if (code == null) message else "$message ($code)"
-    }.getOrElse { "通信に失敗しました（APIレスポンスを解析できませんでした）" }
+    }.getOrElse { tr("通信に失敗しました（APIレスポンスを解析できませんでした）") }
 
     internal fun errorCode(body: String): String? = runCatching {
         val payload = JSONObject(body)

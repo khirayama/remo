@@ -34,10 +34,10 @@ fun buildMcpClientExamples(endpoint: String, token: String): List<McpClientExamp
         """.trimMargin()
     }
     return listOf(
-        McpClientExample("Claude Code", "ターミナル", "claude mcp add --transport http remo $endpoint --header \"$header\""),
+        McpClientExample("Claude Code", tr("ターミナル"), "claude mcp add --transport http remo $endpoint --header \"$header\""),
         McpClientExample("Codex", "~/.codex/config.toml", "[mcp_servers.remo]\nurl = \"$endpoint\"\nhttp_headers = { \"Authorization\" = \"Bearer $token\" }"),
         McpClientExample("Cursor", "~/.cursor/mcp.json", jsonConfig("mcpServers", null)),
         McpClientExample("VS Code", "MCP: Open User Configuration", jsonConfig("servers", "http")),
-        McpClientExample("Gemini CLI", "ターミナル", "gemini mcp add --scope user --transport http --header \"$header\" remo $endpoint"),
+        McpClientExample("Gemini CLI", tr("ターミナル"), "gemini mcp add --scope user --transport http --header \"$header\" remo $endpoint"),
     )
 }

@@ -68,7 +68,7 @@ data class LogEntry(
     val clockBasis: ClockBasis? = null,
 ) {
     val displayTitle: String
-        get() = if (source == EventSource.PHOTO) "写真" else "位置情報"
+        get() = if (source == EventSource.PHOTO) tr("写真") else tr("位置情報")
 }
 
 /**
@@ -727,7 +727,7 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
         entryOf(db, entry.id)?.takeIf { it.startedAt != entry.startedAt }?.let { markDay(db, it.startedAt) }
         markDay(db, entry.startedAt)
         db.insertWithOnConflict("entries", null, entryValues(entry, syncedEpoch), SQLiteDatabase.CONFLICT_REPLACE)
-            .also { check(it != -1L) { "記録を保存できませんでした" } }
+            .also { check(it != -1L) { tr("記録を保存できませんでした") } }
     }
 
     private fun writePlace(db: SQLiteDatabase, place: NamedPlace, syncedEpoch: Long) {
@@ -741,7 +741,7 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
                 }
             }.toString())
             put("merged_into", place.mergedInto)
-        }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) { "場所の名前を保存できませんでした" } }
+        }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) { tr("場所の名前を保存できませんでした") } }
     }
 
     private fun readPlaces(cursor: Cursor): List<NamedPlace> = buildList {
@@ -776,7 +776,7 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
             put("started_at", correction.startedAt); put("ended_at", correction.endedAt)
             put("created_at", correction.createdAt); put("source", correction.source.wireValue)
             put("deleted", if (correction.deleted) 1 else 0); put("synced_epoch", syncedEpoch)
-        }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) { "補正を保存できませんでした" } }
+        }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) { tr("補正を保存できませんでした") } }
     }
 
     private fun readCorrections(cursor: Cursor): List<TimelineCorrection> = buildList {
@@ -824,7 +824,7 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
             legacy.forEach { db.insertWithOnConflict("entries", null, entryValues(it, syncedEpoch = 0), SQLiteDatabase.CONFLICT_REPLACE) }
             deletes.forEach { id -> db.insertWithOnConflict("deleted", null, ContentValues().apply { put("id", id); put("synced", 0) }, SQLiteDatabase.CONFLICT_REPLACE) }
             val count = db.rawQuery("SELECT COUNT(*) FROM entries", null).use { it.moveToFirst(); it.getInt(0) }
-            check(count >= legacy.distinctBy(LogEntry::id).size) { "位置履歴の移行を検証できませんでした" }
+            check(count >= legacy.distinctBy(LogEntry::id).size) { tr("位置履歴の移行を検証できませんでした") }
             db.execSQL("INSERT OR IGNORE INTO metadata(name) VALUES ('legacy_imported')")
         }
     }
@@ -1007,7 +1007,7 @@ class LogStore internal constructor(context: Context, databaseName: String = "re
             val array = JSONArray(value)
             return buildList {
                 for (index in 0 until array.length()) {
-                    add(requireNotNull(decodeEntry(array.optJSONObject(index))) { "保存済み記録を読み込めませんでした ($index)" })
+                    add(requireNotNull(decodeEntry(array.optJSONObject(index))) { tr("保存済み記録を読み込めませんでした ({0})", index) })
                 }
             }
         }

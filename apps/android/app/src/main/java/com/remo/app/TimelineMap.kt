@@ -1,5 +1,16 @@
 package com.remo.app
 
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Button
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import kotlinx.coroutines.delay
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -135,6 +146,7 @@ internal fun TimelineMap(
     focusTarget: TimelineMapFocus?,
     modifier: Modifier = Modifier,
     onSelectPhotos: (List<LogEntry>) -> Unit,
+    onMapReady: (GoogleMap) -> Unit = {},
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -233,13 +245,24 @@ internal fun TimelineMap(
     val chevrons = remember { mutableMapOf<Int, BitmapDescriptor>() }
     val mapView = rememberMapView()
     val px = context.resources.displayMetrics.density
+    val replayButton = remember { FocusRequester() }
+    val focusLater = rememberKeyboardFocus()
+    fun closeReplay() {
+        replayPlaying = false
+        replaying = false
+        focusLater(replayButton)
+    }
+    BackHandler(enabled = replaying) { closeReplay() }
 
+    var mapFocused by remember { mutableStateOf(false) }
     Box(modifier) {
-        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize(), update = { view ->
+        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize().onFocusChanged { mapFocused = it.hasFocus }, update = { view ->
             view.getMapAsync { map ->
                 if (view.tag == DESTROYED_TAG) return@getMapAsync
                 if (readyMap !== map) {
                     readyMap = map
+                    onMapReady(map)
+                    map.setContentDescription(tr("位置情報と写真の地図"))
                     map.uiSettings.isZoomControlsEnabled = false
                     map.uiSettings.isMyLocationButtonEnabled = false
                     map.uiSettings.isMapToolbarEnabled = false
@@ -315,7 +338,7 @@ internal fun TimelineMap(
                             stayInfoMarkers[popupKey] = marker
                             if (renderedStays[popupKey] != (stay to label)) {
                                 marker.position = stay.coordinate
-                                marker.title = label?.primary ?: "滞在"
+                                marker.title = label?.primary ?: tr("滞在")
                                 marker.snippet = stayDetails
                             }
                         }
@@ -332,7 +355,7 @@ internal fun TimelineMap(
                             it.tag = cluster.id
                             if (renderedPhotos[cluster.id] != (cluster to thumbnail)) {
                                 it.position = LatLng(cluster.latitude, cluster.longitude)
-                                it.title = mediaSummary(cluster.photoCount, cluster.videoCount)
+                                it.title = spokenLabel(formatTime(log.startedAt), mediaSummary(cluster.photoCount, cluster.videoCount))
                                 it.setIcon(photoMarkerIcon(context, thumbnail, cluster.photoCount + cluster.videoCount, log.mediaType == MediaType.VIDEO))
                             }
                             it.alpha = if (dimmed) 0.4f else 1f
@@ -373,26 +396,29 @@ internal fun TimelineMap(
                 }
             }
         })
+        MapFocusRing(mapFocused, contentPadding)
+        // Ahead of the buttons on the right, so Tab goes left to right.
+        overlay()
         Row(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 12.dp, end = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (canLocate) {
-                MapControlButton(Icons.Outlined.MyLocation, "現在地を表示", enabled = readyMap != null) {
+                MapControlButton(Icons.Outlined.MyLocation, tr("現在地を表示"), enabled = readyMap != null) {
                     readyMap?.let { moveToCurrentLocation(context, it, animate = true) }
                 }
             }
-            MapControlButton(Icons.Outlined.PlayArrow, "この日をリプレイ", enabled = readyMap != null && replay != null && !replaying) {
+            MapControlButton(Icons.Outlined.PlayArrow, tr("この日をリプレイ"), enabled = readyMap != null && replay != null && !replaying, modifier = Modifier.focusRequester(replayButton)) {
                 replayProgress = 0f
-                replayPlaying = true
+                // With animations removed, nothing moves until asked to.
+                replayPlaying = !motionReduced(context)
                 replaying = true
-                readyMap?.let { fitMap(it, mapLocations, px, animate = true) }
+                readyMap?.let { fitMap(it, mapLocations, px, animate = !motionReduced(context)) }
             }
-            MapControlButton(Icons.Outlined.ZoomOutMap, "この日の記録全体を表示", enabled = readyMap != null && mapLocations.isNotEmpty()) {
-                readyMap?.let { fitMap(it, mapLocations, px, animate = true) }
+            MapControlButton(Icons.Outlined.ZoomOutMap, tr("この日の記録全体を表示"), enabled = readyMap != null && mapLocations.isNotEmpty()) {
+                readyMap?.let { fitMap(it, mapLocations, px, animate = !motionReduced(context)) }
             }
         }
-        overlay()
         if (replaying && replay != null) {
             Column(
                 Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = contentPadding.calculateBottomPadding() + 12.dp),
@@ -411,7 +437,7 @@ internal fun TimelineMap(
                     playing = replayPlaying,
                     onTogglePlaying = { replayPlaying = !replayPlaying },
                     onSeek = { replayPlaying = false; replayProgress = it },
-                    onClose = { replayPlaying = false; replaying = false },
+                    onClose = ::closeReplay,
                 )
             }
         }
@@ -419,6 +445,11 @@ internal fun TimelineMap(
     LaunchedEffect(replaying, replayPlaying) {
         if (!replaying || !replayPlaying) return@LaunchedEffect
         if (replayProgress >= 1f) replayProgress = 0f
+        // With animations removed the replay jumps from moment to moment.
+        while (motionReduced(context) && replayProgress < 1f) {
+            delay(1_000)
+            replayProgress = (replayProgress + 0.1f).coerceAtMost(1f)
+        }
         var last = withFrameNanos { it }
         while (replayProgress < 1f) {
             val now = withFrameNanos { it }
@@ -471,10 +502,10 @@ internal fun TimelineMap(
         padding.applyTo(map)
         if (focus.path.size > 1) {
             val bounds = LatLngBounds.Builder().apply { focus.path.forEach(::include) }.build()
-            runCatching { map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, (40 * px).toInt())) }
-                .onFailure { map.animateCamera(CameraUpdateFactory.newLatLngZoom(focus.center, 16f)) }
+            runCatching { map.show(context, CameraUpdateFactory.newLatLngBounds(bounds, (40 * px).toInt())) }
+                .onFailure { map.show(context, CameraUpdateFactory.newLatLngZoom(focus.center, 16f)) }
         } else {
-            map.animateCamera(CameraUpdateFactory.newLatLngZoom(focus.center, maxOf(map.cameraPosition.zoom, 16f)))
+            map.show(context, CameraUpdateFactory.newLatLngZoom(focus.center, maxOf(map.cameraPosition.zoom, 16f)))
         }
     }
 }
@@ -492,6 +523,8 @@ internal fun rememberMapView(): MapView {
     return remember {
         MapView(context).apply {
             onCreate(null)
+            // The map inside takes the focus; the frame would be a second Tab stop.
+            isFocusable = false
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> view.parent?.requestDisallowInterceptTouchEvent(true)
@@ -534,8 +567,9 @@ internal fun LocationPicker(value: LatLng?, modifier: Modifier = Modifier, onCha
     var shown by remember { mutableStateOf<LatLng?>(null) }
     val mapView = rememberMapView()
     DisposableEffect(mapView, lifecycleOwner) { bindMapLifecycle(mapView, lifecycleOwner.lifecycle) }
+    var mapFocused by remember { mutableStateOf(false) }
     Box(modifier.fillMaxWidth().height(240.dp).clip(MaterialTheme.shapes.large)) {
-        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize(), update = { view ->
+        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize().onFocusChanged { mapFocused = it.hasFocus }, update = { view ->
             view.getMapAsync { map ->
                 if (view.tag == DESTROYED_TAG) return@getMapAsync
                 val opening = readyMap !== map
@@ -546,27 +580,35 @@ internal fun LocationPicker(value: LatLng?, modifier: Modifier = Modifier, onCha
                     map.uiSettings.isMapToolbarEnabled = false
                     runCatching { map.setMapStyle(MapStyleOptions.loadRawResourceStyle(context, R.raw.map_style)) }
                     map.setOnMapClickListener { coordinate -> onChangeState(coordinate) }
+                    map.setContentDescription(tr("写真の位置を選ぶ地図"))
                     // A photo without a position would open on the whole world.
                     if (value == null) moveToCurrentLocation(context, map)
                 }
                 map.clear()
                 value?.let { coordinate ->
-                    map.addMarker(MarkerOptions().position(coordinate).title("写真"))
+                    map.addMarker(MarkerOptions().position(coordinate).title(tr("写真")))
                     // Choosing a point keeps the zoom it was chosen at.
                     if (opening) map.moveCamera(CameraUpdateFactory.newLatLngZoom(coordinate, 16f))
-                    else if (coordinate != shown) map.animateCamera(CameraUpdateFactory.newLatLng(coordinate))
+                    else if (coordinate != shown) map.show(context, CameraUpdateFactory.newLatLng(coordinate))
                 }
                 shown = value
             }
         })
         Text(
-            "地図をタップして位置を選択",
+            tr("地図をタップして位置を選択"),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
                 .background(AppColors.surface.copy(alpha = 0.94f), CircleShape)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelMedium,
             color = AppColors.ink,
         )
+        MapFocusRing(mapFocused, PaddingValues(0.dp))
+        // The way to choose a point without tapping the map.
+        Button(
+            onClick = { readyMap?.let { onChange(it.cameraPosition.target) } },
+            enabled = readyMap != null,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+        ) { Text(tr("地図の中央に設定")) }
     }
 }
 
@@ -597,8 +639,7 @@ internal fun enableMyLocation(map: GoogleMap, context: Context) {
 @SuppressLint("MissingPermission")
 internal fun moveToCurrentLocation(context: Context, map: GoogleMap, animate: Boolean = false) {
     fun move(target: LatLng, zoom: Float) {
-        val update = CameraUpdateFactory.newLatLngZoom(target, zoom)
-        if (animate) map.animateCamera(update) else map.moveCamera(update)
+        map.show(context, CameraUpdateFactory.newLatLngZoom(target, zoom), animate)
     }
     if (!hasLocationPermission(context)) return move(DEFAULT_CENTER, 11f)
     LocationServices.getFusedLocationProviderClient(context).lastLocation
@@ -727,15 +768,28 @@ private fun ReplayBar(
     onSeek: (Float) -> Unit,
     onClose: () -> Unit,
 ) {
+    val playButton = remember { FocusRequester() }
+    val focusLater = rememberKeyboardFocus()
+    // The button that opened the bar is disabled now.
+    LaunchedEffect(Unit) { focusLater(playButton) }
+    val position = tr("リプレイの位置")
+    val moment = formatTime(time)
     Surface(modifier.fillMaxWidth(), shape = CircleShape, color = AppColors.surface, shadowElevation = 3.dp) {
         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onTogglePlaying) {
-                Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (playing) "一時停止" else "再生", tint = AppColors.ink, modifier = Modifier.size(24.dp))
+            IconButton(onClick = onTogglePlaying, modifier = Modifier.focusRequester(playButton)) {
+                Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (playing) tr("一時停止") else tr("再生"), tint = AppColors.ink, modifier = Modifier.size(24.dp))
             }
             Text(formatTime(time), style = MaterialTheme.typography.labelLarge, color = AppColors.ink)
-            Slider(value = progress, onValueChange = onSeek, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+            Slider(
+                value = progress,
+                onValueChange = onSeek,
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp).semantics {
+                    contentDescription = position
+                    stateDescription = moment
+                },
+            )
             IconButton(onClick = onClose) {
-                Icon(Icons.Outlined.Close, "リプレイを閉じる", tint = AppColors.ink, modifier = Modifier.size(24.dp))
+                Icon(Icons.Outlined.Close, tr("リプレイを閉じる"), tint = AppColors.ink, modifier = Modifier.size(24.dp))
             }
         }
     }
@@ -762,11 +816,12 @@ private fun <T : Any> ReplayPop(value: T?, key: (T) -> String, content: @Composa
 /** The photo the replay just passed, with when it was taken. Tapping opens it. */
 @Composable
 private fun ReplayPhotoPop(cluster: PhotoCluster, image: Bitmap?, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = AppColors.surface, shadowElevation = 4.dp) {
+    Surface(onClick = onClick, modifier = Modifier.semantics { role = Role.Button }, shape = RoundedCornerShape(16.dp), color = AppColors.surface, shadowElevation = 4.dp) {
         Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val shape = RoundedCornerShape(12.dp)
             if (image != null) {
-                Image(image.asImageBitmap(), mediaSummary(cluster.photoCount, cluster.videoCount), Modifier.size(148.dp).clip(shape), contentScale = ContentScale.Crop)
+                // The caption below names it.
+                Image(image.asImageBitmap(), null, Modifier.size(148.dp).clip(shape), contentScale = ContentScale.Crop)
             } else {
                 Box(Modifier.size(148.dp).clip(shape).background(AppColors.surfaceMuted), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PhotoCamera, null, tint = AppColors.inkTertiary, modifier = Modifier.size(32.dp))
@@ -788,7 +843,7 @@ private fun ReplaySleepPop(moment: SleepMoment) {
     Surface(shape = CircleShape, color = AppColors.surface, shadowElevation = 3.dp) {
         Row(Modifier.padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(if (moment.wake) Icons.Outlined.WbSunny else Icons.Outlined.Bedtime, null, tint = AppColors.indigo, modifier = Modifier.size(20.dp))
-            Text(if (moment.wake) "起床" else "就寝", style = MaterialTheme.typography.titleSmall, color = AppColors.ink)
+            Text(if (moment.wake) tr("起床") else tr("就寝"), style = MaterialTheme.typography.titleSmall, color = AppColors.ink)
             Text(formatTime(moment.time), style = MaterialTheme.typography.titleSmall, color = AppColors.inkSecondary)
         }
     }
@@ -801,7 +856,7 @@ private fun ReplayStayPop(stay: StayCluster, label: StayPlaceLabel?) {
         Row(Modifier.padding(start = 12.dp, end = 18.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Outlined.Place, null, tint = AppColors.green, modifier = Modifier.size(20.dp))
             Column {
-                Text(label?.primary ?: "滞在", style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = textLines())
+                Text(label?.primary ?: tr("滞在"), style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = textLines())
                 Text(
                     "${formatTime(stay.startedAt)} – ${formatTime(stay.endedAt)} · ${elapsedStayLabel(stay.durationMs)}",
                     style = MaterialTheme.typography.bodySmall,

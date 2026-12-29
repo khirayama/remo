@@ -1,5 +1,11 @@
 package com.remo.app
 
+import androidx.compose.material3.ripple
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -98,7 +104,7 @@ internal class SavedCamera {
 internal fun ModeToggle(mode: HomeMode, onChange: (HomeMode) -> Unit) {
     Surface(shape = CircleShape, color = AppColors.surface, shadowElevation = 3.dp) {
         Row(Modifier.padding(3.dp).selectableGroup()) {
-            listOf(HomeMode.DAY to "日ごと", HomeMode.ALL to "すべて").forEach { (value, label) ->
+            listOf(HomeMode.DAY to tr("日ごと"), HomeMode.ALL to tr("すべて")).forEach { (value, label) ->
                 val selected = mode == value
                 Text(
                     label,
@@ -106,7 +112,7 @@ internal fun ModeToggle(mode: HomeMode, onChange: (HomeMode) -> Unit) {
                     color = if (selected) AppColors.onGreenContainer else AppColors.inkSecondary,
                     modifier = Modifier.clip(CircleShape)
                         .background(if (selected) AppColors.greenContainer else AppColors.surface)
-                        .selectable(selected, role = Role.RadioButton) { onChange(value) }
+                        .selectable(selected, interactionSource = null, indication = ripple(focusRingShape = CircleShape), role = Role.RadioButton) { onChange(value) }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
@@ -155,6 +161,7 @@ internal fun AllPlacesMap(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     onSelectPlace: (AllTimeStayPlace) -> Unit,
+    onMapReady: (GoogleMap) -> Unit = {},
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -183,12 +190,15 @@ internal fun AllPlacesMap(
     val coordinates = remember(places) { places.orEmpty().map(AllTimeStayPlace::coordinate) }
     val mapView = rememberMapView()
 
+    var mapFocused by remember { mutableStateOf(false) }
     Box(modifier) {
-        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize(), update = { view ->
+        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize().onFocusChanged { mapFocused = it.hasFocus }, update = { view ->
             view.getMapAsync { map ->
                 if (view.tag == DESTROYED_TAG) return@getMapAsync
                 if (readyMap !== map) {
                     readyMap = map
+                    onMapReady(map)
+                    map.setContentDescription(tr("これまでに滞在した場所の地図"))
                     map.uiSettings.isZoomControlsEnabled = false
                     map.uiSettings.isMyLocationButtonEnabled = false
                     map.uiSettings.isMapToolbarEnabled = false
@@ -211,8 +221,11 @@ internal fun AllPlacesMap(
                     val icon = icons.getOrPut(iconKey) {
                         BitmapDescriptorFactory.fromBitmap(placeMarkerBitmap((radius * 2).toInt() / 2f * px, (opacity * 20).toInt() / 20f, selected, px))
                     }
+                    val name = NamedPlaces.at(place.coordinate)?.name ?: formatCoordinates(place.coordinate.latitude, place.coordinate.longitude)
                     map.addMarker(
                         MarkerOptions().position(place.coordinate).icon(icon).anchor(0.5f, 0.5f)
+                            // Read by TalkBack; a tap opens the history, so no info window shows it.
+                            .title(spokenLabel(name, tr("{0}回", place.visits.size)))
                             // Smaller circles on top so a frequent place never hides a rare one nearby.
                             .zIndex(if (selected) 100f else -radius),
                     )?.tag = place.id
@@ -228,20 +241,21 @@ internal fun AllPlacesMap(
                 }
             }
         })
+        MapFocusRing(mapFocused, contentPadding)
+        overlay()
         Row(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 12.dp, end = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (canLocate) {
-                MapControlButton(Icons.Outlined.MyLocation, "現在地を表示", enabled = readyMap != null) {
+                MapControlButton(Icons.Outlined.MyLocation, tr("現在地を表示"), enabled = readyMap != null) {
                     readyMap?.let { moveToCurrentLocation(context, it, animate = true) }
                 }
             }
-            MapControlButton(Icons.Outlined.ZoomOutMap, "すべての滞在場所を表示", enabled = readyMap != null && coordinates.isNotEmpty()) {
-                readyMap?.let { fitMap(it, coordinates, px, animate = true) }
+            MapControlButton(Icons.Outlined.ZoomOutMap, tr("すべての滞在場所を表示"), enabled = readyMap != null && coordinates.isNotEmpty()) {
+                readyMap?.let { fitMap(it, coordinates, px, animate = !motionReduced(context)) }
             }
         }
-        overlay()
     }
     DisposableEffect(mapView, lifecycleOwner) { bindMapLifecycle(mapView, lifecycleOwner.lifecycle) }
     LaunchedEffect(readyMap, padding) { readyMap?.let(padding::applyTo) }
@@ -249,7 +263,7 @@ internal fun AllPlacesMap(
         val map = readyMap ?: return@LaunchedEffect
         if (selectedPlaceId == null || selectedPlaceId == initialSelection) return@LaunchedEffect
         val place = placesById[selectedPlaceId] ?: return@LaunchedEffect
-        map.animateCamera(CameraUpdateFactory.newLatLngZoom(place.coordinate, maxOf(map.cameraPosition.zoom, 15f)))
+        map.show(context, CameraUpdateFactory.newLatLngZoom(place.coordinate, maxOf(map.cameraPosition.zoom, 15f)))
     }
 }
 
@@ -269,7 +283,10 @@ internal fun AllPlacesSheetContent(
     onSelectPlace: (AllTimeStayPlace, StayPlaceLabel?) -> Unit,
     /** Height in px of the header and summary rows, which the collapsed sheet must show whole. */
     onPeekRowsHeight: (Int) -> Unit,
+    /** Keyboard focus moved into something below the collapsed sheet. */
+    onRevealFocus: () -> Unit = {},
 ) {
+    val reveal = Modifier.onFocusChanged { if (it.hasFocus) onRevealFocus() }
     var labels by remember { mutableStateOf<Map<String, StayPlaceLabel>>(emptyMap()) }
     var headerHeight by remember { mutableIntStateOf(0) }
     var summaryHeight by remember { mutableIntStateOf(0) }
@@ -277,14 +294,19 @@ internal fun AllPlacesSheetContent(
     val dayCount = remember(stays) { stays.orEmpty().map { dayKey(it.startedAt) }.toSet().size }
     LazyColumn(modifier.fillMaxWidth(), state = listState, contentPadding = PaddingValues(bottom = bottomPadding)) {
         item(key = "header") {
-            Row(Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }.heightIn(min = 56.dp).padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("滞在した場所", style = MaterialTheme.typography.titleLarge, color = AppColors.ink, modifier = Modifier.weight(1f))
-                PeriodSelector(period, onPeriodChange)
+            // Wraps under the title rather than squeezing it at large font sizes.
+            FlowRow(
+                Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }.heightIn(min = 56.dp).padding(start = 20.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(tr("滞在した場所"), style = MaterialTheme.typography.titleLarge, color = AppColors.ink, modifier = Modifier.align(Alignment.CenterVertically).asHeading())
+                Box(Modifier.align(Alignment.CenterVertically)) { PeriodSelector(period, onPeriodChange) }
             }
         }
         item(key = "summary") {
             FlowRow(
-                Modifier.fillMaxWidth().onSizeChanged { summaryHeight = it.height }.heightIn(min = 46.dp).padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
+                Modifier.fillMaxWidth().onSizeChanged { summaryHeight = it.height }.heightIn(min = 46.dp).semantics(mergeDescendants = true) {}.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
@@ -293,21 +315,21 @@ internal fun AllPlacesSheetContent(
                     places == null || stays == null -> {
                         // A failed read leaves nothing to wait for; the records are still there.
                         if (failed) {
-                            Text("過去の記録を集計できませんでした", style = MaterialTheme.typography.bodyMedium, color = AppColors.danger)
+                            Text(tr("過去の記録を集計できませんでした"), style = MaterialTheme.typography.bodyMedium, color = AppColors.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         } else {
                             CircularProgressIndicator(Modifier.size(18.dp), color = AppColors.green, strokeWidth = 2.dp)
                             Text(
-                                "過去の記録を集計しています…" + (progress?.takeIf { it.total > 0 }?.let { " ${it.done}/${it.total}日" } ?: ""),
+                                tr("過去の記録を集計しています…") + (progress?.takeIf { it.total > 0 }?.let { tr(" {0}/{1}日", it.done, it.total) } ?: ""),
                                 style = MaterialTheme.typography.bodyMedium.tabular,
                                 color = AppColors.inkSecondary,
                             )
                         }
                     }
-                    places.isEmpty() -> Text("この期間の滞在はありません", style = MaterialTheme.typography.bodyMedium, color = AppColors.inkTertiary)
+                    places.isEmpty() -> Text(tr("この期間の滞在はありません"), style = MaterialTheme.typography.bodyMedium, color = AppColors.inkTertiary)
                     else -> {
-                        SummaryChip(Icons.Outlined.Place, AppColors.green, "${places.size}か所")
-                        SummaryChip(Icons.Outlined.CalendarMonth, AppColors.teal, "${dayCount}日")
-                        SummaryChip(Icons.Outlined.History, AppColors.amber, "滞在 ${stays.size}回")
+                        SummaryChip(Icons.Outlined.Place, AppColors.green, tr("{0}か所", places.size))
+                        SummaryChip(Icons.Outlined.CalendarMonth, AppColors.teal, tr("{0}日", dayCount))
+                        SummaryChip(Icons.Outlined.History, AppColors.amber, tr("滞在 {0}回", stays.size))
                     }
                 }
             }
@@ -316,17 +338,19 @@ internal fun AllPlacesSheetContent(
             item(key = "label") {
                 // The note goes below the heading where both do not fit.
                 FlowRow(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
-                    SectionLabel("訪問回数の多い順")
-                    Text("名前付きの場所は基準点ごとにまとめています", style = MaterialTheme.typography.labelMedium, color = AppColors.inkTertiary)
+                    SectionLabel(tr("訪問回数の多い順"))
+                    Text(tr("名前付きの場所は基準点ごとにまとめています"), style = MaterialTheme.typography.labelMedium, color = AppColors.inkTertiary)
                 }
             }
             items(places, key = { it.id }) { place ->
-                AllTimePlaceRow(
-                    place = place,
-                    resolvedLabel = labels[place.id],
-                    selected = place.id == selectedPlaceId,
-                    onLabel = { labels = labels + (place.id to it) },
-                ) { onSelectPlace(place, labels[place.id]) }
+                Box(reveal) {
+                    AllTimePlaceRow(
+                        place = place,
+                        resolvedLabel = labels[place.id],
+                        selected = place.id == selectedPlaceId,
+                        onLabel = { labels = labels + (place.id to it) },
+                    ) { onSelectPlace(place, labels[place.id]) }
+                }
             }
         }
     }
@@ -340,11 +364,11 @@ private fun PeriodSelector(period: PlacePeriod, onChange: (PlacePeriod) -> Unit)
             Box(
                 Modifier.fillMaxHeight().clip(CircleShape)
                     .background(if (selected) AppColors.greenContainer else AppColors.surfaceMuted)
-                    .selectable(selected, role = Role.RadioButton) { onChange(value) }
+                    .selectable(selected, interactionSource = null, indication = ripple(focusRingShape = CircleShape), role = Role.RadioButton) { onChange(value) }
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(value.label, style = MaterialTheme.typography.labelMedium, color = if (selected) AppColors.onGreenContainer else AppColors.inkSecondary, maxLines = 1)
+                Text(tr(value.label), style = MaterialTheme.typography.labelMedium, color = if (selected) AppColors.onGreenContainer else AppColors.inkSecondary, maxLines = 1)
             }
         }
     }
@@ -361,7 +385,8 @@ private fun AllTimePlaceRow(place: AllTimeStayPlace, resolvedLabel: StayPlaceLab
     Row(
         Modifier.fillMaxWidth()
             .background(if (selected) AppColors.greenContainer else AppColors.surface)
-            .clickable(onClickLabel = "訪問履歴を表示", onClick = onClick)
+            .clickable(onClickLabel = tr("訪問履歴を表示"), role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
             .padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -371,9 +396,10 @@ private fun AllTimePlaceRow(place: AllTimeStayPlace, resolvedLabel: StayPlaceLab
             Text(label?.primary ?: formatCoordinates(place.coordinate.latitude, place.coordinate.longitude), style = MaterialTheme.typography.titleSmall, color = AppColors.ink, maxLines = textLines(), overflow = TextOverflow.Ellipsis)
             label?.address?.takeIf { it != label.primary }?.let { RowSubtitle(it) }
             Text(
-                "${place.visits.size}回 · ${place.dayCount}日 · 合計${activityDurationLabel(place.totalDurationMs)} · 最終 ${formatDate(dayKey(place.lastVisitedAt))}",
+                tr("{0}回 · {1}日 · 合計{2} · 最終 {3}", place.visits.size, place.dayCount, activityDurationLabel(place.totalDurationMs), formatDate(dayKey(place.lastVisitedAt))),
                 style = MaterialTheme.typography.labelMedium.tabular,
-                color = AppColors.inkTertiary,
+                // The tertiary ink is too faint on the selected row's fill.
+                color = if (selected) AppColors.inkSecondary else AppColors.inkTertiary,
                 maxLines = textLines(2),
                 modifier = Modifier.padding(top = 4.dp),
             )

@@ -1,5 +1,12 @@
 package com.remo.app
 
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -142,8 +149,8 @@ internal fun VideoOverlay(entry: LogEntry, digest: String?, libraryPhoto: Librar
                 source != null -> IconButton(
                     onClick = { requested = true },
                     modifier = Modifier.align(Alignment.Center).size(72.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
-                ) { Icon(Icons.Outlined.PlayArrow, "再生", tint = Color.White, modifier = Modifier.size(44.dp)) }
-                looked && failed.isNotEmpty() -> Text("再生できませんでした", style = MaterialTheme.typography.bodyMedium, color = Color.White, modifier = Modifier.align(Alignment.Center))
+                ) { Icon(Icons.Outlined.PlayArrow, tr("再生"), tint = Color.White, modifier = Modifier.size(44.dp)) }
+                looked && failed.isNotEmpty() -> Text(tr("再生できませんでした"), style = MaterialTheme.typography.bodyMedium, color = Color.White, modifier = Modifier.align(Alignment.Center).semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
     }
@@ -153,11 +160,15 @@ private fun playbackTime(milliseconds: Int): String = "%d:%02d".format(Locale.US
 
 @Composable
 private fun PlayerControls(playing: Boolean, onToggle: () -> Unit, modifier: Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val toggle = remember { FocusRequester() }
+    val focusLater = rememberKeyboardFocus()
+    // The play button these replace is gone.
+    LaunchedEffect(Unit) { focusLater(toggle) }
     Row(
         modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 80.dp).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onToggle) { Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (playing) "一時停止" else "再生", tint = Color.White) }
+        IconButton(onClick = onToggle, modifier = Modifier.focusRequester(toggle)) { Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (playing) tr("一時停止") else tr("再生"), tint = Color.White) }
         content()
     }
 }
@@ -184,6 +195,9 @@ private fun VideoPlayer(uri: Uri, onError: () -> Unit) {
         AndroidView(
             factory = { context ->
                 val video = VideoView(context).apply {
+                    // The controls drawn over it take the keyboard.
+                    isFocusable = false
+                    isFocusableInTouchMode = false
                     setOnPreparedListener {
                         duration = it.duration.coerceAtLeast(0)
                         // Prepared again after returning from the background.
@@ -214,11 +228,16 @@ private fun VideoPlayer(uri: Uri, onError: () -> Unit) {
             }
         }, Modifier.align(Alignment.BottomCenter)) {
             Text(playbackTime(position), style = MaterialTheme.typography.labelMedium.tabular, color = Color.White)
+            val seek = tr("再生位置")
+            val at = playbackTime(position)
             Slider(
                 value = position.toFloat(),
                 onValueChange = { position = it.toInt(); view?.seekTo(it.toInt()) },
                 valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
-                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp).semantics {
+                    contentDescription = seek
+                    stateDescription = at
+                },
             )
             Text(playbackTime(duration), style = MaterialTheme.typography.labelMedium.tabular, color = Color.White)
         }
@@ -238,9 +257,9 @@ private fun FramePlayer(images: List<Bitmap>) {
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Image(images[index].asImageBitmap(), "動画のコマ", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        Image(images[index].asImageBitmap(), tr("動画のコマ"), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         PlayerControls(playing, { playing = !playing }, Modifier.align(Alignment.BottomCenter)) {
-            Text("コマ ${index + 1} / ${images.size}", style = MaterialTheme.typography.labelMedium.tabular, color = Color.White)
+            Text(tr("コマ {0} / {1}", index + 1, images.size), style = MaterialTheme.typography.labelMedium.tabular, color = Color.White)
         }
     }
 }

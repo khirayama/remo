@@ -2,7 +2,9 @@ package com.remo.app
 
 import android.app.Activity
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalRippleThemeConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -12,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -28,7 +31,7 @@ import androidx.core.view.WindowCompat
  * photos each own one hue so the map and the timeline read the same way.
  */
 object AppColors {
-    /** Follows the system appearance; set by [RemoTheme]. */
+    /** Follows the chosen theme; set by [RemoTheme]. */
     internal var dark by mutableStateOf(false)
 
     private fun pick(light: Long, night: Long) = Color(if (dark) night else light)
@@ -143,7 +146,8 @@ private fun remoColorScheme(dark: Boolean) = (if (dark) darkColorScheme() else l
     onError = if (dark) Color(0xFF601410) else Color.White,
     errorContainer = AppColors.dangerContainer,
     onErrorContainer = if (dark) Color(0xFFFBEAE8) else Color(0xFF410E0B),
-    outline = AppColors.outlineStrong,
+    // Borders of text fields, switches and segmented buttons, which need 3:1.
+    outline = AppColors.inkTertiary,
     outlineVariant = AppColors.outline,
     scrim = Color.Black,
     surfaceBright = AppColors.surface,
@@ -157,10 +161,17 @@ private fun remoColorScheme(dark: Boolean) = (if (dark) darkColorScheme() else l
 
 @Composable
 fun RemoTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    // Set before the first frame reads a color, and again when the system setting changes.
+    val dark = when (Preferences.theme) {
+        AppTheme.SYSTEM -> isSystemInDarkTheme()
+        AppTheme.LIGHT -> false
+        AppTheme.DARK -> true
+    }
+    // Set before the first frame reads a color, and again when the setting changes.
     if (AppColors.dark != dark) AppColors.dark = dark
-    MaterialTheme(colorScheme = remoColorScheme(dark), typography = RemoTypography, shapes = RemoShapes, content = content)
+    // Material's focus tint is too faint to find, so every ripple, ours and the components', draws a ring.
+    CompositionLocalProvider(LocalRippleThemeConfiguration provides RippleDefaults.InsetFocusRingThemeConfiguration) {
+        MaterialTheme(colorScheme = remoColorScheme(dark), typography = RemoTypography, shapes = RemoShapes, content = content)
+    }
 }
 
 /** Switches status bar icons while this composable is shown, e.g. over a dark hero or a photo. */

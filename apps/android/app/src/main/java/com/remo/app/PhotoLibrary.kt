@@ -49,7 +49,7 @@ object PhotoLibrary {
 
     /** Stored durably before the records are removed: a process killed in between must not bring them back. */
     suspend fun setDeletionCutoff(context: Context, deletedAt: Long) = withContext(Dispatchers.IO) {
-        check(context.getSharedPreferences(CUTOFF_PREFS, Context.MODE_PRIVATE).edit().putLong(CUTOFF_KEY, deletedAt).commit()) { "削除した日時を保存できませんでした" }
+        check(context.getSharedPreferences(CUTOFF_PREFS, Context.MODE_PRIVATE).edit().putLong(CUTOFF_KEY, deletedAt).commit()) { tr("削除した日時を保存できませんでした") }
     }
 
     private data class ExifResult(val coordinate: Pair<Double, Double>?, val reliable: Boolean)
@@ -345,7 +345,7 @@ object PhotoLibrary {
     }
 
     private fun calculateSample(width: Int, height: Int, target: Int): Int {
-        if (width <= 0 || height <= 0) throw FileNotFoundException("画像サイズを取得できませんでした")
+        if (width <= 0 || height <= 0) throw FileNotFoundException(tr("画像サイズを取得できませんでした"))
         var sample = 1
         while (width / sample > target * 2 || height / sample > target * 2) sample *= 2
         return sample

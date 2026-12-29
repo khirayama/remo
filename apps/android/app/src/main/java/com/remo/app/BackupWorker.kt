@@ -19,7 +19,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** The stored session is no longer accepted: the user has to sign in again. */
-class SessionExpiredException : Exception("セッションの有効期限が切れました")
+class SessionExpiredException : Exception(tr("セッションの有効期限が切れました"))
 
 /** A restore of a long history needs ~1,700 pages; this only stops a server that never advances. */
 private const val MAX_PULL_PAGES = 10_000
@@ -59,6 +59,7 @@ internal fun sleepSessionsToSend(sessions: List<SleepSession>, sent: Map<Long, L
 
 /** A single gate shared by foreground refreshes and durable background backup. */
 object BackupCoordinator {
+    // Kept as the Japanese text and translated where they are shown.
     const val STATUS_LOCAL = "端末に保存済み"
     const val STATUS_WAITING = "バックアップ待ち"
     const val STATUS_DONE = "バックアップ済み"
@@ -237,7 +238,7 @@ object BackupCoordinator {
                 if (!withinStorageLimit { refused = ApiClient.pushEvents(batch, token) }) { full = true; break }
                 val rejected = refused
                     .filter { it.kind == "event" }
-                    .mapNotNull { item -> (item.id ?: batch.getOrNull(item.index)?.id)?.let { it to (item.message ?: "送信できませんでした") } }
+                    .mapNotNull { item -> (item.id ?: batch.getOrNull(item.index)?.id)?.let { it to (item.message ?: tr("送信できませんでした")) } }
                     .toMap()
                 store.markSynced(batch, rejected)
             }
@@ -287,13 +288,10 @@ object BackupCoordinator {
             val storageFull = full || photos == PhotoBackup.Outcome.STORAGE_LIMIT
             // What did not fit is not backed up, so the time shown to the user stays.
             if (!storageFull) preferences(context).edit { putLong("sync_last_success_${accountKey(token)}", System.currentTimeMillis()) }
-            // A record the server refused is not in the backup, so everything
-            // else being uploaded must not be reported as a complete backup.
-            val rejectedCount = store.rejectedCount()
             status = when {
                 storageFull -> STATUS_STORAGE_LIMIT
                 photos == PhotoBackup.Outcome.PENDING -> STATUS_PHOTOS_WAITING
-                rejectedCount > 0 -> "$STATUS_DONE（${rejectedCount}件は送信できません）"
+                // The settings add the records the server refused.
                 else -> STATUS_DONE
             }
             ClipBackupWorker.enqueue(context)

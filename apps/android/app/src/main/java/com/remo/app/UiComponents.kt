@@ -28,6 +28,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
@@ -53,25 +57,40 @@ internal fun IconBadge(icon: ImageVector, tint: Color, container: Color, modifie
 
 /** 48dp floating control drawn on top of the map. */
 @Composable
-internal fun MapControlButton(icon: ImageVector, description: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Surface(Modifier.size(48.dp).alpha(if (enabled) 1f else 0.6f), shape = CircleShape, color = AppColors.surface, shadowElevation = 3.dp) {
+internal fun MapControlButton(icon: ImageVector, description: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(modifier.size(48.dp).alpha(if (enabled) 1f else 0.6f), shape = CircleShape, color = AppColors.surface, shadowElevation = 3.dp) {
         IconButton(onClick = onClick, enabled = enabled) {
             Icon(icon, description, tint = AppColors.ink, modifier = Modifier.size(24.dp))
         }
     }
 }
 
-/** 36×4 grab bar with 10/6dp breathing room (Material's default adds 22dp above and below). */
+/**
+ * 36×4 grab bar with 10/6dp breathing room (Material's default adds 22dp above and below).
+ * The sheet around it makes it a button; [state] says whether the sheet is open.
+ */
 @Composable
-internal fun SheetHandle() {
-    Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(width = 36.dp, height = 4.dp).background(AppColors.outlineStrong, CircleShape))
+internal fun SheetHandle(state: String? = null) {
+    Box(
+        Modifier.fillMaxWidth().semantics {
+            contentDescription = tr("シートのハンドル")
+            if (state != null) stateDescription = state
+        }.padding(top = 10.dp, bottom = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(width = 36.dp, height = 4.dp).background(AppColors.inkTertiary, CircleShape))
     }
+}
+
+/** The title of a dialog, which TalkBack reaches as a heading. */
+@Composable
+internal fun DialogTitle(text: String, textAlign: TextAlign? = null) {
+    Text(text, textAlign = textAlign, style = MaterialTheme.typography.dialogTitle, modifier = Modifier.asHeading())
 }
 
 @Composable
 internal fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.labelLarge, color = AppColors.inkSecondary, modifier = modifier)
+    Text(text, style = MaterialTheme.typography.labelLarge, color = AppColors.inkSecondary, modifier = modifier.asHeading())
 }
 
 /** Material 3 date picker bound to the app's `yyyy-MM-dd` day keys. Future days cannot be chosen. */
@@ -89,15 +108,15 @@ internal fun RemoDatePickerDialog(value: String, onDismiss: () -> Unit, onConfir
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            TextButton(enabled = state.selectedDateMillis != null, onClick = { state.selectedDateMillis?.let { onConfirm(utcDayKey(it)) } }) { Text("決定") }
+            TextButton(enabled = state.selectedDateMillis != null, onClick = { state.selectedDateMillis?.let { onConfirm(utcDayKey(it)) } }) { Text(tr("決定")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("キャンセル")) } },
         colors = DatePickerDefaults.colors(containerColor = AppColors.surface),
     ) {
         DatePicker(
             state = state,
             showModeToggle = false,
-            title = { Text("日付を選択", style = MaterialTheme.typography.labelLarge, color = AppColors.inkSecondary, modifier = Modifier.padding(start = 24.dp, top = 16.dp)) },
+            title = { Text(tr("日付を選択"), style = MaterialTheme.typography.labelLarge, color = AppColors.inkSecondary, modifier = Modifier.padding(start = 24.dp, top = 16.dp).asHeading()) },
             colors = DatePickerDefaults.colors(containerColor = AppColors.surface),
         )
     }
@@ -126,55 +145,61 @@ internal fun weekIndex(day: String): Int = maxOf(0, Math.floorDiv(utcMillis(day)
 /** The seven days of a week numbered by [weekIndex]. */
 internal fun weekDays(index: Int): List<String> = List(7) { utcDayKey(utcMillis(FIRST_SUNDAY) + (index * 7L + it) * DAY_MS) }
 
-/** "9月1日（火）" */
-internal fun formatDayTitle(value: String): String = SimpleDateFormat("M月d日（E）", Locale.JAPAN).format(parseDate(value).time)
+// The Japanese patterns are the keys of the English ones, like any other text.
+private val displayLocale: Locale get() = if (Preferences.language == AppLanguage.EN) Locale.US else Locale.JAPAN
 
-/** "2026年9月1日（火）" */
-internal fun formatDate(value: String): String = SimpleDateFormat("yyyy年M月d日（E）", Locale.JAPAN).format(parseDate(value).time)
+/** "火" or "Tue" */
+internal fun formatWeekday(value: String): String = SimpleDateFormat("E", displayLocale).format(parseDate(value).time)
+
+/** "9月1日（火）" or "Tue, Sep 1" */
+internal fun formatDayTitle(value: String): String = SimpleDateFormat(tr("M月d日（E）"), displayLocale).format(parseDate(value).time)
+
+/** "2026年9月1日（火）" or "Tue, Sep 1, 2026" */
+internal fun formatDate(value: String): String = SimpleDateFormat(tr("yyyy年M月d日（E）"), displayLocale).format(parseDate(value).time)
 
 /** "2026年 · 今日" — the year plus a relative hint for recent days. */
 internal fun formatDaySubtitle(value: String): String {
     val today = dayKey(System.currentTimeMillis())
     val relative = when (value) {
-        today -> "今日"
-        shiftDay(today, -1) -> "昨日"
+        today -> tr("今日")
+        shiftDay(today, -1) -> tr("昨日")
         else -> null
     }
-    return listOfNotNull("${parseDate(value).get(Calendar.YEAR)}年", relative).joinToString(" · ")
+    return listOfNotNull(tr("{0}年", parseDate(value).get(Calendar.YEAR)), relative).joinToString(" · ")
 }
 
 internal fun formatTime(value: Long): String = SimpleDateFormat("HH:mm", Locale.JAPAN).format(Date(value))
-internal fun formatDateTime(value: Long): String = SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.JAPAN).format(Date(value))
-internal fun formatDayTime(value: Long): String = SimpleDateFormat("M月d日（E） HH:mm", Locale.JAPAN).format(Date(value))
-internal fun formatBackupTime(timestamp: Long): String = SimpleDateFormat("M月d日 HH:mm", Locale.JAPAN).format(Date(timestamp))
+internal fun formatDateTime(value: Long): String = SimpleDateFormat(tr("yyyy年M月d日 HH:mm"), displayLocale).format(Date(value))
+internal fun formatDayTime(value: Long): String = SimpleDateFormat(tr("M月d日（E） HH:mm"), displayLocale).format(Date(value))
+internal fun formatBackupTime(timestamp: Long): String = SimpleDateFormat(tr("M月d日 HH:mm"), displayLocale).format(Date(timestamp))
 
 internal fun elapsedStayLabel(durationMs: Long): String {
     val minutes = maxOf(1L, (durationMs + 30_000L) / 60_000L)
     val hours = minutes / 60
     val remainder = minutes % 60
-    return if (hours > 0) "${hours}時間${if (remainder > 0) "${remainder}分" else ""}" else "${minutes}分"
+    return if (hours == 0L) tr("{0}分", minutes) else if (remainder > 0) tr("{0}時間{1}分", hours, remainder) else tr("{0}時間", hours)
 }
 
 internal fun activityDurationLabel(durationMs: Long): String {
-    if (durationMs < 60_000L) return "1分未満"
+    if (durationMs < 60_000L) return tr("1分未満")
     val minutes = durationMs / 60_000L
     val hours = minutes / 60
     val remainder = minutes % 60
-    return if (hours > 0) "${hours}時間${if (remainder > 0) "${remainder}分" else ""}" else "${minutes}分"
+    return if (hours == 0L) tr("{0}分", minutes) else if (remainder > 0) tr("{0}時間{1}分", hours, remainder) else tr("{0}時間", hours)
 }
 
 internal fun formatDistance(distanceMeters: Double?): String = when {
-    distanceMeters == null || !distanceMeters.isFinite() -> "距離不明"
+    distanceMeters == null || !distanceMeters.isFinite() -> tr("距離不明")
     distanceMeters < 1_000 -> "${distanceMeters.toInt()} m"
     else -> "${"%.1f".format(Locale.US, distanceMeters / 1_000)} km"
 }
 
-internal fun mediaCountLabel(entry: LogEntry): String = if (entry.mediaType == MediaType.VIDEO) "動画 ${entry.photoCount}本" else "写真 ${entry.photoCount}枚"
+internal fun mediaCountLabel(entry: LogEntry): String = if (entry.mediaType == MediaType.VIDEO) tr("動画 {0}本", entry.photoCount) else tr("写真 {0}枚", entry.photoCount)
 
 internal fun mediaSummary(photoCount: Int, videoCount: Int): String = listOfNotNull(
-    photoCount.takeIf { it > 0 }?.let { "写真 ${it}枚" },
-    videoCount.takeIf { it > 0 }?.let { "動画 ${it}本" },
-).joinToString(" · ").ifEmpty { "メディアなし" }
+    photoCount.takeIf { it > 0 }?.let { tr("写真 {0}枚", it) },
+    videoCount.takeIf { it > 0 }?.let { tr("動画 {0}本", it) },
+).joinToString(" · ").ifEmpty { tr("メディアなし") }
 
 internal fun mediaSummary(entries: List<LogEntry>): String = mediaSummary(
     entries.filter { it.mediaType != MediaType.VIDEO }.sumOf { it.photoCount },
@@ -183,6 +208,6 @@ internal fun mediaSummary(entries: List<LogEntry>): String = mediaSummary(
 
 internal fun formatCoordinates(entry: LogEntry): String = formatCoordinates(entry.latitude, entry.longitude)
 internal fun formatCoordinates(latitude: Double?, longitude: Double?): String =
-    if (hasUsableCoordinates(latitude, longitude)) "%.5f, %.5f".format(Locale.US, latitude, longitude) else "位置情報なし"
+    if (hasUsableCoordinates(latitude, longitude)) "%.5f, %.5f".format(Locale.US, latitude, longitude) else tr("位置情報なし")
 
 internal fun nearestLibraryPhoto(entry: LogEntry, photos: List<LibraryPhoto>): LibraryPhoto? = LibraryPhotoLookup.forPhotos(photos).nearest(entry)

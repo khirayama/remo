@@ -1,5 +1,12 @@
 package com.remo.app
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -67,7 +74,14 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
     var showPassword by remember { mutableStateOf(false) }
     BackHandler(onBack = onCancel)
     StatusBarIcons(darkIcons = false)
-    Box(Modifier.fillMaxSize().background(AppColors.night)) {
+    val closeButton = remember { FocusRequester() }
+    val passwordField = remember { FocusRequester() }
+    val focusLater = rememberKeyboardFocus()
+    LaunchedEffect(Unit) { focusLater(closeButton) }
+    // The submit button is disabled while sending, which drops its focus.
+    LaunchedEffect(state.error) { if (state.error != null) focusLater(passwordField) }
+    val pane = tr("ログイン・新規登録")
+    Box(Modifier.fillMaxSize().background(AppColors.night).semantics { paneTitle = pane }) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -78,8 +92,8 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
                 .padding(horizontal = 20.dp),
         ) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onCancel, modifier = Modifier.offset(x = (-12).dp)) {
-                    Icon(Icons.Outlined.Close, "閉じる", tint = AppColors.onNight)
+                IconButton(onClick = onCancel, modifier = Modifier.offset(x = (-12).dp).focusRequester(closeButton)) {
+                    Icon(Icons.Outlined.Close, tr("閉じる"), tint = AppColors.onNight)
                 }
             }
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -89,13 +103,13 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
                 Text("remo", style = MaterialTheme.typography.headlineSmall, color = AppColors.onNight)
             }
             Text(
-                "毎日を、静かに。\n自分のために。",
+                tr("毎日を、静かに。\n自分のために。"),
                 style = MaterialTheme.typography.displaySmall,
                 color = AppColors.onNight,
-                modifier = Modifier.padding(top = 24.dp),
+                modifier = Modifier.padding(top = 24.dp).asHeading(),
             )
             Text(
-                "位置と写真を1日の地図にまとめて、あとから眺められます。ログインすると記録がバックアップされ、Webや他の端末でも見られます。",
+                tr("位置と写真を1日の地図にまとめて、あとから眺められます。ログインすると記録がバックアップされ、Webや他の端末でも見られます。"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = AppColors.onNightMuted,
                 modifier = Modifier.padding(top = 12.dp),
@@ -103,7 +117,7 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
             Surface(Modifier.fillMaxWidth().padding(top = 24.dp), shape = MaterialTheme.shapes.extraLarge, color = AppColors.surface) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        listOf(false to "ログイン", true to "新規登録").forEachIndexed { index, (signUp, label) ->
+                        listOf(false to tr("ログイン"), true to tr("新規登録")).forEachIndexed { index, (signUp, label) ->
                             SegmentedButton(
                                 selected = state.signUp == signUp,
                                 onClick = { if (state.signUp != signUp) viewModel.toggleMode() },
@@ -114,9 +128,9 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
                         }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(if (state.signUp) "はじめましょう" else "おかえりなさい", style = MaterialTheme.typography.headlineSmall, color = AppColors.ink)
+                        Text(if (state.signUp) tr("はじめましょう") else tr("おかえりなさい"), style = MaterialTheme.typography.headlineSmall, color = AppColors.ink, modifier = Modifier.asHeading())
                         Text(
-                            if (state.signUp) "メールアドレスとパスワードで登録します。" else "登録したメールアドレスでログインします。",
+                            if (state.signUp) tr("メールアドレスとパスワードで登録します。") else tr("登録したメールアドレスでログインします。"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = AppColors.inkSecondary,
                         )
@@ -124,7 +138,7 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
                     OutlinedTextField(
                         value = state.email,
                         onValueChange = viewModel::setEmail,
-                        label = { Text("メールアドレス") },
+                        label = { Text(tr("メールアドレス")) },
                         leadingIcon = { Icon(Icons.Outlined.Email, null) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
@@ -137,25 +151,25 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
                     OutlinedTextField(
                         value = state.password,
                         onValueChange = viewModel::setPassword,
-                        label = { Text("パスワード") },
+                        label = { Text(tr("パスワード")) },
                         leadingIcon = { Icon(Icons.Outlined.Lock, null) },
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (showPassword) "パスワードを隠す" else "パスワードを表示")
+                                Icon(if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (showPassword) tr("パスワードを隠す") else tr("パスワードを表示"))
                             }
                         },
-                        supportingText = if (state.signUp) ({ Text("8文字以上") }) else null,
+                        supportingText = if (state.signUp) ({ Text(tr("8文字以上")) }) else null,
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { viewModel.submit() }),
                         shape = MaterialTheme.shapes.medium,
                         colors = authFieldColors(),
-                        modifier = Modifier.fillMaxWidth().semantics { contentType = if (state.signUp) ContentType.NewPassword else ContentType.Password },
+                        modifier = Modifier.fillMaxWidth().focusRequester(passwordField).semantics { contentType = if (state.signUp) ContentType.NewPassword else ContentType.Password },
                     )
                     state.error?.let {
                         Row(
-                            Modifier.fillMaxWidth().background(AppColors.dangerContainer, MaterialTheme.shapes.medium).padding(12.dp),
+                            Modifier.fillMaxWidth().background(AppColors.dangerContainer, MaterialTheme.shapes.medium).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.padding(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(Icons.Outlined.ErrorOutline, null, tint = AppColors.danger, modifier = Modifier.size(20.dp))
@@ -163,13 +177,14 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
                         }
                     }
                     Button(onClick = viewModel::submit, enabled = !state.isSubmitting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        if (state.isSubmitting) CircularProgressIndicator(color = AppColors.surface, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                        else Text(if (state.signUp) "アカウントを作成" else "ログイン")
+                        val sending = tr("送信中…")
+                        if (state.isSubmitting) CircularProgressIndicator(color = AppColors.surface, strokeWidth = 2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = sending })
+                        else Text(if (state.signUp) tr("アカウントを作成") else tr("ログイン"))
                     }
                 }
             }
             TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 16.dp)) {
-                Text("ログインせずに使う", color = AppColors.onNightMuted)
+                Text(tr("ログインせずに使う"), color = AppColors.onNightMuted)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -179,7 +194,7 @@ internal fun AuthScreen(state: AuthUiState, viewModel: AuthViewModel, onCancel: 
 @Composable
 private fun authFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = AppColors.green,
-    unfocusedBorderColor = AppColors.outlineStrong,
+    unfocusedBorderColor = AppColors.inkTertiary,
     focusedContainerColor = AppColors.surface,
     unfocusedContainerColor = AppColors.surface,
     focusedLabelColor = AppColors.green,

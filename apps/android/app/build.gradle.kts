@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.oss.licenses)
 }
 
 val apiBaseUrl = providers.gradleProperty("apiBaseUrl")
@@ -60,6 +61,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
     }
+
+    // The translations and the licenses every platform reads.
+    sourceSets["main"].assets.srcDirs("../../../shared/locales", "../../../shared/licenses")
 
     signingConfigs {
         if (releaseStoreFile != null) {

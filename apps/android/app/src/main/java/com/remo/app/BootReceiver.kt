@@ -51,7 +51,7 @@ internal fun remindToOpen(context: Context) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "記録の再開", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, tr("記録の再開"), NotificationManager.IMPORTANCE_DEFAULT))
     }
     val openApp = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     manager.notify(
@@ -59,8 +59,8 @@ internal fun remindToOpen(context: Context) {
         NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(ContextCompat.getColor(context, R.color.brand_green))
-            .setContentTitle("位置情報の記録が停止しています")
-            .setContentText("Remoを開くと記録を再開します")
+            .setContentTitle(tr("位置情報の記録が停止しています"))
+            .setContentText(tr("Remoを開くと記録を再開します"))
             .setAutoCancel(true)
             .setContentIntent(openApp)
             .build(),

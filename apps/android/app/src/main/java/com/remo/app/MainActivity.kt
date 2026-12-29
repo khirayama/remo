@@ -1,6 +1,7 @@
 package com.remo.app
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -14,9 +15,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,6 +29,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -74,6 +81,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -81,10 +95,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap
 import com.google.android.gms.maps.model.LatLng
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -101,15 +118,54 @@ import java.util.Locale
 import java.util.TimeZone
 
 class MainActivity : ComponentActivity() {
+    /** Set while the home screen is in front; false when the shortcut has nothing to do there. */
+    internal var onShortcut: ((Shortcut) -> Boolean)? = null
+
+    // Ahead of the views: Compose would take Ctrl+arrow as a focus move. Dialogs
+    // and sheets are windows of their own, so shortcuts do not reach behind them.
+    // Lint takes the override of a public Activity method for a call into androidx.core.
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Compose spends Escape on moving focus out of a group, so it would not reach back.
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && onBackPressedDispatcher.hasEnabledCallbacks()) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) onBackPressedDispatcher.onBackPressed()
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val shortcut = shortcutFor(event.keyCode, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed, event.isMetaPressed)
+            if (shortcut != null && onShortcut?.invoke(shortcut) == true) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        data.add(keyboardShortcutGroup())
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        Preferences.start(newBase)
+        super.attachBaseContext(newBase)
+        applyOverrideConfiguration(Preferences.configuration())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val transparent = android.graphics.Color.TRANSPARENT
-        // Bar icons follow the system appearance, like the rest of the app.
+        // Bar icons follow the chosen theme, like the rest of the app.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(transparent, transparent),
             navigationBarStyle = SystemBarStyle.auto(transparent, transparent),
         )
         super.onCreate(savedInstanceState)
-        setContent { RemoTheme { RemoRoot() } }
+        val drawnTheme = Preferences.theme
+        val drawnLanguage = Preferences.language
+        setContent {
+            // The map styles and the date picker read them from the resources.
+            LaunchedEffect(Preferences.theme, Preferences.language) {
+                if (Preferences.theme != drawnTheme || Preferences.language != drawnLanguage) recreate()
+            }
+            RemoTheme { RemoRoot() }
+        }
     }
 }
 
@@ -120,6 +176,11 @@ private fun RemoRoot(viewModel: AuthViewModel = viewModel()) {
     LaunchedEffect(state.signedIn) {
         if (state.signedIn) showAuth = false
     }
+    // The address and the settings can change on another device or in a mail.
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshAccount()
+        onPauseOrDispose { }
+    }
     Surface(Modifier.fillMaxSize(), color = AppColors.background) {
         if (!state.initialized) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -128,13 +189,34 @@ private fun RemoRoot(viewModel: AuthViewModel = viewModel()) {
             return@Surface
         }
         // Auth sits on top so closing it returns to the same screen and day.
-        TrackerHome(state.user, viewModel::signOut, viewModel::deleteAccount, viewModel::sessionExpired) { showAuth = true }
-        if (showAuth && !state.signedIn) AuthScreen(state, viewModel) { showAuth = false }
+        TrackerHome(
+            state.user, viewModel::signOut, viewModel::deleteAccount, viewModel::sessionExpired,
+            onChangeEmail = viewModel::changeEmail,
+            onChangePassword = viewModel::changePassword,
+            onDisplaySettings = viewModel::chooseDisplaySettings,
+        ) { showAuth = true }
+        // A window of its own: the screen behind is out of reach for TalkBack and
+        // Tab, and keyboard focus returns to what opened it.
+        if (showAuth && !state.signedIn) {
+            Dialog(onDismissRequest = { showAuth = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+                AuthScreen(state, viewModel) { showAuth = false }
+            }
+        }
     }
 }
 
 @Composable
-internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount: suspend (String) -> String?, onSessionExpired: () -> Unit = {}, tasks: TimelineTasks = viewModel(), onOpenAuth: () -> Unit) {
+internal fun TrackerHome(
+    user: RemoUser?,
+    onSignOut: () -> Unit,
+    onDeleteAccount: suspend (String) -> String?,
+    onSessionExpired: () -> Unit = {},
+    onChangeEmail: suspend (String, String) -> String? = { _, _ -> null },
+    onChangePassword: suspend (String, String) -> String? = { _, _ -> null },
+    onDisplaySettings: (DisplaySettings) -> Unit = {},
+    tasks: TimelineTasks = viewModel(),
+    onOpenAuth: () -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -142,6 +224,8 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     val snackbar = remember { SnackbarHostState() }
     // These survive a rotation or size change with the rest of the screen.
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    // Keyboard focus goes back to the button that opened the settings.
+    var returningFromSettings by remember { mutableStateOf(false) }
     var selectedDate by rememberSaveable { mutableStateOf(dayKey(System.currentTimeMillis())) }
     var selectedLog by remember { mutableStateOf<LogEntry?>(null) }
     var selectedPhotos by remember { mutableStateOf<List<LogEntry>?>(null) }
@@ -173,7 +257,8 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     val sleepAvailable = remember { SleepData.isAvailable(context) }
     var sleepAccess by remember { mutableStateOf(false) }
     var sleepRevision by remember { mutableIntStateOf(0) }
-    var syncStatus by remember { mutableStateOf(if (user == null) "端末に保存済み" else "バックアップ待ち") }
+    // The Japanese text, translated where the settings show it.
+    var syncStatus by remember { mutableStateOf(if (user == null) BackupCoordinator.STATUS_LOCAL else BackupCoordinator.STATUS_WAITING) }
     var lastBackupAt by remember { mutableStateOf<Long?>(null) }
     // Read again after a sync, which is when the server can refuse a record.
     val rejectedCount by produceState(0, store.revision, syncStatus) { value = ignoringDatabaseError(value) { store.rejectedCount() } }
@@ -185,6 +270,8 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     var confirmDelete by remember { mutableStateOf(false) }
     var showAccountDeletion by remember { mutableStateOf(false) }
     var showApiTokens by remember { mutableStateOf(false) }
+    var showEmailChange by remember { mutableStateOf(false) }
+    var showPasswordChange by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var exportStartDate by remember { mutableStateOf(selectedDate) }
     var exportEndDate by remember { mutableStateOf(selectedDate) }
@@ -215,14 +302,14 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         if (hasLocationPermission(context)) {
             AutomaticCaptureService.setEnabled(context, true)
             autoCapture = true
-            status = "位置情報の記録を開始しました"
+            status = tr("位置情報の記録を開始しました")
         } else {
             // Persist the "off" state: otherwise the switch reads 記録中 after
             // the next resume while nothing is recording, and the first tap
             // would stop capture instead of starting it.
             AutomaticCaptureService.setEnabled(context, false)
             autoCapture = false
-            status = "位置情報の記録には許可が必要です"
+            status = tr("位置情報の記録には許可が必要です")
         }
     }
     // Asked from the settings row, which widens what was granted before.
@@ -235,12 +322,12 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         } else if (before == LocationAccess.NONE) {
             AutomaticCaptureService.setEnabled(context, true)
             autoCapture = true
-            status = "位置情報の記録を開始しました"
+            status = tr("位置情報の記録を開始しました")
         }
     }
     val sleepPermission = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
         sleepAccess = SleepData.permission in granted
-        if (!sleepAccess) status = "睡眠の表示にはヘルスコネクトでの許可が必要です"
+        if (!sleepAccess) status = tr("睡眠の表示にはヘルスコネクトでの許可が必要です")
     }
 
     fun requestLocation() {
@@ -248,11 +335,11 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         if (autoCapture && hasLocationPermission(context)) {
             AutomaticCaptureService.setEnabled(context, false)
             autoCapture = false
-            status = "位置情報の記録を停止しました"
+            status = tr("位置情報の記録を停止しました")
         } else if (permissions.isEmpty()) {
             AutomaticCaptureService.setEnabled(context, true)
             autoCapture = true
-            status = "位置情報の記録を開始しました"
+            status = tr("位置情報の記録を開始しました")
         } else {
             locationPermission.launch(permissions)
         }
@@ -319,7 +406,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             // The session ended (expired, or signed out everywhere): say so
             // instead of looking offline, and offer to sign in again.
             syncStatus = "再ログインが必要です"
-            status = "ログインの有効期限が切れました。設定からもう一度ログインしてください"
+            status = tr("ログインの有効期限が切れました。設定からもう一度ログインしてください")
             onSessionExpired()
         } catch (_: Exception) {
             syncStatus = "オフライン · 端末に保存済み"
@@ -366,7 +453,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            status = "写真を読み込めませんでした。次に開いたときに再試行します"
+            status = tr("写真を読み込めませんでした。次に開いたときに再試行します")
         } finally {
             photoIndexing = false
         }
@@ -411,7 +498,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
 
     LaunchedEffect(user?.id) {
-        syncStatus = if (user == null) "端末に保存済み" else "バックアップ待ち"
+        syncStatus = if (user == null) BackupCoordinator.STATUS_LOCAL else BackupCoordinator.STATUS_WAITING
         lastBackupAt = BackupCoordinator.lastSuccessAt(context)
         store.reload()
         // The periodic backup only has work while signed in.
@@ -456,7 +543,8 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
         snackbar.showSnackbar(message)
         status = null
     }
-    BackHandler(enabled = showSettings) { showSettings = false }
+    // Declared before the content's own handlers, which therefore come first.
+    BackHandler(enabled = showSettings) { returningFromSettings = true; showSettings = false }
 
     // Keep derived lists stable across unrelated sheet/dialog recompositions.
     // This prevents the embedded map from treating every recomposition as a
@@ -494,7 +582,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                     // say so once and keep the screen it had.
                     if (!readFailed) {
                         readFailed = true
-                        status = "記録を読み込めませんでした。端末の空き容量を確認してください"
+                        status = tr("記録を読み込めませんでした。端末の空き容量を確認してください")
                     }
                 }
             }
@@ -640,6 +728,27 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
 
     var videoClips by remember(user?.id) { mutableStateOf(VideoClipSetting.isEnabled(context, user?.id)) }
+    val mapHandle = remember { arrayOfNulls<GoogleMap>(1) }
+    val activity = LocalActivity.current as? MainActivity
+    DisposableEffect(activity, showSettings) {
+        if (!showSettings) activity?.onShortcut = onShortcut@{ shortcut ->
+            when (shortcut) {
+                Shortcut.DAY_MODE -> homeMode = HomeMode.DAY
+                Shortcut.ALL_MODE -> homeMode = HomeMode.ALL
+                Shortcut.SETTINGS -> showSettings = true
+                Shortcut.ZOOM_IN -> mapHandle[0]?.show(context, CameraUpdateFactory.zoomIn()) ?: return@onShortcut false
+                Shortcut.ZOOM_OUT -> mapHandle[0]?.show(context, CameraUpdateFactory.zoomOut()) ?: return@onShortcut false
+                else -> {
+                    // The all-places map has no day to move.
+                    if (homeMode != HomeMode.DAY) return@onShortcut false
+                    selectedDate = shortcutDay(shortcut, selectedDate, dayKey(System.currentTimeMillis())) ?: return@onShortcut false
+                    mapFocusTarget = null
+                }
+            }
+            true
+        }
+        onDispose { activity?.onShortcut = null }
+    }
     Box(Modifier.fillMaxSize()) {
         if (showSettings) {
             SettingsScreen(
@@ -657,7 +766,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                     videoClips = videoClips,
                 ),
                 SettingsActions(
-                    onBack = { showSettings = false },
+                    onBack = { returningFromSettings = true; showSettings = false },
                     onCapture = ::requestLocation,
                     onLocationAccess = ::requestLocationAccess,
                     onPhotos = ::requestPhotos,
@@ -669,6 +778,9 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                     onOpenAuth = onOpenAuth,
                     onSignOut = onSignOut,
                     onDeleteAccount = { showAccountDeletion = true },
+                    onChangeEmail = { showEmailChange = true },
+                    onChangePassword = { showPasswordChange = true },
+                    onDisplaySettings = onDisplaySettings,
                     onApiTokens = { showApiTokens = true },
                     onVideoClips = { videoClips = it; VideoClipSetting.setEnabled(context, it) },
                 ),
@@ -710,10 +822,13 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                 onExcludeOutliers = ::excludeOutliers,
                 onUndoCorrection = ::undoCorrection,
                 onOpenSettings = { showSettings = true },
+                focusSettings = returningFromSettings,
+                onSettingsFocused = { returningFromSettings = false },
+                onMapReady = { mapHandle[0] = it },
             )
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp)) { data ->
-            Snackbar(data, shape = MaterialTheme.shapes.medium, containerColor = AppColors.ink, contentColor = AppColors.onNight)
+            Snackbar(data, shape = MaterialTheme.shapes.medium, containerColor = AppColors.ink, contentColor = MaterialTheme.colorScheme.inverseOnSurface)
         }
     }
 
@@ -760,7 +875,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             selectedLog = null
             launchStoreWrite {
                 store.delete(entry)
-                status = "記録を削除しました"
+                status = tr("記録を削除しました")
                 // The tombstone stops this scan from recreating the record;
                 // forgetting the archive stops a later scan from resurrecting it.
                 if (entry.source == EventSource.PHOTO) withContext(Dispatchers.IO) { PhotoIndexStore.get(context).deleteArchived(entry.id) }
@@ -774,11 +889,13 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
             onSessionExpired = {
                 showApiTokens = false
                 syncStatus = "再ログインが必要です"
-                status = "ログインの有効期限が切れました。設定からもう一度ログインしてください"
+                status = tr("ログインの有効期限が切れました。設定からもう一度ログインしてください")
                 onSessionExpired()
             },
         )
     }
+    if (showEmailChange && user != null) EmailChangeDialog(user.email, { showEmailChange = false }, onChangeEmail)
+    if (showPasswordChange && user != null) PasswordChangeDialog({ showPasswordChange = false }, onChangePassword)
     if (showAccountDeletion) {
         AccountDeletionDialog(
             onDismiss = { showAccountDeletion = false },
@@ -788,7 +905,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
                         showAccountDeletion = false
                         lastBackupAt = null
                         syncStatus = "端末に保存済み"
-                        status = "アカウントとクラウドのバックアップを削除しました"
+                        status = tr("アカウントとクラウドのバックアップを削除しました")
                     }
                 }
             },
@@ -797,12 +914,13 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     if (showingStorageError) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showingStorageError = false },
-            title = { Text("記録を保存できません", style = MaterialTheme.typography.dialogTitle) },
+            title = { DialogTitle(tr("記録を保存できません")) },
             text = {
                 Text(
-                    "端末の記録用データベースを開けませんでした。空き容量を確認してから、Remoを開き直してください。記録は保存されません。",
+                    tr("端末の記録用データベースを開けませんでした。空き容量を確認してから、Remoを開き直してください。記録は保存されません。"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppColors.inkSecondary,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = { androidx.compose.material3.TextButton(onClick = { showingStorageError = false }) { Text("OK") } },
@@ -810,14 +928,14 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
     if (confirmDelete) {
         ConfirmDeleteDialog(
-            title = "すべての記録を削除しますか？",
-            message = if (user != null && !ownershipConflict) "この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。削除前に撮った写真は、再び取り込まれません。この操作は元に戻せません。"
-                else "この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。削除前に撮った写真は、再び取り込まれません。この操作は元に戻せません。",
+            title = tr("すべての記録を削除しますか？"),
+            message = if (user != null && !ownershipConflict) tr("この端末とクラウドのバックアップから、位置と写真の記録をすべて削除し、位置情報の記録を停止します。他の端末に保存されている記録は、その端末に残ります。削除前に撮った写真は、再び取り込まれません。この操作は元に戻せません。")
+                else tr("この端末から、位置と写真の記録をすべて削除し、位置情報の記録を停止します。削除前に撮った写真は、再び取り込まれません。この操作は元に戻せません。"),
             onDismiss = { confirmDelete = false },
             onConfirm = {
                 tasks.deleteAll(onSessionExpired)
             },
-            confirmLabel = "すべて削除",
+            confirmLabel = tr("すべて削除"),
         )
     }
     if (ownershipConflict && user != null) {
@@ -866,7 +984,7 @@ internal fun TrackerHome(user: RemoUser?, onSignOut: () -> Unit, onDeleteAccount
     }
 }
 
-private const val SAVE_FAILED_MESSAGE = "記録を保存できませんでした。端末の空き容量を確認してください"
+private val SAVE_FAILED_MESSAGE: String get() = tr("記録を保存できませんでした。端末の空き容量を確認してください")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -903,10 +1021,21 @@ private fun TimelineHome(
     onExcludeOutliers: (List<OutlierCandidate>) -> Unit,
     onUndoCorrection: (TimelineCorrection) -> Unit,
     onOpenSettings: () -> Unit,
+    focusSettings: Boolean,
+    onSettingsFocused: () -> Unit,
+    onMapReady: (GoogleMap) -> Unit,
 ) {
     val density = LocalDensity.current
     val scaffoldState = rememberBottomSheetScaffoldState()
     val sheetState = scaffoldState.bottomSheetState
+    val settingsButton = remember { FocusRequester() }
+    val focusLater = rememberKeyboardFocus()
+    LaunchedEffect(Unit) {
+        if (focusSettings) {
+            focusLater(settingsButton)
+            onSettingsFocused()
+        }
+    }
     val listState = rememberLazyListState()
     val placesListState = rememberLazyListState()
     val sheetScope = rememberCoroutineScope()
@@ -928,13 +1057,17 @@ private fun TimelineHome(
         // Cap the open sheet so the focused stay or route stays visible above it.
         val sheetMaxHeight = maxHeight * 0.62f
         val expanded = sheetState.targetValue == SheetValue.Expanded
+        // Escape and back close the sheet first.
+        BackHandler(enabled = expanded) { sheetScope.launch { sheetState.partialExpand() } }
+        // Keyboard focus that moves below the fold opens the sheet, so it is never off screen.
+        val revealFocus: () -> Unit = { if (sheetState.targetValue != SheetValue.Expanded) sheetScope.launch { sheetState.expand() } }
         BottomSheetScaffold(
             scaffoldState = scaffoldState,
             sheetPeekHeight = peekHeight,
             sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             sheetContainerColor = AppColors.surface,
             sheetShadowElevation = 8.dp,
-            sheetDragHandle = { SheetHandle() },
+            sheetDragHandle = { SheetHandle(if (expanded) tr("展開中") else tr("折りたたみ中")) },
             containerColor = AppColors.background,
             sheetContent = {
                 val sheetModifier = Modifier.heightIn(max = sheetMaxHeight).onSizeChanged { sheetContentHeight = with(density) { it.height.toDp() } }
@@ -956,6 +1089,7 @@ private fun TimelineHome(
                             onSelectPlace(place, label)
                         },
                         onPeekRowsHeight = { peekRowsHeight = it },
+                        onRevealFocus = revealFocus,
                     )
                 } else {
                     TimelineSheetContent(
@@ -983,6 +1117,7 @@ private fun TimelineHome(
                         onExcludeOutliers = onExcludeOutliers,
                         onUndoCorrection = onUndoCorrection,
                         onPeekRowsHeight = { peekRowsHeight = it },
+                        onRevealFocus = revealFocus,
                     )
                 }
             },
@@ -990,11 +1125,12 @@ private fun TimelineHome(
             val mapPadding = PaddingValues(top = statusTop + MapTopInset, bottom = if (expanded) sheetContentHeight + 20.dp else peekHeight)
             val controls: @Composable BoxScope.() -> Unit = {
                 Column(
-                    Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 12.dp, top = 12.dp),
+                    // The end inset keeps a long recording status clear of the buttons on the right.
+                    Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 12.dp, top = 12.dp, end = 124.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MapControlButton(Icons.Outlined.Settings, "設定", onClick = onOpenSettings)
+                        MapControlButton(Icons.Outlined.Settings, tr("設定"), modifier = Modifier.focusRequester(settingsButton), onClick = onOpenSettings)
                         RecordingPill(autoCapture, online, onOpenSettings)
                     }
                     ModeToggle(mode, onModeChange)
@@ -1008,6 +1144,7 @@ private fun TimelineHome(
                     contentPadding = mapPadding,
                     modifier = Modifier.fillMaxSize(),
                     onSelectPlace = { onSelectPlace(it, null) },
+                    onMapReady = onMapReady,
                     overlay = controls,
                 )
             } else {
@@ -1021,6 +1158,7 @@ private fun TimelineHome(
                     focusTarget = focus,
                     modifier = Modifier.fillMaxSize(),
                     onSelectPhotos = onSelectPhotos,
+                    onMapReady = onMapReady,
                     overlay = controls,
                 )
             }
@@ -1036,7 +1174,7 @@ private val MapTopInset = 112.dp
 
 @Composable
 private fun RecordingPill(recording: Boolean, online: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = AppColors.surface, shadowElevation = 3.dp) {
+    Surface(onClick = onClick, modifier = Modifier.semantics { role = Role.Button }, shape = CircleShape, color = AppColors.surface, shadowElevation = 3.dp) {
         Row(Modifier.padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.size(8.dp).background(if (recording) AppColors.mint else AppColors.outlineStrong, CircleShape))
             Text(CaptureStatusText.pill(recording, online), style = MaterialTheme.typography.labelLarge, color = AppColors.ink)
@@ -1186,27 +1324,27 @@ private fun OwnershipDialog(email: String, onMerge: () -> Unit, onReplace: () ->
     var confirmReplace by remember { mutableStateOf(false) }
     if (confirmReplace) {
         ConfirmDeleteDialog(
-            title = "この端末の記録を削除しますか？",
-            message = "別のアカウントで使っていた記録をこの端末から削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。削除前に撮った写真は、再び取り込まれません。",
+            title = tr("この端末の記録を削除しますか？"),
+            message = tr("別のアカウントで使っていた記録をこの端末から削除し、ログインしたアカウントの記録を表示します。元のアカウントのバックアップは残ります。削除前に撮った写真は、再び取り込まれません。"),
             onDismiss = { confirmReplace = false },
             onConfirm = onReplace,
-            confirmLabel = "削除して切り替える",
+            confirmLabel = tr("削除して切り替える"),
         )
         return
     }
     androidx.compose.material3.AlertDialog(
         // Escape, back or a tap outside must not sign the user out.
         onDismissRequest = {},
-        title = { Text("別のアカウントの記録があります", style = MaterialTheme.typography.dialogTitle) },
+        title = { DialogTitle(tr("別のアカウントの記録があります")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("この端末には、別のアカウントでバックアップしていた記録が残っています。${email.ifBlank { "別のアカウント" }} にログインしました。", style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
-                Text("「このアカウントに保存」を選ぶと、残っている記録をこのアカウントにもバックアップします。自分の記録でない場合は選ばないでください。", style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
-                androidx.compose.material3.TextButton(onClick = { confirmReplace = true }) { Text("記録を削除して切り替える", color = AppColors.danger) }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("この端末には、別のアカウントでバックアップしていた記録が残っています。{0} にログインしました。", email.ifBlank { tr("別のアカウント") }), style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
+                Text(tr("「このアカウントに保存」を選ぶと、残っている記録をこのアカウントにもバックアップします。自分の記録でない場合は選ばないでください。"), style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
+                androidx.compose.material3.TextButton(onClick = { confirmReplace = true }) { Text(tr("記録を削除して切り替える"), color = AppColors.danger) }
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onMerge) { Text("このアカウントに保存") } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onSignOut) { Text("ログアウト") } },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onMerge) { Text(tr("このアカウントに保存")) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onSignOut) { Text(tr("ログアウト")) } },
     )
 }
 
@@ -1215,15 +1353,15 @@ private fun OwnershipDialog(email: String, onMerge: () -> Unit, onReplace: () ->
 private fun LocationIntroDialog(onStart: () -> Unit, onLater: () -> Unit) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onLater,
-        title = { Text("位置情報を記録しますか？", style = MaterialTheme.typography.dialogTitle) },
+        title = { DialogTitle(tr("位置情報を記録しますか？")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("移動中は10秒、静止中は5分ごとに現在地を記録して、1日の移動と滞在を地図にまとめます。アプリを閉じている間も、通知を表示して記録を続けます。", style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
-                Text("記録は端末に保存され、ログインしたときだけバックアップされます。次に、位置情報・身体活動（静止の判定に使用）・通知の許可を確認します。記録は設定からいつでも停止できます。", style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("移動中は10秒、静止中は5分ごとに現在地を記録して、1日の移動と滞在を地図にまとめます。アプリを閉じている間も、通知を表示して記録を続けます。"), style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
+                Text(tr("記録は端末に保存され、ログインしたときだけバックアップされます。次に、位置情報・身体活動（静止の判定に使用）・通知の許可を確認します。記録は設定からいつでも停止できます。"), style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onStart) { Text("記録を始める") } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onLater) { Text("あとで") } },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onStart) { Text(tr("記録を始める")) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onLater) { Text(tr("あとで")) } },
     )
 }
 
@@ -1233,11 +1371,11 @@ private fun isoTimestamp(value: Long): String = SimpleDateFormat("yyyy-MM-dd'T'H
 
 /** The import explains what is wrong with a file itself; what the system reports is not meant to be shown. */
 internal fun importErrorMessage(error: Throwable): String =
-    error.message?.takeIf { error is IllegalArgumentException || error is IllegalStateException } ?: "インポートに失敗しました"
+    error.message?.takeIf { error is IllegalArgumentException || error is IllegalStateException } ?: tr("インポートに失敗しました")
 
 internal fun deletionErrorMessage(error: Throwable): String = when {
     error is TokenUnavailableException -> error.message.orEmpty()
-    isSessionRejected(error) -> "ログインの有効期限が切れたため削除できませんでした。もう一度ログインしてからお試しください"
-    error is java.io.IOException || error is ApiException -> "クラウドに接続できないため削除できませんでした"
-    else -> "記録を削除できませんでした"
+    isSessionRejected(error) -> tr("ログインの有効期限が切れたため削除できませんでした。もう一度ログインしてからお試しください")
+    error is java.io.IOException || error is ApiException -> tr("クラウドに接続できないため削除できませんでした")
+    else -> tr("記録を削除できませんでした")
 }

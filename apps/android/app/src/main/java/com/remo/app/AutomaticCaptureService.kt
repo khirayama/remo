@@ -697,8 +697,8 @@ class AutomaticCaptureService : Service(), SensorEventListener {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(ContextCompat.getColor(this, R.color.brand_green))
-            .setContentTitle("Remoが位置情報を記録しています")
-            .setContentText(mode.notificationText)
+            .setContentTitle(tr("Remoが位置情報を記録しています"))
+            .setContentText(tr(mode.notificationText))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -836,7 +836,7 @@ class AutomaticCaptureService : Service(), SensorEventListener {
     private fun createChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "自動位置記録", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL_ID, tr("自動位置記録"), NotificationManager.IMPORTANCE_LOW),
         )
     }
 

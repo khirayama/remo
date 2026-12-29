@@ -1,8 +1,10 @@
 package com.remo.app
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -32,17 +34,16 @@ class TimelineRenderingInstrumentedTest {
             })
         }
         compose.setContent { MaterialTheme { TrackerHome(null, {}, { null }) {} } }
-        compose.waitUntil(30_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasText("移動", substring = false)).fetchSemanticsNodes().isNotEmpty()
-        }
+        val move = hasContentDescription(tr("移動"), substring = true) and hasClickAction()
+        compose.waitUntil(30_000) { compose.onAllNodes(move).fetchSemanticsNodes().isNotEmpty() }
         runBlocking {
             store.add(LogEntry(id = "render-new", startedAt = start + 2_000 * 10_000L,
                 latitude = 35.21, longitude = 139.0, accuracyMeters = 5.0, updatedAt = start))
         }
         compose.waitForIdle()
-        compose.onNodeWithText("設定").performClick()
-        compose.onNodeWithText("記録間隔").assertExists()
-        compose.onNodeWithText("Timeline").performClick()
-        compose.onNodeWithText("TIMELINE").assertExists()
+        compose.onNode(hasText(tr("すべて")) and hasClickAction()).performClick()
+        compose.waitUntil(30_000) { compose.onAllNodes(move).fetchSemanticsNodes().isEmpty() }
+        compose.onNode(hasText(tr("日ごと")) and hasClickAction()).performClick()
+        compose.waitUntil(30_000) { compose.onAllNodes(move).fetchSemanticsNodes().isNotEmpty() }
     }
 }

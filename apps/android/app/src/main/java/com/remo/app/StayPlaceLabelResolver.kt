@@ -41,7 +41,7 @@ data class StayPlaceLabel(
     val placeName: String?,
     val address: String?,
 ) {
-    val primary: String get() = placeName ?: address ?: "滞在ポイント"
+    val primary: String get() = placeName ?: address ?: tr("滞在ポイント")
 
     /**
      * A name to offer when the user names the place: a building or shop. The

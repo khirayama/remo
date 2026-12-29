@@ -1,5 +1,13 @@
 package com.remo.app
 
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.content.ClipData
 import android.content.ClipDescription
 import android.os.Build
@@ -61,10 +69,10 @@ import kotlinx.coroutines.launch
 private const val MAX_TOKEN_NAME_LENGTH = 50
 
 /** The message for a failed token request, or null when the session has ended (handled by the caller). */
-private fun tokenErrorMessage(error: Throwable, action: String): String? = when {
+private fun tokenErrorMessage(error: Throwable, fallback: String): String? = when {
     isSessionRejected(error) -> null
-    (error as? ApiException)?.code == "token_limit" -> "発行できるトークンの上限に達しています。不要なトークンを削除してください"
-    else -> "トークンを${action}できませんでした。通信環境を確認してください"
+    (error as? ApiException)?.code == "token_limit" -> tr("発行できるトークンの上限に達しています。不要なトークンを削除してください")
+    else -> fallback
 }
 
 /**
@@ -81,8 +89,11 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var created by remember { mutableStateOf<CreatedApiToken?>(null) }
+    // Deleting a token takes its button with it.
+    val closeButton = remember { FocusRequester() }
+    val focusLater = rememberKeyboardFocus()
 
-    suspend fun perform(action: String, block: suspend () -> Unit) {
+    suspend fun perform(failureMessage: String, block: suspend () -> Unit) {
         busy = true
         error = null
         try {
@@ -90,14 +101,14 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            val message = tokenErrorMessage(failure, action)
+            val message = tokenErrorMessage(failure, failureMessage)
             if (message == null) onSessionExpired() else error = message
         } finally {
             busy = false
         }
     }
 
-    LaunchedEffect(Unit) { perform("読み込め") { tokens = ApiClient.listApiTokens() } }
+    LaunchedEffect(Unit) { perform(tr("トークンを読み込めませんでした。通信環境を確認してください")) { tokens = ApiClient.listApiTokens() } }
 
     created?.let { issued ->
         IssuedTokenDialog(issued) { created = null }
@@ -107,17 +118,17 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         icon = { Icon(Icons.Outlined.Key, null, tint = AppColors.inkSecondary) },
-        title = { Text("AIツールとの接続（MCP）", textAlign = TextAlign.Center, style = MaterialTheme.typography.dialogTitle) },
+        title = { DialogTitle(tr("AIツールとの接続（MCP）"), TextAlign.Center) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名・写真（縮小版）を読み取れるようにします。トークンを知っている人は記録と写真を見られるため、他人に共有しないでください。不要になったら削除してください。",
+                    tr("Claude などのAIツールから、クラウドにバックアップした滞在・移動・場所名・写真（縮小版）を読み取れるようにします。トークンを知っている人は記録と写真を見られるため、他人に共有しないでください。不要になったら削除してください。"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppColors.inkSecondary,
                 )
                 fun issue() {
                     scope.launch {
-                        perform("発行") {
+                        perform(tr("トークンを発行できませんでした。通信環境を確認してください")) {
                             val result = ApiClient.createApiToken(name.trim(), canWrite)
                             tokens = listOf(result.token) + tokens.orEmpty()
                             name = ""
@@ -130,14 +141,14 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it.take(MAX_TOKEN_NAME_LENGTH) },
-                        label = { Text("名前（任意）") },
+                        label = { Text(tr("名前（任意）")) },
                         singleLine = true,
                         enabled = !busy,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { if (!busy && tokens != null) issue() }),
                         modifier = Modifier.weight(1f),
                     )
-                    Button(onClick = ::issue, enabled = !busy && tokens != null) { Text("発行") }
+                    Button(onClick = ::issue, enabled = !busy && tokens != null) { Text(tr("発行")) }
                 }
                 Row(
                     Modifier.fillMaxWidth().toggleable(canWrite, enabled = !busy, role = Role.Switch) { canWrite = it },
@@ -145,9 +156,9 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("場所と補正の編集を許可", style = MaterialTheme.typography.titleSmall, color = AppColors.ink)
+                        Text(tr("場所と補正の編集を許可"), style = MaterialTheme.typography.titleSmall, color = AppColors.ink)
                         Text(
-                            "AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。",
+                            tr("AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = AppColors.inkSecondary,
                         )
@@ -159,23 +170,23 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
                         colors = SwitchDefaults.colors(checkedTrackColor = AppColors.green, uncheckedTrackColor = AppColors.surfaceMuted),
                     )
                 }
-                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.danger) }
+                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                 val current = tokens
                 when {
                     current == null -> if (error == null) {
                         CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.CenterHorizontally), color = AppColors.green, strokeWidth = 2.dp)
                     }
-                    current.isEmpty() -> Text("発行済みのトークンはありません。", style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
+                    current.isEmpty() -> Text(tr("発行済みのトークンはありません。"), style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
                     else -> Column {
                         current.forEach { token ->
                             HorizontalDivider(color = AppColors.outline)
                             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(token.name.ifBlank { "名前なし" }, style = MaterialTheme.typography.bodyLarge, color = AppColors.ink, maxLines = textLines(), overflow = TextOverflow.Ellipsis)
+                                        Text(token.name.ifBlank { tr("名前なし") }, style = MaterialTheme.typography.bodyLarge, color = AppColors.ink, maxLines = textLines(), overflow = TextOverflow.Ellipsis)
                                         if (token.canWrite) {
                                             Text(
-                                                "編集可",
+                                                tr("編集可"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = AppColors.onGreenContainer,
                                                 modifier = Modifier.padding(start = 6.dp)
@@ -185,27 +196,28 @@ internal fun ApiTokenDialog(onDismiss: () -> Unit, onSessionExpired: () -> Unit)
                                         }
                                     }
                                     Text(
-                                        "${formatDate(dayKey(token.createdAt))}に発行" +
-                                            (token.expiresAt?.let { " · ${formatDate(dayKey(it))}まで有効" } ?: ""),
+                                        tr("{0}に発行", formatDate(dayKey(token.createdAt))) +
+                                            (token.expiresAt?.let { tr(" · {0}まで有効", formatDate(dayKey(it))) } ?: ""),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = AppColors.inkTertiary,
                                     )
                                 }
                                 IconButton(enabled = !busy, onClick = {
                                     scope.launch {
-                                        perform("削除") {
+                                        perform(tr("トークンを削除できませんでした。通信環境を確認してください")) {
                                             ApiClient.deleteApiToken(token.id)
                                             tokens = tokens?.filterNot { it.id == token.id }
                                         }
+                                        focusLater(closeButton)
                                     }
-                                }) { Icon(Icons.Outlined.DeleteOutline, "${token.name.ifBlank { "名前なし" }}のトークンを削除", tint = AppColors.inkSecondary) }
+                                }) { Icon(Icons.Outlined.DeleteOutline, tr("{0}のトークンを削除", token.name.ifBlank { tr("名前なし") }), tint = AppColors.inkSecondary) }
                             }
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("閉じる") } },
+        confirmButton = { TextButton(enabled = !busy, onClick = onDismiss, modifier = Modifier.focusRequester(closeButton)) { Text(tr("閉じる")) } },
     )
 }
 
@@ -216,19 +228,21 @@ private fun IssuedTokenDialog(issued: CreatedApiToken, onDone: () -> Unit) {
         // Closing by accident would lose the token, so only the button closes it.
         onDismissRequest = {},
         icon = { Icon(Icons.Outlined.Key, null, tint = AppColors.inkSecondary) },
-        title = { Text("トークンを発行しました", textAlign = TextAlign.Center, style = MaterialTheme.typography.dialogTitle) },
+        title = { DialogTitle(tr("トークンを発行しました"), TextAlign.Center) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("このトークンは今だけ表示されます。閉じると再表示できないため、AIツールに設定してから閉じてください。", style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
-                CopyableValue(issued.plainToken, "トークン", sensitive = true)
-                CopyableValue(mcpEndpointUrl, "接続先URL", sensitive = false)
-                Text("AIツールの設定例", style = MaterialTheme.typography.titleSmall, color = AppColors.ink)
+                Text(tr("このトークンは今だけ表示されます。閉じると再表示できないため、AIツールに設定してから閉じてください。"), style = MaterialTheme.typography.bodyMedium, color = AppColors.inkSecondary)
+                CopyableValue(issued.plainToken, tr("トークン"), sensitive = true)
+                CopyableValue(mcpEndpointUrl, tr("接続先URL"), sensitive = false)
+                Text(tr("AIツールの設定例"), style = MaterialTheme.typography.titleSmall, color = AppColors.ink, modifier = Modifier.asHeading())
                 Column {
                     buildMcpClientExamples(mcpEndpointUrl, issued.plainToken).forEach { example ->
                         val open = expanded == example.name
                         HorizontalDivider(color = AppColors.outline)
                         Row(
-                            Modifier.fillMaxWidth().clickable { expanded = if (open) null else example.name }.padding(vertical = 10.dp),
+                            Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = if (open) null else example.name }
+                                .semantics { stateDescription = if (open) tr("展開中") else tr("折りたたみ中") }
+                                .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -245,13 +259,13 @@ private fun IssuedTokenDialog(issued: CreatedApiToken, onDone: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(AppColors.surfaceMuted)
                                     .horizontalScroll(rememberScrollState()).padding(12.dp),
                             )
-                            CopyButton(example.snippet, "${example.name}の設定", sensitive = true)
+                            CopyButton(example.snippet, tr("{0}の設定", example.name), sensitive = true)
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDone) { Text("完了") } },
+        confirmButton = { TextButton(onClick = onDone) { Text(tr("完了")) } },
     )
 }
 
@@ -271,7 +285,9 @@ private fun CopyButton(text: String, label: String, sensitive: Boolean) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
-    TextButton(onClick = {
+    // Says which value it copies; "copied" is announced in place.
+    val spoken = if (copied) tr("コピーしました") else tr("{0}をコピー", label)
+    TextButton(modifier = Modifier.semantics { contentDescription = spoken; if (copied) liveRegion = LiveRegionMode.Polite }, onClick = {
         scope.launch {
             val clip = ClipData.newPlainText(label, text)
             // Keeps the token out of the clipboard preview on Android 13+.
@@ -285,6 +301,6 @@ private fun CopyButton(text: String, label: String, sensitive: Boolean) {
         }
     }) {
         Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp))
-        Text(if (copied) "コピーしました" else "コピー", modifier = Modifier.padding(start = 4.dp))
+        Text(if (copied) tr("コピーしました") else tr("コピー"), modifier = Modifier.padding(start = 4.dp).clearAndSetSemantics {})
     }
 }

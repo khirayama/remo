@@ -15,6 +15,7 @@ class RemoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Preferences.start(this)
         ApiClient.serverTimeListener = ApiClient.ServerTimeListener { sent, received, serverTime, date ->
             responseAnchor(bootSession(this), sent, received, serverTime, date)?.let { anchor ->
                 // The request itself succeeded; a database failure is reported by the store.
