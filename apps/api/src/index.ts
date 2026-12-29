@@ -13,6 +13,7 @@ import { handleMcp } from "./lib/mcp";
 import { photoRoutes } from "./lib/photos";
 import { placeRoutes } from "./lib/places";
 import { sleepRoutes } from "./lib/sleep";
+import { userSettingsRoutes } from "./lib/user-settings";
 import { CLIP_UPLOAD_PATH, MAX_CLIP_BYTES, videoRoutes } from "./lib/videos";
 
 export const app = new Hono<{ Bindings: Env }>();
@@ -72,8 +73,8 @@ function clientAddress(c: { req: { header(name: string): string | undefined } })
     ?? "unknown";
 }
 
-// Credential endpoints (sign-in, sign-up, password reset, account deletion)
-// are limited per client IP. Better Auth's built-in limiter keeps its counters
+// Credential endpoints (sign-in, sign-up, password reset, account changes and
+// deletion) are limited per client IP. Better Auth's built-in limiter keeps its counters
 // in isolate memory, which does not hold across Workers isolates.
 const limitCredentialRequests: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   const limiter = c.env.AUTH_RATE_LIMITER;
@@ -97,7 +98,7 @@ const limitCredentialRequests: MiddlewareHandler<{ Bindings: Env }> = async (c, 
 // Native clients authenticate with a bearer token, which a browser never
 // attaches on its own, so they are not restricted by origin.
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-const JSON_BODY_PATHS = new Set(["/api/v1/events/batch", "/api/v1/account/delete", "/api/v1/places", "/api/v1/corrections", "/api/v1/api-tokens", "/api/v1/sleep/batch"]);
+const JSON_BODY_PATHS = new Set(["/api/v1/events/batch", "/api/v1/account/delete", "/api/v1/account/email", "/api/v1/account/password", "/api/v1/account/settings", "/api/v1/places", "/api/v1/corrections", "/api/v1/api-tokens", "/api/v1/sleep/batch"]);
 // PUT /photos/:eventId sets the manifest (JSON); /photos/:eventId/:digest
 // uploads one JPEG preview.
 const PHOTO_MANIFEST_PATH = /^\/api\/v1\/photos\/[^/]+$/;
@@ -119,19 +120,20 @@ export const guardCookieWrites: MiddlewareHandler<{ Bindings: Env }> = async (c,
 
 app.use("/api/v1/*", guardCookieWrites);
 app.post("/api/auth/*", limitCredentialRequests);
-app.post("/api/v1/account/delete", limitCredentialRequests);
+app.post("/api/v1/account/*", limitCredentialRequests);
+
+// These go through /api/v1/account/*, which always requires the password.
+const ACCOUNT_AUTH_PATHS = ["/api/auth/delete-user", "/api/auth/change-email", "/api/auth/change-password"];
 
 app.on(["GET", "POST"], "/api/auth/*", async (c) => {
-  // Account deletion goes through /api/v1/account/delete, which always
-  // requires the password.
-  if (c.req.path.startsWith("/api/auth/delete-user")) {
+  if (ACCOUNT_AUTH_PATHS.some((path) => c.req.path.startsWith(path))) {
     return c.json({ error: { code: "not_found", message: "Resource not found" } }, 404);
   }
   return getBetterAuth(c.env).handler(c.req.raw);
 });
 
-// Registered before the requireUser group: Better Auth authenticates this
-// request itself, and requireUser would re-send refreshed session cookies
+// Registered before the requireUser group: Better Auth authenticates these
+// requests itself, and requireUser would re-send refreshed session cookies
 // after the account (and its session) has been deleted.
 app.route("/api/v1", accountRoutes);
 
@@ -167,7 +169,7 @@ const authed = new Hono<AppContext>();
 authed.use("*", requireUser);
 authed.use("*", noStoreCache);
 authed.use("*", limitUserRequests);
-authed.get("/me", (c) => c.json({ data: c.get("user") }));
+authed.route("/", userSettingsRoutes);
 authed.route("/", lifeEventRoutes);
 // First: /photos/:eventId/videos would otherwise be read as a digest.
 authed.route("/", videoRoutes);

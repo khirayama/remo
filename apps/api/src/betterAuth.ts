@@ -4,7 +4,9 @@ import { bearer } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/d1";
 import type { Env } from "./env";
 import { authSchema } from "./auth-schema";
+import { confirmAddressMail, passwordResetMail, sendMail } from "./lib/mail";
 import { queuePhotoCleanup } from "./lib/photos";
+import { mailLanguage } from "./lib/user-settings";
 
 function splitCsv(value?: string): string[] {
   return (value ?? "")
@@ -26,32 +28,13 @@ export function getBetterAuth(env: Env) {
   return auth;
 }
 
-// Sends through Resend. Local development logs the message instead; in
-// production a missing mail configuration is an error, so a reset or
-// verification link is never silently dropped.
-async function sendMail(env: Env, to: string, subject: string, text: string): Promise<void> {
-  if (env.RESEND_API_KEY && env.MAIL_FROM) {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.RESEND_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ from: env.MAIL_FROM, to, subject, text }),
-    });
-    if (!response.ok) throw new Error(`Mail delivery failed: ${response.status}`);
-    return;
-  }
-  if (env.APP_ENV === "production") throw new Error("Mail delivery is not configured");
-  console.info(`[remo] mail to ${to}: ${subject}\n${text}`);
-}
-
 // After confirming the address the browser is sent to the web app instead of
-// the API origin, which has no page to show.
+// the API origin, which has no page to show. An email change names its own page.
 function verificationUrl(env: Env, url: string): string {
   if (!env.WEB_APP_URL) return url;
   try {
     const parsed = new URL(url);
+    if (parsed.searchParams.get("callbackURL")?.startsWith(env.WEB_APP_URL)) return url;
     parsed.searchParams.set("callbackURL", env.WEB_APP_URL);
     return parsed.toString();
   } catch {
@@ -78,6 +61,9 @@ function createBetterAuth(env: Env) {
     database: drizzleAdapter(db, { provider: "sqlite", schema: authSchema }),
     plugins: [bearer()],
     user: {
+      // Only reachable through POST /api/v1/account/email, which requires the
+      // password. The address changes when the mailed link is opened.
+      changeEmail: { enabled: true },
       deleteUser: {
         // Only reachable through POST /api/v1/account/delete, which requires
         // the password. The timeline is removed explicitly instead of relying
@@ -126,16 +112,17 @@ function createBetterAuth(env: Env) {
       // Off by default: turning it on needs working mail delivery, and it
       // makes existing accounts confirm their address at the next sign-in.
       requireEmailVerification: requireVerification,
-      sendResetPassword: async ({ user, url }) => {
-        await sendMail(env, user.email, "Remo password reset", `${url}\n`);
+      sendResetPassword: async ({ user, url }, request) => {
+        await sendMail(env, user.email, passwordResetMail(await mailLanguage(env, user.id, request), url));
       },
     },
     emailVerification: {
       sendOnSignUp: requireVerification,
       sendOnSignIn: requireVerification,
       autoSignInAfterVerification: true,
-      sendVerificationEmail: async ({ user, url }) => {
-        await sendMail(env, user.email, "Remo: confirm your email address", `${verificationUrl(env, url)}\n`);
+      sendVerificationEmail: async ({ user, url }, request) => {
+        const language = await mailLanguage(env, user.id, request);
+        await sendMail(env, user.email, confirmAddressMail(language, verificationUrl(env, url)));
       },
     },
   });

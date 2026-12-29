@@ -19,7 +19,11 @@ npm run dev
 ## Endpoints
 
 - `GET /api/v1/health`
-- `GET /api/v1/me`（認証必須）
+- `GET /api/v1/me`（認証必須。`settings` に `theme`（`system` / `light` / `dark`）と `language`（`ja` / `en`）を返す。まだ選んでいない項目は `null`）
+- `PUT /api/v1/account/settings`（`{ theme?, language? }`: 送った項目だけを保存する）
+- `POST /api/v1/account/email`（`{ newEmail, password }`: 新しいアドレスへ確認メールを、今のアドレスへお知らせを送る。リンクを開くと変更が完了し、Webの `/?email-change=done` へ戻る。すでに使われているアドレスでも、同じ応答を返して登録の有無を知らせない）
+- `POST /api/v1/account/password`（`{ currentPassword, newPassword }`: 変更すると他のセッションをすべて失効させる）
+- `POST /api/v1/account/delete`（`{ password }`: アカウントとクラウドのバックアップを削除する）
 - `GET /api/v1/events/head`（ユーザーの同期連番だけを読む軽量な同期前チェック）
 - `GET /api/v1/events`（カーソルなしは全件。写真記録・削除記録→位置チャンクの順に主キーでページングし、`meta.nextPage` を次の `?page=` に渡して続きを取得する。最後の `meta.cursor` を以後の `?cursor=` に使う。`?cursor=` 指定時はそれ以降の差分を返し、続きがあれば `meta.nextCursorToken` を返す。`meta.deletions` は他の端末で1件ずつ削除された記録（`id` と `deletedAt`）で、受け取った端末は自分のコピーも削除する）
 - `POST /api/v1/events/batch`（`events` の作成・更新と `deletions` の削除を合計最大500件まで一括処理。`deletions` は `startedAt`・`source` を添えると保存先を検索せずに済む。不正な項目があっても他の項目は処理し、不正な項目は `data.rejected` で返すので、1件の不正データで端末の送信キューが止まらない。リクエスト全体の形式が不正な場合だけ400。同じ時間帯への同時書き込みに負け続けた場合は503を返し、クライアントは同じbatchを再送する）
@@ -64,7 +68,7 @@ R2には`remo-photo-previews-dev`と`remo-photo-previews`のプライベート�
 
 | 対象 | 上限 |
 | --- | --- |
-| 認証系のPOST（IPごと） | 60秒10回 |
+| 認証系とアカウント（メールアドレス・パスワードの変更、削除）のPOST（IPごと） | 60秒10回 |
 | ログイン後の書き込み（アカウントごと） | 60秒600回 |
 | ログイン後の読み取り（GET、アカウントごと。同期のページ・写真プレビューなど） | 60秒3,000回 |
 | MCP の認証前（IPごと） | 60秒3,000回 |
@@ -80,6 +84,8 @@ R2には`remo-photo-previews-dev`と`remo-photo-previews`のプライベート�
 | MCP APIトークン | 1ユーザー20個、発行から180日で失効 |
 
 `REQUIRE_EMAIL_VERIFICATION=true` を設定すると、メールアドレスを確認するまでログインできなくなります（確認メールの送信に `RESEND_API_KEY` と `MAIL_FROM` が必要。`WEB_APP_URL` は確認後の戻り先）。有効にすると既存のアカウントも次回ログイン時に確認が必要になるため、既定はオフです。
+
+アカウントの変更と削除は、どれも今のパスワードを確認します。違うときは、ネイティブアプリがログアウトしないように401ではなく `400 invalid_password` を返します。Better Auth標準の `change-email`・`change-password`・`delete-user` は塞いでいます。メールの言語は、アカウントの `language`、なければリクエストの `Accept-Language` で決めます。メール送信を設定していない開発環境では、メールの内容をログに出します。
 
 `DISABLE_SIGNUP=true` を設定すると、新しいメール/パスワードアカウントの作成だけを停止します（既存アカウントのログインは継続）。非公開の個人運用向けです。パスワードリセット時は、そのアカウントの既存セッションをすべて失効させます（APIトークンは残るため、必要に応じてMCPのトークン一覧から削除してください）。本番で `AUTH_RATE_LIMITER`・`API_RATE_LIMITER`・`API_READ_RATE_LIMITER`・`MCP_AUTH_RATE_LIMITER` のいずれかが欠けている場合、APIはレート制限なしで通さず `503` を返します。期限切れのAPIトークンは毎時のメンテナンスでも削除されます。
 

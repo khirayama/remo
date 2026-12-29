@@ -15,6 +15,13 @@ export function d1(database: DatabaseSync, onStatement: (sql: string) => void = 
   const statement = (sql: string, params: unknown[] = []) => ({
     bind: (...values: unknown[]) => statement(sql, values),
     all: async () => { onStatement(sql); return { results: database.prepare(sql).all(...toParams(params)), meta: { changes: 0 } }; },
+    // Drizzle (Better Auth) reads rows as arrays.
+    raw: async () => {
+      onStatement(sql);
+      const prepared = database.prepare(sql);
+      prepared.setReturnArrays(true);
+      return prepared.all(...toParams(params));
+    },
     first: async () => { onStatement(sql); return database.prepare(sql).get(...toParams(params)) ?? null; },
     run: async () => { onStatement(sql); return { results: [], meta: { changes: Number(database.prepare(sql).run(...toParams(params)).changes) } }; },
     execute: async () => isRead(sql) ? statement(sql, params).all() : statement(sql, params).run(),
