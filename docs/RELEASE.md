@@ -18,7 +18,7 @@ Web・API・Android・iOS をそろえて出すときの手順。版ごとの注
    3. iOS のアーカイブと Android の App Bundle を作る。ビルド番号（iOS の `CFBundleVersion`・Android の `versionCode`）は UTC の日時から `YYDDDHHMM`（年・年内の通し日・時刻）で作る。署名やビルドの失敗は、本番に触れる前にここで分かる。
    4. **Web → API の順にデプロイ**（`just deploy`。Web の Worker が `/api/*` を中継し、API は同一サイトの Cookie を前提とするため。API は未適用の D1 マイグレーションを当ててからデプロイする）。
    5. iOS を App Store Connect へ、Android を Play のクローズドテストへアップロードする。アプリは新しいアプリが送るものを受け取れる API の後に出す。
-4. **途中で失敗したとき**: 失敗した段から先だけを個別に実行する。Web・API は `just web deploy`・`just api deploy`、アプリは直前のビルドを `just ios upload`・`just android upload` で出し直す。作り直すときは `just ios archive <版> <ビルド番号>`・`just android bundle-release <版> <ビルド番号>` で、ビルド番号は前回より大きくする（`just release` をやり直してもよい。ビルド番号は新しくなる）。
+4. **途中で失敗したとき**: 失敗した段から先だけを個別に実行する。Web・API は `just web deploy`・`just api deploy`、アプリは直前のビルドを `just ios upload`・`just android upload` で出し直す。作り直すときは `just ios archive <版> <ビルド番号>`・`just android bundle <版> <ビルド番号>` で、ビルド番号は前回より大きくする（`just release` をやり直してもよい。ビルド番号は新しくなる）。
 5. **確認**: 本番の Web にログインして記録が表示されること、TestFlight・Play のテスト版から入れた各アプリで「今すぐ同期」が成功することを確かめる。
 6. **タグ**: `git tag vx.y.z && git push origin vx.y.z`
 

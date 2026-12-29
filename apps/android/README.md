@@ -54,15 +54,15 @@ Jetpack Compose製のタイムラインアプリです。認証トークンはAn
 
 ```bash
 just android release 0.2.0 263541530   # 版、versionCode（アップロードのたびに上げる）
-just android upload                    # 直前の bundle-release を出し直す
+just android upload                    # 直前の bundle を出し直す
 ```
 
-`bundle-release` が App Bundle（`app/build/outputs/bundle/release/app-release.aab`）を作り、`upload` が `scripts/play-upload.mjs` で Google Play Developer API へ送ります。R8 の mapping も一緒に送るため、Play Console のクラッシュは難読化を戻して表示されます。
+`bundle` が App Bundle（`app/build/outputs/bundle/release/app-release.aab`）を作り、`upload` が `scripts/play-upload.mjs` で Google Play Developer API へ送ります。R8 の mapping も一緒に送るため、Play Console のクラッシュは難読化を戻して表示されます。
 
 ### 最初に一度だけ
 
 1. Play Console でアプリ（`com.remo.app`）を作り、Play アプリ署名を使う。リリース署名の鍵（`releaseStoreFile`）がアップロード鍵になる。
-2. 最初の App Bundle だけは API で送れないため、`just android bundle-release <版> <versionCode>` で作った AAB を Play Console のクローズドテスト（Alpha）に手でアップロードし、テスターのリストを設定する。
+2. 最初の App Bundle だけは API で送れないため、`just android bundle <版> <versionCode>` で作った AAB を Play Console のクローズドテスト（Alpha）に手でアップロードし、テスターのリストを設定する。
 3. Google Cloud でサービスアカウントを作って JSON キーを発行し、Play Console の「ユーザーと権限」でそのアカウントを招待して、このアプリのリリース権限を与える。
 4. 環境変数を設定する。
 

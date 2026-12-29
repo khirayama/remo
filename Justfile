@@ -6,13 +6,16 @@ mod api 'apps/api'
 mod ios 'apps/ios'
 mod android 'apps/android'
 
+# Lists the recipes
 default:
     @just --list --list-submodules
 
+# Installs the dependencies and copies the example settings when absent
 setup:
     just api setup
     just web setup
 
+# Starts the API and web dev servers
 dev:
     #!/usr/bin/env zsh
     set -eu
@@ -24,12 +27,21 @@ dev:
     pids+=($!)
     wait
 
+# Verifies every module
 check:
     just api check
     just web check
     just ios check
     just android check
 
+# Runs the automated tests of every module
+test:
+    just api test
+    just web test
+    just ios test
+    just android test
+
+# Checks the dependencies for known vulnerabilities
 audit:
     #!/usr/bin/env zsh
     audit_status=0
@@ -81,11 +93,11 @@ release version='' build='':
     fi
 
     echo "Releasing $version (build $build) from $(git rev-parse --short HEAD)"
-    just ios release-preflight
-    just android release-preflight
+    just ios preflight
+    just android preflight
     just check
     just ios archive "$version" "$build"
-    just android bundle-release "$version" "$build"
+    just android bundle "$version" "$build"
     just deploy
     just ios upload
     just android upload

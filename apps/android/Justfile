@@ -40,15 +40,15 @@ build-release-local api_base_url='https://remo-api.just-do-it-my-life.workers.de
 # real signing and mapsApiKey.
 
 # Store build for Google Play (App Bundle)
-bundle-release version build api_base_url='https://remo-api.just-do-it-my-life.workers.dev':
+bundle version build api_base_url='https://remo-api.just-do-it-my-life.workers.dev':
     ./gradlew bundleRelease -PapiBaseUrl="{{ api_base_url }}" -PversionName="{{ version }}" -PversionCode="{{ build }}"
     test -f {{ bundle }}
 
 # `alpha` is Play Console's default closed testing track. Pass status=draft
 # while the app has never passed a Play review: the API refuses `completed`.
 
-# Uploads the last bundle-release to a Google Play test track
-upload track=env('REMO_PLAY_TRACK', 'alpha') status=env('REMO_PLAY_RELEASE_STATUS', 'completed'): release-preflight
+# Uploads the last bundle to a Google Play test track
+upload track=env('REMO_PLAY_TRACK', 'alpha') status=env('REMO_PLAY_RELEASE_STATUS', 'completed'): preflight
     node scripts/play-upload.mjs \
       --credentials "$REMO_PLAY_SERVICE_ACCOUNT_JSON" \
       --package com.remo.app \
@@ -58,16 +58,21 @@ upload track=env('REMO_PLAY_TRACK', 'alpha') status=env('REMO_PLAY_RELEASE_STATU
       --status "{{ status }}"
 
 # Builds and uploads to Google Play closed testing
-release version build: release-preflight (bundle-release version build) upload
+release version build: preflight (bundle version build) upload
 
 # Checks that the Google Play service account key is configured
-release-preflight:
+preflight:
     #!/usr/bin/env zsh
     set -eu
     if [[ ! -f ${REMO_PLAY_SERVICE_ACCOUNT_JSON:-} ]]; then
       echo "Set REMO_PLAY_SERVICE_ACCOUNT_JSON to the Google Play service account key (JSON). See apps/android/README.md." >&2
       exit 1
     fi
+
+[private]
+alias release-preflight := preflight
+[private]
+alias bundle-release := bundle
 
 emulator-list:
     emulator -list-avds

@@ -46,7 +46,7 @@ build-release api_base_url='https://remo-api.just-do-it-my-life.workers.dev':
 # the account added in Xcode's settings otherwise.
 
 # Archive a signed Release build for App Store Connect
-archive version build api_base_url='https://remo-api.just-do-it-my-life.workers.dev': release-preflight
+archive version build api_base_url='https://remo-api.just-do-it-my-life.workers.dev': preflight
     #!/usr/bin/env zsh
     set -euo pipefail
     auth=()
@@ -64,7 +64,7 @@ archive version build api_base_url='https://remo-api.just-do-it-my-life.workers.
       REMO_API_BASE_URL="{{ api_base_url }}"
 
 # Upload the last archive to App Store Connect, where it lands in TestFlight
-upload: release-preflight
+upload: preflight
     #!/usr/bin/env zsh
     set -euo pipefail
     auth=()
@@ -84,10 +84,10 @@ upload: release-preflight
       -allowProvisioningUpdates "${auth[@]}"
 
 # Archive and upload to TestFlight
-release version build: release-preflight (archive version build) upload
+release version build: preflight (archive version build) upload
 
 # Checks the signing team and App Store Connect API key settings
-release-preflight:
+preflight:
     #!/usr/bin/env zsh
     set -eu
     if [[ -z ${REMO_IOS_TEAM_ID:-} ]]; then
@@ -100,6 +100,9 @@ release-preflight:
         exit 1
       fi
     fi
+
+[private]
+alias release-preflight := preflight
 
 simulator-list:
     xcrun simctl list devices available
