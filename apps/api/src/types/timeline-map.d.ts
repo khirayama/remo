@@ -1,7 +1,7 @@
 // The web app's timeline algorithm (apps/web/src/timeline-map.ts), which the
 // MCP tools run so that the stays and movements they report are the ones the
-// app shows. Wrangler and Vitest resolve "@remo/timeline-map" to that file
-// (`alias` in wrangler.jsonc and vitest.config.ts). The API type-checks
+// app shows. Vite and Vitest resolve "@remo/timeline-map" to that file
+// (`alias` in vite.config.mts and vitest.config.ts). The API type-checks
 // against this declaration instead of the source, because the web code is
 // written for the web compiler options (DOM, no noUncheckedIndexedAccess).
 // Only the part the API uses is declared; keep it in step with the source.

@@ -24,9 +24,9 @@ check: typecheck test build
 deploy:
     npm run deploy:production
 
-# Saves the production database as SQL before a migration that rewrites tables.
+# Saves the production database as SQL before a migration that rewrites tables (scripts/backup.ts).
 backup file='remo-db-backup.sql':
-    npx wrangler d1 export remo-db --remote --env production --output "{{ file }}"
+    node scripts/backup.ts "{{ file }}"
 
 audit:
     npm audit

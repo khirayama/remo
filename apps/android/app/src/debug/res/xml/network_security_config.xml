@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug builds reach `wrangler dev` over plain HTTP on the emulator host. -->
+<!-- Debug builds reach `cf dev` over plain HTTP on the emulator host. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">

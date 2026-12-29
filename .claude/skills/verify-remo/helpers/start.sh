@@ -37,7 +37,7 @@ done
 [ -z "$(listening_pids "$cdp_port")" ] || fail "CDP port $cdp_port is already in use; set VERIFY_CDP_PORT to a free port"
 [ -x "$chrome" ] || fail "Chrome not found at $chrome; set CHROME_BIN"
 
-[ -x "$root/apps/api/node_modules/.bin/wrangler" ] || fail "apps/api dependencies missing; run: just setup"
+[ -x "$root/apps/api/node_modules/.bin/cf" ] || fail "apps/api dependencies missing; run: just setup"
 [ -x "$root/apps/web/node_modules/.bin/vite" ] || fail "apps/web dependencies missing; run: just setup"
 
 mkdir -p "$run_dir" "$evidence/logs"
@@ -45,7 +45,7 @@ head=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 echo "start: run $run_id (HEAD $head)"
 echo "start: evidence $evidence"
 
-# API: applies local D1 migrations, then wrangler dev on 8787.
+# API: applies local D1 migrations, then cf dev on 8787.
 ( cd "$root/apps/api" && nohup npm run dev >"$evidence/logs/api.log" 2>&1 & echo $! >"$run_dir/api.pid" )
 # Web: Vite dev server on 5173.
 ( cd "$root/apps/web" && nohup npm run dev >"$evidence/logs/web.log" 2>&1 & echo $! >"$run_dir/web.pid" )

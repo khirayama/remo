@@ -29,7 +29,7 @@ Start the stack:
 
 It:
 
-1. starts the API with `npm run dev` in `apps/api` (applies local D1 migrations, then `wrangler dev` on **8787**),
+1. starts the API with `npm run dev` in `apps/api` (applies local D1 migrations, then `cf dev` on **8787**),
 2. starts the web app with `npm run dev` in `apps/web` (Vite on **5173**, `strictPort`, so it never drifts to another port),
 3. starts headless Chrome with CDP on **9223** and a fresh, empty profile (so IndexedDB starts with no records).
 
@@ -117,7 +117,7 @@ Importing selects the latest date in the file, so the day switches without touch
 - Downloads are not captured. Prove export from the dialog's summary counts; add `Browser.setDownloadBehavior` to `drive.mjs` if you need the file itself.
 - Headless Chrome grants no geolocation, so recording stays off and the pill reads `記録を停止中`. Emulate coordinates with `Emulation.setGeolocationOverride` if a change needs live capture.
 - The stay index for `すべて` is computed in the background; wait for `.stay-place-row` rather than reading it immediately.
-- D1 local state in `apps/api/.wrangler/` persists across runs. It only matters for API/auth proofs; browser data does not persist because every run gets a fresh Chrome profile.
+- D1 local state in `apps/api/.cloudflare/` persists across runs. It only matters for API/auth proofs; browser data does not persist because every run gets a fresh Chrome profile.
 - Re-importing the same fixture adds its records again. Restart the stack for a clean baseline instead of stacking imports.
 
 ## Evidence

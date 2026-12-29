@@ -37,8 +37,8 @@ preview:
 
 # Builds for production and deploys the web Worker
 deploy project='remo-web' api='' tiles=env('REMO_MAP_TILE_URL', '') attribution=env('REMO_MAP_TILE_ATTRIBUTION', ''):
-    VITE_API_BASE_URL="{{ api }}" VITE_MAP_TILE_URL="{{ tiles }}" VITE_MAP_TILE_ATTRIBUTION="{{ attribution }}" npm run build:production
-    npx wrangler deploy --name "{{ project }}"
+    REMO_WEB_WORKER="{{ project }}" VITE_API_BASE_URL="{{ api }}" VITE_MAP_TILE_URL="{{ tiles }}" VITE_MAP_TILE_ATTRIBUTION="{{ attribution }}" npm run build:production
+    npx cf deploy --prebuilt
 
 audit:
     npm audit

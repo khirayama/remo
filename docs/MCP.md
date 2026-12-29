@@ -116,7 +116,7 @@ curl -sS <endpoint> \
 | `merge_places`（write） | 元の場所の全基準点を統合先へ移し、元の場所を削除する（`mergedInto`）。 |
 | `delete_place`（write） | 場所を削除する。 |
 
-- 滞在・移動は Web の Timeline と同じ `buildTimelineSnapshot`（`apps/web/src/timeline-map.ts`）に、その日の補正と場所を渡して求める。API は `@remo/timeline-map` という別名で読み込み（`wrangler.jsonc` と `vitest.config.ts` の `alias`）、型は `apps/api/src/types/timeline-map.d.ts` の宣言で検査する（Web のソースは DOM 前提・`noUncheckedIndexedAccess` なしのため）。`timeline-map.ts` は `day.ts` と型以外を import しない。返す形を変えたときは宣言も揃える。
+- 滞在・移動は Web の Timeline と同じ `buildTimelineSnapshot`（`apps/web/src/timeline-map.ts`）に、その日の補正と場所を渡して求める。API は `@remo/timeline-map` という別名で読み込み（`vite.config.mts` と `vitest.config.ts` の `alias`）、型は `apps/api/src/types/timeline-map.d.ts` の宣言で検査する（Web のソースは DOM 前提・`noUncheckedIndexedAccess` なしのため）。`timeline-map.ts` は `day.ts` と型以外を import しない。返す形を変えたときは宣言も揃える。
 - 1 日は `timeZone` の現地 0 時から翌日 0 時まで（DST を考慮）。返す時刻は現地時刻のオフセット付き ISO 8601（秒単位）。書き込みのツールの時刻もオフセット付き ISO 8601 で受け取る。日付・タイムゾーン・時刻は入力検証で拒否する。
 - 場所は、滞在の座標がどれかの基準点の半径に入る場所のうち最も近い基準点の場所（アプリの表示と同じ）。
 - 補正の書き込みは `source: "mcp"` で保存し、応答に影響した日の Timeline を含める。アプリは補正を同期し、「この日の補正」に「AI」と表示して取り消せる。場所の書き込みは端末の時計より新しい `updatedAt` で保存する（端末の時計が進んでいても上書きされる）。
