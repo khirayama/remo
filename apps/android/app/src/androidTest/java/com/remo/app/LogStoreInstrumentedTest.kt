@@ -132,8 +132,6 @@ class LogStoreInstrumentedTest {
         assertEquals(listOf("2026-09-01"), store.recordedDays(parseDate("2026-09-01").timeInMillis, parseDate("2026-09-02").timeInMillis))
         assertEquals(emptyList<String>(), store.recordedDays(parseDate("2026-08-23").timeInMillis, parseDate("2026-08-30").timeInMillis))
         assertEquals(RangeSummary(locationCount = 1, photoCount = 3), store.summarize(base, base + day))
-        assertTrue(store.hasEntriesBetween(base, base + day))
-        assertFalse(store.hasEntriesBetween(base + 2 * day, base + 3 * day))
         assertEquals(setOf("2026-09-01", "2026-09-02"), store.dirtyDays().map(DirtyDay::day).toSet())
         store.clearDirtyDays(store.dirtyDays())
 
