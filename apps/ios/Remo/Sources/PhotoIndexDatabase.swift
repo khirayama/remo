@@ -53,7 +53,7 @@ final class PhotoIndexDatabase: @unchecked Sendable {
     }()
 
     private static let groupingVersion = "session-v2"
-    private let queue = DispatchQueue(label: "com.remo.app.photo-index")
+    private let queue = DispatchQueue(label: "com.remo.timeline.photo-index")
     private let connection: SQLiteConnection?
     /// Cached records holding an archived photo; views ask for every record
     /// they render, so the answer is kept in memory.

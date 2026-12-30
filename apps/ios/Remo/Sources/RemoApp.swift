@@ -5,7 +5,7 @@ import UIKit
 
 @MainActor
 final class RemoAppDelegate: NSObject, UIApplicationDelegate {
-    private static let refreshIdentifier = "com.remo.app.backup-refresh"
+    private static let refreshIdentifier = "com.remo.timeline.backup-refresh"
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // After the system relaunches the app for a location event (the app was

@@ -40,8 +40,8 @@ targets:
         NSPhotoLibraryUsageDescription: 写真ライブラリを読み込み、撮影日時と位置からタイムラインを作ります。ログイン中は縮小した写真と動画の静止画をバックアップし、設定でオンにした場合は動画も低解像度（先頭60秒まで・音声つき）でバックアップします。
         NSHealthShareUsageDescription: ヘルスケアの睡眠を読み取り、起床した日のタイムラインに表示します。睡眠はタイムライン表示のために読み取り、ログイン中はクラウドにバックアップします。
         BGTaskSchedulerPermittedIdentifiers:
-          - com.remo.app.backup-refresh
-          - com.remo.app.video-backup
+          - com.remo.timeline.backup-refresh
+          - com.remo.timeline.video-backup
         UIBackgroundModes:
           - fetch
           - location
@@ -65,7 +65,7 @@ targets:
       - sdk: libsqlite3.tbd
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.remo.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.remo.timeline
         PRODUCT_NAME: Remo
         REMO_API_BASE_URL: http://localhost:8787
       configs:
@@ -86,5 +86,5 @@ targets:
       - target: Remo
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.remo.app.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.remo.timeline.tests
         GENERATE_INFOPLIST_FILE: YES

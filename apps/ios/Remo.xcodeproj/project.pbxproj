@@ -570,7 +570,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.remo.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.remo.timeline;
 				PRODUCT_NAME = Remo;
 				REMO_API_BASE_URL = "http://localhost:8787";
 				SDKROOT = iphoneos;
@@ -588,7 +588,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.remo.app.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.remo.timeline.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Remo.app/Remo";
@@ -605,7 +605,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.remo.app.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.remo.timeline.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Remo.app/Remo";
@@ -688,7 +688,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.remo.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.remo.timeline;
 				PRODUCT_NAME = Remo;
 				REMO_API_BASE_URL = "https://remo-api.just-do-it-my-life.workers.dev";
 				SDKROOT = iphoneos;

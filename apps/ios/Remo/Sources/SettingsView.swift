@@ -141,7 +141,7 @@ struct SettingsView: View {
                             .accessibilityValue(state.videoClipEnabled ? tr("オン") : tr("オフ"))
                             .accessibilityAddTraits(.isToggle)
                             GroupDivider()
-                            ActionRow(systemName: "key", title: tr("AIツールとの接続（MCP）"), subtitle: tr("バックアップした滞在・移動・写真をAIツールから読み取れるようにします"), action: actions.onApiTokens) { RowChevron() }
+                            ActionRow(systemName: "key", title: tr("AIツールとの接続（MCP）"), subtitle: tr("バックアップした滞在・移動・写真をAIツールから読み取り、編集できるようにします"), action: actions.onApiTokens) { RowChevron() }
                         }
 
                         SettingsGroup(tr("アカウント")) {

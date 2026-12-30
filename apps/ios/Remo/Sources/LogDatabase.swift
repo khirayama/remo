@@ -66,7 +66,7 @@ struct RangeSummary: Equatable {
 final class LogDatabase: @unchecked Sendable {
     static let shared = LogDatabase(url: FileManager.default.remoSupportDirectory().appendingPathComponent("remo-timeline.sqlite"))
 
-    private let queue = DispatchQueue(label: "com.remo.app.log-database", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.remo.timeline.log-database", qos: .userInitiated)
     private let connection: SQLiteConnection?
     private var epoch: Int64 = 1
     private let calendar: () -> Calendar

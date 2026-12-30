@@ -19,7 +19,7 @@ run target='booted': build
     fi
 
     xcrun simctl install "$device_udid" build/Build/Products/Debug-iphonesimulator/Remo.app
-    xcrun simctl launch "$device_udid" com.remo.app
+    xcrun simctl launch "$device_udid" com.remo.timeline
 
 build:
     xcodegen generate

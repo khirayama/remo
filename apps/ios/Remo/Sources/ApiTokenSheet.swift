@@ -140,8 +140,8 @@ struct ApiTokenSheet: View {
             }
             Toggle(isOn: $canWrite) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(tr("場所と補正の編集を許可")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
-                    Text(tr("AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。"))
+                    Text(tr("記録の編集を許可")).font(RemoFont.titleSmall).foregroundStyle(RemoStyle.ink)
+                    Text(tr("AIツールが場所名の登録・統合、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）、写真の位置の変更、写真・位置の記録の削除を行えます。補正と写真の位置は元に戻せますが、削除した記録は戻せません。"))
                         .font(RemoFont.bodySmall).foregroundStyle(RemoStyle.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

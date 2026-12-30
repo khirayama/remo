@@ -4,8 +4,8 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.remo.app.backup-refresh</string>
-		<string>com.remo.app.video-backup</string>
+		<string>com.remo.timeline.backup-refresh</string>
+		<string>com.remo.timeline.video-backup</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ja</string>

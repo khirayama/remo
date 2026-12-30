@@ -338,7 +338,7 @@ private enum AuthError: LocalizedError {
 }
 
 enum KeychainToken {
-    private static let service = "com.remo.app.auth"
+    private static let service = "com.remo.timeline.auth"
 
     static func load() -> String? {
         var result: CFTypeRef?
