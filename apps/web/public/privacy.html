@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f4f5f1" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1512" media="(prefers-color-scheme: dark)" />
+    <script src="/theme.js"></script>
+    <meta name="description" content="Remo のプライバシーポリシー / Remo privacy policy" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="/remo-logo.svg" />
+    <title>プライバシーポリシー / Privacy Policy — Remo</title>
+    <style>
+      /* Colors as in src/global.css. */
+      :root { color-scheme: light; --background: #f4f5f1; --surface: #ffffff; --outline: #e2e7e1; --ink: #14291f; --ink-2: #55635a; --green: #2f5a45; }
+      :root[data-theme="dark"] { color-scheme: dark; --background: #0f1512; --surface: #18201c; --outline: #2c3832; --ink: #e6ece7; --ink-2: #b6c1b9; --green: #86d3a9; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--background); color: var(--ink); font: 400 16px/1.8 "Roboto", "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif; }
+      header, main { max-width: 760px; margin: 0 auto; padding: 24px 20px; }
+      header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding-bottom: 0; }
+      header img { display: block; }
+      header .home { display: inline-flex; align-items: center; gap: 10px; margin-right: auto; color: var(--ink); font-weight: 700; font-size: 20px; text-decoration: none; }
+      article + article { margin-top: 64px; padding-top: 40px; border-top: 1px solid var(--outline); }
+      h1 { margin: 0 0 4px; font-size: 28px; line-height: 1.4; }
+      h2 { margin: 40px 0 8px; font-size: 20px; line-height: 1.5; }
+      p, ul { margin: 0 0 14px; }
+      ul { padding-left: 1.4em; }
+      li { margin-bottom: 6px; }
+      a { color: var(--green); }
+      a:focus-visible { outline: 3px solid var(--green); outline-offset: 3px; border-radius: 4px; }
+      .date { color: var(--ink-2); }
+      .table { overflow-x: auto; margin-bottom: 14px; border: 1px solid var(--outline); border-radius: 12px; background: var(--surface); }
+      table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 1.7; }
+      th:first-child { width: 36%; }
+      th, td { padding: 10px 14px; overflow-wrap: anywhere; text-align: left; vertical-align: top; }
+      tr + tr > *, tbody tr > * { border-top: 1px solid var(--outline); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="home" href="/"><img src="/remo-logo.svg" alt="" width="32" height="32" />Remo</a>
+      <a href="#ja">日本語</a>
+      <a href="#en" lang="en">English</a>
+    </header>
+    <main>
+      <article id="ja" lang="ja">
+        <h1>プライバシーポリシー</h1>
+        <p class="date">最終更新日: 2026年12月30日</p>
+        <p>このポリシーは、khirayama（以下「運営者」）が提供するアプリ「Remo」（Android・iOS・Web）が、利用者の情報をどのように扱うかを説明するものです。</p>
+        <p>Remo は、位置情報と写真・動画を日付ごとの地図タイムラインにまとめるアプリです。<strong>ログインしなくても使え、その場合、記録は端末の中だけに保存され、運営者には送られません。</strong>ログインすると、記録がクラウドへバックアップされます。広告は表示せず、広告や行動追跡のための仕組みは入れていません。</p>
+
+        <h2>1. 扱う情報と目的</h2>
+        <div class="table"><table>
+          <thead><tr><th scope="col">情報</th><th scope="col">目的</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">正確な位置情報と時刻</th><td>移動と滞在を地図とタイムラインに表示するため。許可すると自動で記録します。</td></tr>
+            <tr><th scope="row">写真・動画と、その撮影日時・撮影位置</th><td>タイムラインに表示するため。端末の写真ライブラリから読み取ります。</td></tr>
+            <tr><th scope="row">睡眠（就寝・起床の時刻）</th><td>起床した日のタイムラインに表示するため。許可した場合だけ、ヘルスコネクト（Android）・ヘルスケア（iOS）から読み取ります。</td></tr>
+            <tr><th scope="row">身体の動き（歩数、移動や静止の検知）</th><td>静止中に位置の記録間隔を広げ、電池の消費を抑えるため。端末の中で使い、運営者には送りません。</td></tr>
+            <tr><th scope="row">場所の名前、記録の補正、表示の設定</th><td>利用者が入力・選択した内容を表示に反映し、端末間で同期するため。</td></tr>
+            <tr><th scope="row">メールアドレス、パスワード、表示名</th><td>ログインと本人確認、パスワード再設定などの連絡のため。ログイン用のアカウントを作った場合だけ扱います。パスワードは元に戻せない形（ハッシュ）で保存します。表示名にはメールアドレスの「@」より前を使います。</td></tr>
+            <tr><th scope="row">IP アドレス、ブラウザや端末の種類、アクセスとエラーの記録</th><td>ログイン状態の管理、不正利用の防止、障害の調査のため。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="background-location">2. バックグラウンドでの位置情報</h2>
+        <p>Android・iOS では、位置情報を許可すると、<strong>アプリを閉じているときや使用していないときも位置情報を記録します</strong>（「常に許可」を選んだ場合など）。1日の移動と滞在を途切れなくタイムラインにまとめるためです。広告には使いません。記録はアプリの設定からいつでも停止でき、許可は端末の設定から取り消せます。Web では、ページを表示している間だけ記録します。</p>
+
+        <h2>3. クラウドへのバックアップ</h2>
+        <p>ログイン中は、次の情報を運営者のサーバーへ暗号化した通信（HTTPS）で送り、保存します。保存した情報は、利用者本人が他の端末や Web で見るために使います。</p>
+        <ul>
+          <li>位置情報と時刻、写真・動画の撮影日時・位置・枚数</li>
+          <li>縮小した写真、動画から取り出した静止画（元の写真と動画は送りません）</li>
+          <li>設定「動画も低解像度でバックアップ」をオンにした場合だけ、動画の先頭60秒までの低解像度の動画（音声を含む）。既定はオフです</li>
+          <li>睡眠の時刻（読み取りを許可している場合）</li>
+          <li>場所の名前、記録の補正、表示の設定</li>
+        </ul>
+
+        <h2 id="health">4. 健康に関する情報（睡眠）</h2>
+        <p>ヘルスコネクト・ヘルスケアから読み取るのは睡眠だけで、書き込みはしません。タイムラインへの表示、利用者自身による書き出し、ログイン中のバックアップだけに使います。広告に使うこと、販売すること、広告事業者やデータ仲介業者に渡すことはありません。ヘルスコネクトから得た情報の利用は、限定的使用の要件を含む Health Connect Permissions policy に従います。</p>
+
+        <h2>5. 外部のサービス</h2>
+        <p>情報を販売することはありません。アプリを動かすために、次のサービスを使います。それぞれの情報の扱いは、各社のプライバシーポリシーに従います。</p>
+        <ul>
+          <li><strong>Cloudflare</strong>: サーバーとデータの保存先。バックアップした情報、アカウント情報、アクセスの記録を扱います。</li>
+          <li><strong>Resend</strong>: 確認やパスワード再設定のメールの送信。メールアドレスとメールの内容を扱います。</li>
+          <li><strong>Google</strong>: Android の地図（Google Maps）、位置の測位、座標から住所や場所名を調べる処理。Web の文字表示（Google Fonts）。表示する地図の範囲、調べる場所の座標、IP アドレスなどが送られます。</li>
+          <li><strong>Apple</strong>: iOS の地図と、座標から住所や場所名を調べる処理。表示する地図の範囲と、調べる場所の座標などが送られます。</li>
+          <li><strong>OpenStreetMap</strong>: Web の地図。表示する地図の範囲と IP アドレスなどが送られます。</li>
+        </ul>
+        <p>設定でトークンを発行し、AI ツールなどの外部のツールに登録すると、そのツールはバックアップ済みの記録（位置、写真の縮小画像など）を読み取れます。「編集可」のトークンでは記録の変更と削除もできます。発行するかどうかは利用者が選び、トークンは設定からいつでも削除できます。ツールに渡った情報の扱いは、そのツールの提供者の規約に従います。</p>
+        <p>このほか、法令に基づいて求められた場合に、必要な範囲で情報を開示することがあります。</p>
+
+        <h2>6. 端末に保存する情報</h2>
+        <p>記録は端末の中に保存します。Web では、ブラウザの保存領域（IndexedDB・localStorage）と、ログイン状態を保つための Cookie を使います。端末のバックアップ（Google や iCloud など）を有効にしている場合、端末の記録がそのバックアップに含まれることがあります。</p>
+
+        <h2 id="deletion">7. 保存期間と削除</h2>
+        <p>バックアップした情報は、利用者が削除するか、アカウントを削除するまで保存します。</p>
+        <ul>
+          <li><strong>1件ずつ削除</strong>: 位置や時刻などの内容をすぐに消去します。他の端末へ削除を伝えるため、内容を含まない識別子と更新時刻を最長でおよそ400日残します。</li>
+          <li><strong>すべての記録を削除</strong>: アプリの設定から、端末の記録と、ログイン中はクラウドのバックアップを削除できます。他の端末に保存された記録は残ります。</li>
+          <li><strong>アカウントの削除</strong>: Android・iOS・<a href="/">Web</a> の設定の「アカウント」から、パスワードを確認して削除できます。アカウント情報とクラウドのバックアップを削除します。端末の中の記録は残るので、不要な場合は「すべての記録を削除」を行うか、アプリを削除してください。</li>
+          <li><strong>ログインの記録</strong>（IP アドレス、ブラウザや端末の種類）: ログアウトしたとき、または最後の利用からおよそ30日で期限が切れた後に削除します。</li>
+        </ul>
+        <p>削除した写真・動画の画像は、保存先から順次消去します。障害に備えたデータベースの復旧用の控えには、削除した情報がしばらく残ることがあります。</p>
+
+        <h2>8. 利用者ができること</h2>
+        <ul>
+          <li>位置情報、写真、睡眠などの許可を、端末の設定からいつでも取り消す</li>
+          <li>期間を指定して、位置と写真の情報を JSON ファイルに書き出す</li>
+          <li>記録、バックアップ、アカウントを削除する</li>
+          <li>メールアドレスとパスワードを変更する</li>
+        </ul>
+
+        <h2>9. ポリシーの変更</h2>
+        <p>内容を変えるときは、このページを更新し、最終更新日を改めます。</p>
+
+        <h2 id="contact">10. 問い合わせ先</h2>
+        <p>運営者: khirayama<br />問い合わせ: <a href="https://github.com/khirayama/remo/issues">GitHub Issues（khirayama/remo）</a></p>
+        <p>GitHub Issues に書いた内容は誰でも読めます。メールアドレスや位置情報などの個人情報は書かないでください。</p>
+      </article>
+
+      <article id="en" lang="en">
+        <h1>Privacy Policy</h1>
+        <p class="date">Last updated: December 30, 2026</p>
+        <p>This policy explains how Remo (Android, iOS and web), an app provided by khirayama (“we”), handles your information.</p>
+        <p>Remo turns your location, photos and videos into a map timeline for each day. <strong>You can use it without signing in. Your records then stay on your device and are not sent to us.</strong> When you sign in, your records are backed up to the cloud. Remo shows no ads and contains nothing for advertising or behavioral tracking.</p>
+
+        <h2>1. Information we handle and why</h2>
+        <div class="table"><table>
+          <thead><tr><th scope="col">Information</th><th scope="col">Purpose</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Precise location and time</th><td>To show your movements and stays on the map and timeline. Recorded automatically once you allow it.</td></tr>
+            <tr><th scope="row">Photos and videos, with the time and place they were taken</th><td>To show them on the timeline. Read from the photo library on your device.</td></tr>
+            <tr><th scope="row">Sleep (bedtime and wake-up time)</th><td>To show it on the day you woke up. Read from Health Connect (Android) or Health (iOS) only if you allow it.</td></tr>
+            <tr><th scope="row">Physical activity (steps, detection of moving or staying still)</th><td>To record location less often while you are still and save battery. Used on your device and not sent to us.</td></tr>
+            <tr><th scope="row">Place names, corrections and display settings</th><td>To apply what you entered or chose, and to sync it between your devices.</td></tr>
+            <tr><th scope="row">Email address, password and display name</th><td>To sign you in, verify you and send mail such as password resets. Only if you create an account. Passwords are stored as a hash that cannot be reversed. The display name is the part of your email address before the “@”.</td></tr>
+            <tr><th scope="row">IP address, browser or device type, access and error logs</th><td>To manage sign-ins, prevent abuse and investigate failures.</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2>2. Location in the background</h2>
+        <p>On Android and iOS, once you allow location access, <strong>Remo records your location even when the app is closed or not in use</strong> (for example when you choose “Allow all the time”). This is needed to build a timeline of your day without gaps. It is not used for advertising. You can stop recording at any time in the app’s settings and withdraw the permission in your device’s settings. On the web, location is recorded only while the page is visible.</p>
+
+        <h2>3. Cloud backup</h2>
+        <p>While you are signed in, the following is sent to our server over an encrypted connection (HTTPS) and stored there, so that you can see it on your other devices and on the web.</p>
+        <ul>
+          <li>Location and time, and the time, place and number of photos and videos</li>
+          <li>Reduced copies of photos and still images taken from videos (the original photos and videos are not sent)</li>
+          <li>Only if you turn on the low resolution video backup setting: a low resolution copy of up to the first 60 seconds of each video, with sound. It is off by default</li>
+          <li>Sleep times, if you allow Remo to read them</li>
+          <li>Place names, corrections and display settings</li>
+        </ul>
+
+        <h2>4. Health information (sleep)</h2>
+        <p>Remo reads only sleep from Health Connect and Health, and writes nothing to them. It is used only to show it on your timeline, to include it in exports you make, and to back it up while you are signed in. It is never used for advertising, sold, or passed to advertisers or data brokers. The use of information received from Health Connect will adhere to the Health Connect Permissions policy, including the Limited Use requirements.</p>
+
+        <h2>5. Third-party services</h2>
+        <p>We do not sell your information. Remo relies on the following services, each of which handles information under its own privacy policy.</p>
+        <ul>
+          <li><strong>Cloudflare</strong>: hosting and storage. Handles backups, account information and access logs.</li>
+          <li><strong>Resend</strong>: sends confirmation and password reset mail. Handles your email address and the content of the mail.</li>
+          <li><strong>Google</strong>: the map (Google Maps), positioning and the lookup of addresses and place names on Android, and fonts (Google Fonts) on the web. Receives, for example, the map area shown, the coordinates looked up and your IP address.</li>
+          <li><strong>Apple</strong>: the map and the lookup of addresses and place names on iOS. Receives, for example, the map area shown and the coordinates looked up.</li>
+          <li><strong>OpenStreetMap</strong>: the map on the web. Receives, for example, the map area shown and your IP address.</li>
+        </ul>
+        <p>If you create a token in the settings and give it to an external tool such as an AI tool, that tool can read your backed-up records, including location and reduced photos. A token that allows editing can also change and delete records. Creating one is your choice, and you can delete it in the settings at any time. What the tool does with the information is governed by its provider’s terms.</p>
+        <p>We may also disclose information to the extent required by law.</p>
+
+        <h2>6. Information stored on your device</h2>
+        <p>Your records are stored on your device. The web app uses browser storage (IndexedDB and localStorage) and cookies that keep you signed in. If device backup (such as Google or iCloud) is turned on, it may include the records on your device.</p>
+
+        <h2 id="deletion-en">7. Retention and deletion</h2>
+        <p>Backed-up information is kept until you delete it or delete your account.</p>
+        <ul>
+          <li><strong>Deleting one record</strong> erases its content, such as place and time, right away. An identifier and an update time without that content are kept for up to about 400 days so that your other devices learn of the deletion.</li>
+          <li><strong>Deleting all records</strong> in the app’s settings removes the records on the device and, while you are signed in, the cloud backup. Records stored on your other devices remain.</li>
+          <li><strong>Deleting your account</strong>: open “Account” in the settings on Android, iOS or the <a href="/">web</a> and confirm with your password. This deletes your account information and cloud backup. Records on your device remain; delete all records or uninstall the app if you no longer need them.</li>
+          <li><strong>Sign-in records</strong> (IP address, browser or device type) are deleted when you sign out, or after the sign-in expires about 30 days after its last use.</li>
+        </ul>
+        <p>Images of deleted photos and videos are erased from storage progressively. Database copies kept for disaster recovery may hold deleted information for some time.</p>
+
+        <h2>8. Your choices</h2>
+        <ul>
+          <li>Withdraw access to location, photos, sleep and more at any time in your device’s settings</li>
+          <li>Export your location and photo information for a chosen period as a JSON file</li>
+          <li>Delete records, backups and your account</li>
+          <li>Change your email address and password</li>
+        </ul>
+
+        <h2>9. Changes to this policy</h2>
+        <p>When this policy changes, we update this page and the date above.</p>
+
+        <h2>10. Contact</h2>
+        <p>Provider: khirayama<br />Contact: <a href="https://github.com/khirayama/remo/issues">GitHub Issues (khirayama/remo)</a></p>
+        <p>Anyone can read what you post on GitHub Issues. Please do not include personal information such as your email address or location.</p>
+      </article>
+    </main>
+  </body>
+</html>

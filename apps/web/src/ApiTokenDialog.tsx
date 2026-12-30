@@ -100,8 +100,8 @@ export function ApiTokenDialog({ onDismiss, onUnauthorized }: { onDismiss: () =>
       <button type="submit" className="filled-button" disabled={busy || tokens === undefined}>{t("発行")}</button>
     </form>
     <div className="token-scope">
-      <span><strong>{t("場所と補正の編集を許可")}</strong><small>{t("AIツールが場所名の登録・統合や、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）を行えます。記録そのものは変更されず、補正はアプリから取り消せます。")}</small></span>
-      <Switch checked={scope === "write"} label={t("場所と補正の編集を許可")} onChange={() => { if (!busy) setScope((current) => current === "write" ? "read" : "write"); }}/>
+      <span><strong>{t("記録の編集を許可")}</strong><small>{t("AIツールが場所名の登録・統合、滞在の補正（測位の除外・滞在をつなげる・滞在ではない）、写真の位置の変更、写真・位置の記録の削除を行えます。補正と写真の位置は元に戻せますが、削除した記録は戻せません。")}</small></span>
+      <Switch checked={scope === "write"} label={t("記録の編集を許可")} onChange={() => { if (!busy) setScope((current) => current === "write" ? "read" : "write"); }}/>
     </div>
     {error && <p className="field-error" role="alert">{error}</p>}
     {tokens === undefined

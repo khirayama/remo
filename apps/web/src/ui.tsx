@@ -116,9 +116,9 @@ export function IconButton({ icon, label, onClick, disabled, className = "", ico
 /** The launcher mark from apps/android ic_launcher_foreground.xml. */
 export function AppMark({ size = 28 }: { size?: number }) {
   const gradientId = useId();
-  return <svg width={size} height={size} viewBox="17 14 74 74" aria-hidden="true">
-    <defs><linearGradient id={gradientId} x1="25" y1="23" x2="84" y2="84" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#43F2A5"/><stop offset=".3" stopColor="#2CE9A9"/><stop offset=".57" stopColor="#10D5C3"/><stop offset=".8" stopColor="#0BC8DD"/><stop offset="1" stopColor="#0AA9B9"/></linearGradient></defs>
-    <path fill={`url(#${gradientId})`} fillRule="evenodd" d="M54,17C64,17 71,23 76,33C81,43 84,53 84,59C84,68 78,73 70,77C61,81 50,84 42,84C34,84 27,80 23,74C19,68 20,59 24,51C28,42 31,32 36,25C41,18 47,17 54,17ZM54,37C58.6,37 61.82,39.74 64.12,44.34C66.42,49 67.8,53.54 67.8,56.3C67.8,60.44 65.04,62.74 61.36,64.58C57.22,66.42 52.16,67.8 48.48,67.8C44.8,67.8 41.58,65.96 39.74,63.2C37.9,60.44 38.36,56.3 40.2,52.62C42.04,48.48 43.42,43.88 45.72,40.66C48.02,37.44 50.78,37 54,37Z"/>
+  return <svg width={size} height={size} viewBox="26.6 26.6 54.8 54.8" aria-hidden="true">
+    <defs><linearGradient id={gradientId} x1="33.5" y1="33.5" x2="78" y2="78" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#62C79A"/><stop offset=".3" stopColor="#4DBB9C"/><stop offset=".57" stopColor="#38AB9E"/><stop offset=".8" stopColor="#2F9C9F"/><stop offset="1" stopColor="#298C98"/></linearGradient></defs>
+    <path fill={`url(#${gradientId})`} fillRule="evenodd" d="M66.39 35.05 A50.4 50.4 0 0 1 77.3 53.95 A16.8 16.8 0 0 1 64.91 75.4 A50.4 50.4 0 0 1 43.09 75.4 A16.8 16.8 0 0 1 30.7 53.95 A50.4 50.4 0 0 1 41.61 35.05 A16.8 16.8 0 0 1 66.39 35.05 Z M58.13 42.62 A39.2 39.2 0 0 1 66.62 57.32 A5.6 5.6 0 0 1 62.49 64.47 A39.2 39.2 0 0 1 45.51 64.47 A5.6 5.6 0 0 1 41.38 57.32 A39.2 39.2 0 0 1 49.87 42.62 A5.6 5.6 0 0 1 58.13 42.62 Z"/>
   </svg>;
 }
 

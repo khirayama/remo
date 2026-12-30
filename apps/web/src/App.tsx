@@ -1589,7 +1589,7 @@ function SettingsScreen({ user, captureEnabled, captureIssue, syncState, rejecte
       {user ? <SettingsGroup title={t("バックアップ")}>
         <ActionRow icon={lastBackupAt ? "cloudDone" : "cloudUpload"} title={syncState} subtitle={lastBackupAt ? t("最終バックアップ {0}", formatBackupTime(lastBackupAt)) : t("まだバックアップされていません")} trailing={<button type="button" className="text-button" aria-label={t("今すぐバックアップ")} onClick={onBackup}>{t("今すぐ")}</button>}/>
         {rejectedCount > 0 && <ActionRow icon="errorOutline" title={t("バックアップできない記録 {0}件", rejectedCount)} subtitle={t("サーバーが受け付けなかった記録です。編集すると再送します")} as="div"/>}
-        <ActionRow icon="key" title={t("AIツールとの接続（MCP）")} subtitle={t("バックアップした滞在・移動・写真をAIツールから読み取れるようにします")} trailing={<Chevron/>} onClick={onOpenApiTokens}/>
+        <ActionRow icon="key" title={t("AIツールとの接続（MCP）")} subtitle={t("バックアップした滞在・移動・写真をAIツールから読み取り、編集できるようにします")} trailing={<Chevron/>} onClick={onOpenApiTokens}/>
       </SettingsGroup> : <section className="settings-group"><h2>{t("バックアップ")}</h2><div className="grouped-surface backup-card">
         <div><Icon name="cloudUpload" className="tint-green"/><span><strong>{t("クラウドにバックアップ")}</strong><small>{t("ログインすると記録と、写真・動画の縮小画像をバックアップします。元の写真と動画は送信しません。")}</small></span></div>
         <button type="button" className="filled-button wide" onClick={onOpenAuth}>{t("ログイン・新規登録")}</button>
