@@ -114,6 +114,10 @@ declare module "@remo/timeline-map" {
 
   export function buildTimelineSnapshot(events: LifeEvent[], adjustments?: TimelineAdjustments): TimelineAnalysis & { activities: TimelineActivity[] };
 
+  export const PHOTO_LOCATION_SUGGESTION_WINDOW_MS: number;
+
+  export function suggestPhotoLocation(event: LifeEvent, events: LifeEvent[]): { latitude: number; longitude: number; timeDistanceMs: number } | undefined;
+
   export function findOutlierCandidates(analysis: TimelineAnalysis): OutlierCandidate[];
 
   export function withoutExcludedSamples(events: LifeEvent[], corrections: TimelineCorrection[] | undefined): LifeEvent[];

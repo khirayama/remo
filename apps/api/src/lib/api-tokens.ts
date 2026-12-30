@@ -30,7 +30,7 @@ export function generateApiToken(): string {
 
 /**
  * What a token may do: `read` reads the backup; `write` may also change named
- * places and timeline corrections (never the records themselves).
+ * places, timeline corrections and photo locations, and delete single records.
  */
 export type ApiTokenScope = "read" | "write";
 

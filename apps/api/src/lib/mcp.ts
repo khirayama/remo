@@ -3,7 +3,9 @@ import {
   buildTimelineSnapshot,
   distanceMeters,
   findOutlierCandidates,
+  PHOTO_LOCATION_SUGGESTION_WINDOW_MS,
   placeAnchors,
+  suggestPhotoLocation,
   withoutExcludedSamples,
   type LifeEvent,
   type NamedPlace,
@@ -24,7 +26,19 @@ import {
   type Correction,
   type CorrectionKind,
 } from "./corrections";
-import { CHUNK_MS, EVENT_COLUMNS, mapEvent, parseChunk, sampleEvent, type TimelineEvent } from "./life-events";
+import {
+  CHUNK_MS,
+  EVENT_COLUMNS,
+  mapEvent,
+  parseChunk,
+  readLocationSample,
+  sampleEvent,
+  WriteConflictError,
+  writeEvents,
+  writePhotoLocation,
+  type PhotoLocationChange,
+  type TimelineEvent,
+} from "./life-events";
 import { frameKey, idPattern, listPreviews, readPreview } from "./photos";
 import { listVideoMedia } from "./videos";
 import {
@@ -43,9 +57,11 @@ import {
 // user's cloud backup. It answers with the same stays and movements the app's
 // Timeline shows, computed by the web app's timeline algorithm with the user's
 // corrections and named places laid over the records, and with the reduced
-// photo previews of the backup. A token with the write scope may also change
-// those corrections and places, never the records. Only what was backed up is
-// visible: records kept on a device without signing in are not.
+// photo previews of the backup. A token with the write scope may also make the
+// edits the apps offer: corrections, places, the location of a photo, and the
+// deletion of single records. Devices receive them with their next sync. Only
+// what was backed up is visible: records kept on a device without signing in
+// are not.
 
 export const MAX_RANGE_DAYS = 31;
 // One parallel edit of a place wins per round, so this many can run at once.
@@ -322,7 +338,20 @@ function photoOutput(photo: TimelineEvent, timeZone: string) {
     count: photo.photoCount,
     latitude: photo.latitude === null ? null : round(photo.latitude, 5),
     longitude: photo.longitude === null ? null : round(photo.longitude, 5),
+    locationSource: photo.locationSource,
+    ...(photo.originalLatitude !== null && photo.originalLongitude !== null
+      && (photo.originalLatitude !== photo.latitude || photo.originalLongitude !== photo.longitude)
+      ? { originalLatitude: round(photo.originalLatitude, 5), originalLongitude: round(photo.originalLongitude, 5) }
+      : {}),
   };
+}
+
+async function readPhotoRecord(db: D1Database, userId: string, photoId: string): Promise<TimelineEvent> {
+  const row = await db.prepare(
+    `SELECT ${EVENT_COLUMNS} FROM life_event WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NULL`,
+  ).bind(userId, photoId).first<Record<string, unknown>>();
+  if (!row) throw new ToolError(`Photo record not found: ${photoId}`);
+  return mapEvent(row);
 }
 
 function base64(buffer: ArrayBuffer): string {
@@ -539,7 +568,7 @@ const runContentTool = async (tool: string, run: () => Promise<ToolContent[]>) =
     if (error instanceof ToolError) {
       return { content: [{ type: "text" as const, text: error.message }], isError: true };
     }
-    if (error instanceof CorrectionLimitError || error instanceof PlaceLimitError) {
+    if (error instanceof CorrectionLimitError || error instanceof PlaceLimitError || error instanceof WriteConflictError) {
       return { content: [{ type: "text" as const, text: error.message }], isError: true };
     }
     console.error(JSON.stringify({
@@ -561,15 +590,23 @@ const READ_INSTRUCTIONS = [
   "The timeline already includes the corrections the user made (list_corrections) and stays at named places carry the place.",
 ];
 
+// Without this, a client with a read-only token concludes that Remo cannot be edited at all.
+const READ_ONLY_INSTRUCTIONS = [
+  "This token is read-only. When the user asks to name or label a place (場所に名前を付ける, ラベル), correct the timeline, or change or delete a record, say that it needs a token with editing allowed, which they can issue in the Remo app under Settings > Backup > Connect AI tools (MCP), \"Allow editing records\" (設定 > バックアップ > AIツールとの接続（MCP）, 「記録の編集を許可」), and connect with that token instead.",
+];
+
 const WRITE_INSTRUCTIONS = [
-  "This token may also correct the timeline and manage named places (補正, 統合, 場所名). Corrections never change the recorded data and every one can be undone with delete_correction; the user's apps show them and can undo them too.",
+  "This token may also edit: correct the timeline, manage named places, set the location of photos and delete single records (補正, 統合, 場所名, 写真の位置, 削除). The user's apps receive every edit with their next sync.",
+  "To name or label the place of a stay (場所に名前を付ける, ラベル), call save_place with the stay's coordinate; when the stay already has a place, pass its placeId to rename it.",
+  "Corrections never change the recorded data and every one can be undone with delete_correction; the user's apps show them and can undo them too. A photo's own location is kept when it is changed, and restore_photo_location brings it back.",
+  "delete_photo_record and delete_location_sample cannot be undone: use them only for records the user asked to delete, and confirm with the user which ones first. For a fix that jumped off the route prefer exclude_location_samples.",
   "To tidy up a period, call suggest_corrections, check doubtful candidates with get_location_samples or get_timeline, apply the ones that are clearly right, and tell the user what you changed. Ask before broad or uncertain changes, and before merging or deleting places.",
 ];
 
 export function createServer(db: D1Database, previews: R2Bucket, userId: string, scope: ApiTokenScope = "read"): McpServer {
   const server = new McpServer(
-    { name: "remo", title: "Remo", version: "1.2.0" },
-    { instructions: [...READ_INSTRUCTIONS, ...(scope === "write" ? WRITE_INSTRUCTIONS : [])].join(" ") },
+    { name: "remo", title: "Remo", version: "1.3.0" },
+    { instructions: [...READ_INSTRUCTIONS, ...(scope === "write" ? WRITE_INSTRUCTIONS : READ_ONLY_INSTRUCTIONS)].join(" ") },
   );
 
   server.registerTool(
@@ -693,7 +730,7 @@ export function createServer(db: D1Database, previews: R2Bucket, userId: string,
     {
       title: "Get raw location samples",
       description:
-        `Get the recorded location fixes in a window of at most ${MAX_SAMPLE_WINDOW_MS / 3_600_000} hours within one local day, to check a suspected jump or stay. Each fix has its accuracy, whether an exclude correction removes it, whether it is part of a stay, and where the timeline draws it when that differs from the recorded coordinate. deviceStartedAt is present when the device clock was wrong: it is the time the clock showed, and at is the corrected time.`,
+        `Get the recorded location fixes in a window of at most ${MAX_SAMPLE_WINDOW_MS / 3_600_000} hours within one local day, to check a suspected jump or stay. Each fix has its accuracy, whether an exclude correction removes it, whether it is part of a stay, and where the timeline draws it when that differs from the recorded coordinate. deviceStartedAt is present when the device clock was wrong: it is the time the clock showed, and at is the corrected time.${scope === "write" ? " sampleId identifies a fix for delete_location_sample." : ""}`,
       inputSchema: z.object({ startedAt: instantSchema, endedAt: instantSchema, timeZone: timeZoneSchema }),
       annotations: { readOnlyHint: true },
     },
@@ -718,6 +755,7 @@ export function createServer(db: D1Database, previews: R2Bucket, userId: string,
           .map((event) => {
             const location = drawn.get(event.id);
             return {
+              ...(scope === "write" ? { sampleId: event.id } : {}),
               at: formatLocal(Date.parse(event.startedAt), timeZone),
               latitude: round(event.latitude!, 5),
               longitude: round(event.longitude!, 5),
@@ -732,13 +770,6 @@ export function createServer(db: D1Database, previews: R2Bucket, userId: string,
       }),
   );
 
-  const photoRecord = async (photoId: string): Promise<TimelineEvent> => {
-    const row = await db.prepare(
-      `SELECT ${EVENT_COLUMNS} FROM life_event WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NULL`,
-    ).bind(userId, photoId).first<Record<string, unknown>>();
-    if (!row) throw new ToolError(`Photo record not found: ${photoId}`);
-    return mapEvent(row);
-  };
   /** The image, or nothing when R2 no longer has it. */
   const imageContent = async (object: R2ObjectBody | null): Promise<ToolContent[]> =>
     object ? [{ type: "image", data: base64(await object.arrayBuffer()), mimeType: "image/jpeg" }] : [];
@@ -748,7 +779,7 @@ export function createServer(db: D1Database, previews: R2Bucket, userId: string,
     {
       title: "List photo records",
       description:
-        `List the user's photo and video records in a date range (at most ${MAX_RANGE_DAYS} days, both ends included), in time order. A record groups count photos taken close together; at is its time, and latitude/longitude are null when the location is unknown. imageCount is how many previews are backed up; for records from an early version of the app it can be 0 until get_photo_images is first called. frameCount, on video records, is how many still frames get_video_frames can return. To find the photos of a stay, match at against the stay's times from get_timeline. At most ${MAX_PHOTO_RECORDS} records are returned; pass nextOffset as offset for the rest.`,
+        `List the user's photo and video records in a date range (at most ${MAX_RANGE_DAYS} days, both ends included), in time order. A record groups count photos taken close together; at is its time, and latitude/longitude are null when the location is unknown. locationSource says where the location comes from: exif or null (the photo itself), inferred (the location log), manual (set by the user or an AI tool) or removed; originalLatitude/originalLongitude are the photo's own location when it was changed from that. imageCount is how many previews are backed up; for records from an early version of the app it can be 0 until get_photo_images is first called. frameCount, on video records, is how many still frames get_video_frames can return. To find the photos of a stay, match at against the stay's times from get_timeline. At most ${MAX_PHOTO_RECORDS} records are returned; pass nextOffset as offset for the rest.`,
       inputSchema: z.object({
         from: dateSchema.describe("First local calendar date (yyyy-MM-dd)"),
         to: dateSchema.describe("Last local calendar date (yyyy-MM-dd), included"),
@@ -802,7 +833,7 @@ export function createServer(db: D1Database, previews: R2Bucket, userId: string,
     },
     ({ photoId, timeZone, offset }) =>
       runContentTool("get_photo_images", async () => {
-        const photo = await photoRecord(photoId);
+        const photo = await readPhotoRecord(db, userId, photoId);
         const digests = await listPreviews(db, previews, userId, photoId);
         const end = offset + MAX_IMAGES_PER_CALL;
         const images = (await Promise.all(digests.slice(offset, end)
@@ -834,7 +865,7 @@ export function createServer(db: D1Database, previews: R2Bucket, userId: string,
     },
     ({ photoId, timeZone, offset }) =>
       runContentTool("get_video_frames", async () => {
-        const photo = await photoRecord(photoId);
+        const photo = await readPhotoRecord(db, userId, photoId);
         const [posters, videos] = await Promise.all([listPreviews(db, previews, userId, photoId), listVideoMedia(db, userId, photoId)]);
         const all = videos.flatMap(({ poster, frames }) => frames.map((frame) => ({ poster, ...frame })));
         const end = offset + MAX_IMAGES_PER_CALL;
@@ -967,7 +998,7 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
     {
       title: "Name or edit a place",
       description:
-        "Create a named place (name, latitude and longitude required), or with placeId change its name, coordinate or radius. Stays within the radius of the place's coordinate or of one of its anchors show its name. Use coordinates of stays from get_timeline or list_stays.",
+        "Name (label) a place, or edit one. Create a named place (name, latitude and longitude required), or with placeId change its name, coordinate or radius. Stays within the radius of the place's coordinate or of one of its anchors show its name. Use coordinates of stays from get_timeline or list_stays.",
       inputSchema: z.object({
         placeId: z.string().min(1).max(120).optional(),
         name: z.string().trim().min(1).max(MAX_PLACE_NAME_LENGTH).optional(),
@@ -1102,6 +1133,133 @@ function registerWriteTools(server: McpServer, db: D1Database, userId: string) {
         await savePlaces([{ ...place, name: "", deleted: true, updatedAt: nextUpdatedAt(place) }], [place]);
         return { deleted: { id: place.id, name: place.name } };
       })),
+  );
+
+  const photoId = z.string().regex(idPattern, "Use a photoId from list_photos");
+
+  /** The position the location log gives for the time of a photo, as the apps suggest it. */
+  const loggedPhotoLocation = async (photo: TimelineEvent) => {
+    // Wider than the suggestion looks, so jumps in the track are corrected as in the apps.
+    const from = photo.startedAt - PHOTO_LOCATION_SUGGESTION_WINDOW_MS * 4;
+    const to = photo.startedAt + PHOTO_LOCATION_SUGGESTION_WINDOW_MS * 4;
+    const [events, corrections] = await Promise.all([
+      new BackupReader(db, userId).events(from, to),
+      readCorrectionsInRange(db, userId, from, to),
+    ]);
+    const suggestion = suggestPhotoLocation(toLifeEvent(photo), withoutExcludedSamples(events, corrections));
+    if (!suggestion) {
+      throw new ToolError(`No location was recorded within ${minutes(PHOTO_LOCATION_SUGGESTION_WINDOW_MS)} minutes of the photo. Pass latitude and longitude.`);
+    }
+    return { latitude: suggestion.latitude, longitude: suggestion.longitude };
+  };
+  const changePhotoLocation = async (id: string, change: PhotoLocationChange, timeZone: string) => {
+    if (!await writePhotoLocation(db, userId, id, change)) throw new ToolError(`Photo record not found: ${id}`);
+    return { photo: photoOutput(await readPhotoRecord(db, userId, id), timeZone) };
+  };
+
+  server.registerTool(
+    "set_photo_location",
+    {
+      title: "Set a photo's location",
+      description:
+        "Set where a photo or video record (photoId from list_photos) was taken. Pass latitude and longitude, or leave both out to take the position from the location log around the photo's time. The photo's own location is kept; undo with restore_photo_location.",
+      inputSchema: z.object({
+        photoId,
+        latitude: coordinate.latitude.optional(),
+        longitude: coordinate.longitude.optional(),
+        timeZone: timeZoneSchema,
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    ({ photoId: id, latitude, longitude, timeZone }) =>
+      runTool("set_photo_location", async () => {
+        if ((latitude === undefined) !== (longitude === undefined)) throw new ToolError("Pass latitude and longitude together.");
+        if (latitude === 0 && longitude === 0) throw new ToolError("0, 0 stands for an unknown location. Use remove_photo_location.");
+        if (latitude !== undefined && longitude !== undefined) {
+          return changePhotoLocation(id, { source: "manual", latitude, longitude }, timeZone);
+        }
+        const logged = await loggedPhotoLocation(await readPhotoRecord(db, userId, id));
+        return changePhotoLocation(id, { source: "inferred", ...logged }, timeZone);
+      }),
+  );
+
+  server.registerTool(
+    "restore_photo_location",
+    {
+      title: "Restore a photo's own location",
+      description: "Put a photo or video record back to the location it was taken with, after set_photo_location, remove_photo_location or a change in the app.",
+      inputSchema: z.object({ photoId, timeZone: timeZoneSchema }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    ({ photoId: id, timeZone }) =>
+      runTool("restore_photo_location", async () => {
+        const photo = await readPhotoRecord(db, userId, id);
+        if (photo.originalLatitude === null || photo.originalLongitude === null) {
+          throw new ToolError("The record has no other location to restore: it was never changed, or the photo came without one.");
+        }
+        return changePhotoLocation(id, { source: "exif" }, timeZone);
+      }),
+  );
+
+  server.registerTool(
+    "remove_photo_location",
+    {
+      title: "Remove a photo's location",
+      description: "Show a photo or video record without a location. The photo's own location is kept; undo with restore_photo_location.",
+      inputSchema: z.object({ photoId, timeZone: timeZoneSchema }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    ({ photoId: id, timeZone }) =>
+      runTool("remove_photo_location", () => changePhotoLocation(id, { source: "removed" }, timeZone)),
+  );
+
+  /** Deletes a record for good, dated so that no device's copy of it counts as newer. */
+  const deleteRecord = async (event: TimelineEvent) => {
+    const { deleted } = await writeEvents(db, userId, [], [{
+      id: event.id,
+      deletedAt: Math.max(Date.now(), event.updatedAt),
+      startedAt: event.startedAt,
+      source: event.source,
+    }]);
+    if (!deleted) throw new ToolError("The record was changed or deleted by another request. Read it again.");
+  };
+
+  server.registerTool(
+    "delete_photo_record",
+    {
+      title: "Delete a photo record",
+      description:
+        "Delete one photo or video record (photoId from list_photos) with all its backed-up previews, from the backup and from the timeline on every device. The original photos in the device's library stay. This cannot be undone: confirm with the user first.",
+      inputSchema: z.object({ photoId, timeZone: timeZoneSchema }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    ({ photoId: id, timeZone }) =>
+      runTool("delete_photo_record", async () => {
+        const photo = await readPhotoRecord(db, userId, id);
+        await deleteRecord(photo);
+        return { deleted: photoOutput(photo, timeZone) };
+      }),
+  );
+
+  server.registerTool(
+    "delete_location_sample",
+    {
+      title: "Delete a location fix",
+      description:
+        "Delete one recorded location fix (sampleId from get_location_samples) from the backup and from every device. Returns the timeline of its day. This cannot be undone: confirm with the user first. To only leave a wrong fix out of the timeline, use exclude_location_samples, which can be undone.",
+      inputSchema: z.object({ sampleId: z.string().min(1).max(120), timeZone: timeZoneSchema }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    ({ sampleId, timeZone }) =>
+      runTool("delete_location_sample", async () => {
+        const sample = await readLocationSample(db, userId, sampleId);
+        if (!sample) throw new ToolError(`Location fix not found: ${sampleId}`);
+        await deleteRecord(sample);
+        return {
+          deleted: { sampleId, at: formatLocal(sample.startedAt, timeZone) },
+          days: await affectedDays(sample.startedAt, sample.startedAt, timeZone),
+        };
+      }),
   );
 }
 

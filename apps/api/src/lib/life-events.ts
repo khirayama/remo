@@ -873,49 +873,31 @@ function addTo<K, V>(map: Map<K, V[]>, key: K, value: V) {
   else map.set(key, [value]);
 }
 
-// One malformed item must not block the rest of a device's upload queue: valid
-// items are applied and invalid ones are reported back so the client can stop
-// retrying them. Only a malformed request body is rejected as a whole.
-lifeEventRoutes.post("/events/batch", async (c) => {
-  const user = c.get("user");
-  const body = await c.req.json<{ events?: unknown; deletions?: unknown }>().catch(() => null);
-  const rawEvents = body?.events ?? [];
-  const rawDeletions = body?.deletions ?? [];
-  if (!isObject(body) || !Array.isArray(rawEvents) || !Array.isArray(rawDeletions)
-    || rawEvents.length + rawDeletions.length === 0 || rawEvents.length + rawDeletions.length > MAX_BATCH_ITEMS) {
-    return c.json({ error: { code: "invalid_batch", message: `events and deletions must contain 1-${MAX_BATCH_ITEMS} items in total` } }, 400);
-  }
+export class PhotoEventLimitError extends Error {}
+export class WriteConflictError extends Error {}
 
-  const now = Date.now();
-  const rejected: BatchRejection[] = [];
-  const events: TimelineEvent[] = [];
-  const eventIndexes = new Map<TimelineEvent, number>();
-  for (const [index, value] of rawEvents.entries()) {
-    const parsed = isObject(value) ? normalizeEvent(value, now) : { error: "must be an object" };
-    if (parsed.data) {
-      events.push(parsed.data);
-      eventIndexes.set(parsed.data, index);
-    } else rejected.push({ kind: "event", index, id: rejectedId(value), message: parsed.error ?? "invalid" });
-  }
-  const deletions: EventDeletion[] = [];
-  for (const [index, value] of rawDeletions.entries()) {
-    const parsed = isObject(value) ? normalizeDeletion(value, now) : { error: "must be an object" };
-    if (parsed.data) deletions.push(parsed.data);
-    else rejected.push({ kind: "deletion", index, id: rejectedId(value), message: parsed.error ?? "invalid" });
-  }
-
-  const db = c.env.DB;
+/**
+ * Writes validated records and deletions, for a device's upload and for the
+ * MCP tools. Records the account has no room for go to [onReject].
+ */
+export async function writeEvents(
+  db: D1Database,
+  userId: string,
+  events: TimelineEvent[],
+  deletions: EventDeletion[],
+  onReject: (event: TimelineEvent, message: string) => void = () => {},
+): Promise<{ accepted: number; changed: number; deleted: number }> {
   let photoEvents = events.filter((event) => event.source === "photo");
   let accepted = events.length;
   const rejectEvent = (event: TimelineEvent, message: string) => {
     accepted -= 1;
-    rejected.push({ kind: "event", index: eventIndexes.get(event) ?? -1, id: event.id, message });
+    onReject(event, message);
   };
   if (photoEvents.length) {
     // Kept by triggers on life_event (migration 0023), which also enforce the
     // limit when two uploads race past this check.
     const row = await db.prepare("SELECT photo_count FROM user_sync_state WHERE user_id = ?1")
-      .bind(user.id).first<{ photo_count: number }>();
+      .bind(userId).first<{ photo_count: number }>();
     let remaining = Math.max(0, MAX_PHOTO_EVENTS_PER_USER - (finiteNumber(row?.photo_count) ?? 0));
     if (remaining < photoEvents.length) {
       // Records that take no new capacity: already live photos, and uploads
@@ -925,7 +907,7 @@ lifeEventRoutes.post("/events/batch", async (c) => {
         const { results } = await db.prepare(
           `SELECT id, source = 'photo' AND deleted_at IS NULL AS live, client_updated_at FROM life_event
            WHERE user_id = ?1 AND id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
-        ).bind(user.id, ...group.map((event) => event.id))
+        ).bind(userId, ...group.map((event) => event.id))
           .all<{ id: string; live: number; client_updated_at: number }>();
         results.forEach((current) => stored.set(current.id, {
           live: current.live === 1,
@@ -990,7 +972,7 @@ lifeEventRoutes.post("/events/batch", async (c) => {
     for (const group of groupsOf(unresolved, ID_LOOKUP_SIZE)) {
       const { results } = await db.prepare(
         `SELECT id FROM life_event WHERE user_id = ?1 AND id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
-      ).bind(user.id, ...group.map((deletion) => deletion.id)).all<{ id: string }>();
+      ).bind(userId, ...group.map((deletion) => deletion.id)).all<{ id: string }>();
       results.forEach((row) => known.add(row.id));
     }
     const missing = new Map<string, EventDeletion>();
@@ -1002,7 +984,7 @@ lifeEventRoutes.post("/events/batch", async (c) => {
       const { results } = await db.prepare(
         `SELECT event_id, bucket FROM location_sample_index
          WHERE user_id = ?1 AND event_id IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
-      ).bind(user.id, ...group.map((deletion) => deletion.id)).all<{ event_id: string; bucket: number }>();
+      ).bind(userId, ...group.map((deletion) => deletion.id)).all<{ event_id: string; bucket: number }>();
       for (const row of results) {
         const deletion = missing.get(row.event_id);
         if (deletion) addTo(pendingRemovals, row.bucket, deletion);
@@ -1023,14 +1005,14 @@ lifeEventRoutes.post("/events/batch", async (c) => {
     if (buckets.length) {
       const pendingIds = new Set([...pendingUpserts.values()].flat().map((event) => event.id));
       const [state, tombstoneResult, ...chunkResults] = await db.batch<Record<string, unknown>>([
-        db.prepare("SELECT chunk_count FROM user_sync_state WHERE user_id = ?1").bind(user.id),
+        db.prepare("SELECT chunk_count FROM user_sync_state WHERE user_id = ?1").bind(userId),
         db.prepare(
           `SELECT id, client_updated_at FROM life_event
            WHERE user_id = ?1 AND id IN (SELECT value FROM json_each(?2)) AND deleted_at IS NOT NULL AND source = 'location'`,
-        ).bind(user.id, JSON.stringify([...pendingIds])),
+        ).bind(userId, JSON.stringify([...pendingIds])),
         ...groupsOf(buckets, ID_LOOKUP_SIZE).map((group) => db.prepare(
           `SELECT bucket, payload, updated_at FROM location_chunk WHERE user_id = ?1 AND bucket IN (${group.map((_, index) => `?${index + 2}`).join(", ")})`,
-        ).bind(user.id, ...group)),
+        ).bind(userId, ...group)),
       ]);
       tombstoneResult?.results.forEach((row) => tombstones.set(String(row.id), finiteNumber(row.client_updated_at) ?? 0));
       chunkCount = finiteNumber(state?.results[0]?.chunk_count) ?? 0;
@@ -1071,8 +1053,8 @@ lifeEventRoutes.post("/events/batch", async (c) => {
     const eventDeletionCount = recordStatementsPending ? eventDeletions.length : 0;
     const photoStatements = recordStatementsPending ? photoRuns(photoEvents) : [];
     if (recordStatementsPending) {
-      photoStatements.forEach((run) => addSequenced(run.length, (offset) => upsertStatement(db, user.id, run, offset)));
-      eventDeletions.forEach((deletion) => addSequenced(1, (offset) => deleteStatement(db, user.id, deletion, offset)));
+      photoStatements.forEach((run) => addSequenced(run.length, (offset) => upsertStatement(db, userId, run, offset)));
+      eventDeletions.forEach((deletion) => addSequenced(1, (offset) => deleteStatement(db, userId, deletion, offset)));
       if (eventDeletions.length) {
         // Only photo records own preview images. The cleanup job checks again
         // that the record is still deleted before removing anything from R2.
@@ -1085,35 +1067,35 @@ lifeEventRoutes.post("/events/batch", async (c) => {
           db.prepare(
             `INSERT INTO photo_cleanup(prefix) SELECT ?1 || '/' || id || '/' FROM (${deletedPhotos}) WHERE 1
              ON CONFLICT(prefix) DO UPDATE SET before_ms = NULL, start_after = NULL`,
-          ).bind(user.id, ids),
+          ).bind(userId, ids),
           db.prepare(
             `UPDATE user_sync_state SET preview_count = MAX(0, preview_count
                - (SELECT COUNT(*) FROM photo_preview WHERE user_id = ?1 AND event_id IN (${deletedPhotos})))
              WHERE user_id = ?1`,
-          ).bind(user.id, ids),
-          db.prepare(`DELETE FROM photo_preview WHERE user_id = ?1 AND event_id IN (${deletedPhotos})`).bind(user.id, ids),
+          ).bind(userId, ids),
+          db.prepare(`DELETE FROM photo_preview WHERE user_id = ?1 AND event_id IN (${deletedPhotos})`).bind(userId, ids),
         );
       }
     }
     for (const plan of plans) {
-      addSequenced(1, (offset) => chunkWriteStatement(db, user.id, plan.bucket, plan.payload, plan.count, plan.readVersion, offset));
+      addSequenced(1, (offset) => chunkWriteStatement(db, userId, plan.bucket, plan.payload, plan.count, plan.readVersion, offset));
       planSequenceEnd.set(plan.bucket, sequenceRows);
-      plan.removed.forEach((removal) => addSequenced(1, (offset) => sampleTombstoneStatement(db, user.id, removal, offset)));
+      plan.removed.forEach((removal) => addSequenced(1, (offset) => sampleTombstoneStatement(db, userId, removal, offset)));
     }
     if (!sequenced.length) break;
 
     const indexStatements: D1PreparedStatement[] = [];
     for (const plan of plans) {
       const offset = sequenceRows - planSequenceEnd.get(plan.bucket)!;
-      if (plan.indexed.length) indexStatements.push(indexedSamplesStatement(db, user.id, plan.indexed, plan.bucket, offset, false));
+      if (plan.indexed.length) indexStatements.push(indexedSamplesStatement(db, userId, plan.indexed, plan.bucket, offset, false));
       for (const eventId of plan.indexed) {
         const revivedAt = revivedSamples.get(eventId);
         if (revivedAt !== undefined) {
-          indexStatements.push(clearRevivedSampleTombstoneStatement(db, user.id, eventId, revivedAt, plan.bucket, offset));
+          indexStatements.push(clearRevivedSampleTombstoneStatement(db, userId, eventId, revivedAt, plan.bucket, offset));
         }
       }
       if (plan.removed.length) {
-        indexStatements.push(indexedSamplesStatement(db, user.id, plan.removed.map((removal) => removal.id), plan.bucket, offset, true));
+        indexStatements.push(indexedSamplesStatement(db, userId, plan.removed.map((removal) => removal.id), plan.bucket, offset, true));
       }
     }
 
@@ -1121,7 +1103,7 @@ lifeEventRoutes.post("/events/batch", async (c) => {
     let remainingRows = sequenceRows;
     try {
       results = await db.batch<Record<string, unknown>>([
-        advanceSequenceStatement(db, user.id, sequenceRows, newChunks),
+        advanceSequenceStatement(db, userId, sequenceRows, newChunks),
         ...sequenced.map(({ rows, build }) => {
           remainingRows -= rows;
           return build(remainingRows);
@@ -1132,11 +1114,11 @@ lifeEventRoutes.post("/events/batch", async (c) => {
         ...(writtenPhotos ? [db.prepare(
           `SELECT COUNT(*) AS count FROM life_event WHERE user_id = ?1
              AND updated_at > ${seqAt("?2")} AND updated_at <= ${seqAt("?3")}`,
-        ).bind(user.id, sequenceRows, sequenceRows - photoEvents.length)] : []),
+        ).bind(userId, sequenceRows, sequenceRows - photoEvents.length)] : []),
       ]);
     } catch (error) {
       if (error instanceof Error && error.message.includes("photo_event_limit")) {
-        return c.json({ error: { code: "photo_event_limit", message: "The account has reached its photo record limit" } }, 409);
+        throw new PhotoEventLimitError("The account has reached its photo record limit");
       }
       throw error;
     }
@@ -1160,17 +1142,101 @@ lifeEventRoutes.post("/events/batch", async (c) => {
   if (pendingUpserts.size || pendingRemovals.size) {
     // Concurrent writes to the same window kept winning. Everything is
     // idempotent, so the client sends the batch again.
-    return c.json({ error: { code: "write_conflict", message: "The records are being updated by another device. Try again." } }, 503);
+    throw new WriteConflictError("The records are being updated by another device. Try again.");
   }
 
-  return c.json({
-    data: {
-      accepted,
-      changed,
-      deleted,
-      ...(rejected.length ? { rejected } : {}),
-    },
-  });
+  return { accepted, changed, deleted };
+}
+
+export type PhotoLocationChange =
+  | { source: "manual" | "inferred"; latitude: number; longitude: number }
+  | { source: "removed" }
+  /** Back to the coordinate the photo was taken with. */
+  | { source: "exif" };
+
+/**
+ * Changes where a photo record is, as the apps' photo screen does: the first
+ * change keeps the coordinate the photo came with, and a restored photo is no
+ * longer placed from the location log. Everything is computed from the stored
+ * row in one statement, so a parallel upload of the record is not undone, and
+ * the edit is dated after the stored copy, so devices take it. Returns whether
+ * there was a record to change.
+ */
+export async function writePhotoLocation(db: D1Database, userId: string, photoId: string, change: PhotoLocationChange): Promise<boolean> {
+  const restore = change.source === "exif";
+  const point = "latitude" in change ? change : { latitude: null, longitude: null };
+  const [, update] = await db.batch([
+    advanceSequenceStatement(db, userId, 1, 0),
+    db.prepare(
+      `UPDATE life_event SET
+         latitude = ${restore ? "original_latitude" : "?4"},
+         longitude = ${restore ? "original_longitude" : "?5"},
+         original_latitude = COALESCE(original_latitude, latitude),
+         original_longitude = COALESCE(original_longitude, longitude),
+         location_source = ?3,
+         photo_location_auto_placement_disabled = ${restore ? 1 : 0},
+         updated_at = ${seqAt("0")},
+         client_updated_at = MAX(${DB_NOW_MS}, client_updated_at + 1)
+       WHERE user_id = ?1 AND id = ?2 AND source = 'photo' AND deleted_at IS NULL
+         ${restore ? "AND original_latitude IS NOT NULL AND original_longitude IS NOT NULL" : ""}`,
+    ).bind(userId, photoId, change.source, ...(restore ? [] : [point.latitude, point.longitude])),
+  ]);
+  return (update?.meta.changes ?? 0) > 0;
+}
+
+/** A stored location sample by id. */
+export async function readLocationSample(db: D1Database, userId: string, sampleId: string): Promise<TimelineEvent | undefined> {
+  const { results } = await db.prepare(
+    `SELECT payload FROM location_chunk
+     WHERE user_id = ?1 AND bucket IN (SELECT bucket FROM location_sample_index WHERE user_id = ?1 AND event_id = ?2)`,
+  ).bind(userId, sampleId).all<{ payload: string }>();
+  const sample = results.flatMap((row) => parseChunk(row.payload)).find((candidate) => candidate[0] === sampleId);
+  return sample && sampleEvent(sample);
+}
+
+// One malformed item must not block the rest of a device's upload queue: valid
+// items are applied and invalid ones are reported back so the client can stop
+// retrying them. Only a malformed request body is rejected as a whole.
+lifeEventRoutes.post("/events/batch", async (c) => {
+  const user = c.get("user");
+  const body = await c.req.json<{ events?: unknown; deletions?: unknown }>().catch(() => null);
+  const rawEvents = body?.events ?? [];
+  const rawDeletions = body?.deletions ?? [];
+  if (!isObject(body) || !Array.isArray(rawEvents) || !Array.isArray(rawDeletions)
+    || rawEvents.length + rawDeletions.length === 0 || rawEvents.length + rawDeletions.length > MAX_BATCH_ITEMS) {
+    return c.json({ error: { code: "invalid_batch", message: `events and deletions must contain 1-${MAX_BATCH_ITEMS} items in total` } }, 400);
+  }
+
+  const now = Date.now();
+  const rejected: BatchRejection[] = [];
+  const events: TimelineEvent[] = [];
+  const eventIndexes = new Map<TimelineEvent, number>();
+  for (const [index, value] of rawEvents.entries()) {
+    const parsed = isObject(value) ? normalizeEvent(value, now) : { error: "must be an object" };
+    if (parsed.data) {
+      events.push(parsed.data);
+      eventIndexes.set(parsed.data, index);
+    } else rejected.push({ kind: "event", index, id: rejectedId(value), message: parsed.error ?? "invalid" });
+  }
+  const deletions: EventDeletion[] = [];
+  for (const [index, value] of rawDeletions.entries()) {
+    const parsed = isObject(value) ? normalizeDeletion(value, now) : { error: "must be an object" };
+    if (parsed.data) deletions.push(parsed.data);
+    else rejected.push({ kind: "deletion", index, id: rejectedId(value), message: parsed.error ?? "invalid" });
+  }
+
+  let written;
+  try {
+    written = await writeEvents(c.env.DB, user.id, events, deletions, (event, message) => {
+      rejected.push({ kind: "event", index: eventIndexes.get(event) ?? -1, id: event.id, message });
+    });
+  } catch (error) {
+    if (error instanceof PhotoEventLimitError) return c.json({ error: { code: "photo_event_limit", message: error.message } }, 409);
+    if (error instanceof WriteConflictError) return c.json({ error: { code: "write_conflict", message: error.message } }, 503);
+    throw error;
+  }
+
+  return c.json({ data: { ...written, ...(rejected.length ? { rejected } : {}) } });
 });
 
 // Deleting everything removes the rows themselves. Other devices keep their

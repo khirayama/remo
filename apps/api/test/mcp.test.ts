@@ -112,7 +112,7 @@ const uploadable = <T extends { startedAt: string; updatedAt: string }>(events: 
 const fixtureEvents = uploadable(fixture20261001.events);
 
 const READ_TOOLS = ["get_location_samples", "get_photo_images", "get_timeline", "get_video_frames", "list_corrections", "list_photos", "list_places", "list_stays", "suggest_corrections"];
-const WRITE_TOOLS = ["add_place_anchor", "delete_correction", "delete_place", "exclude_location_samples", "join_stays", "mark_not_stay", "merge_places", "remove_place_anchor", "save_place"];
+const WRITE_TOOLS = ["add_place_anchor", "delete_correction", "delete_location_sample", "delete_photo_record", "delete_place", "exclude_location_samples", "join_stays", "mark_not_stay", "merge_places", "remove_photo_location", "remove_place_anchor", "restore_photo_location", "save_place", "set_photo_location"];
 
 describe("local time helpers", () => {
   it("finds local midnight, including across a DST change", () => {
@@ -186,7 +186,7 @@ describe("MCP endpoint", () => {
     const tools = (await mcp(writer.token, "tools/list")).body.result.tools as Array<{ name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }>;
     expect(tools.map((tool) => tool.name).sort()).toEqual([...READ_TOOLS, ...WRITE_TOOLS].sort());
     expect(tools.filter((tool) => tool.annotations?.destructiveHint).map((tool) => tool.name).sort())
-      .toEqual(["delete_correction", "delete_place", "merge_places", "remove_place_anchor"]);
+      .toEqual(["delete_correction", "delete_location_sample", "delete_photo_record", "delete_place", "merge_places", "remove_place_anchor"]);
   });
 
   it("returns the day's timeline the app shows, with named places", async () => {
@@ -283,7 +283,7 @@ describe("MCP photos", () => {
     const records = fixtureEvents.filter((event) => event.source === "photo").sort((first, second) => first.startedAt - second.startedAt);
     expect(data.photos.map((photo: any) => photo.photoId)).toEqual(records.map((event) => event.id));
     expect(data.photos[0]).toEqual({
-      photoId, at: "2026-10-01T06:50:00+09:00", mediaType: "photo", count: 2, latitude: 35.6812, longitude: 139.7671, imageCount: uploaded.size,
+      photoId, at: "2026-10-01T06:50:00+09:00", mediaType: "photo", count: 2, latitude: 35.6812, longitude: 139.7671, locationSource: "exif", imageCount: uploaded.size,
     });
     expect(data.nextOffset).toBeUndefined();
 
@@ -630,5 +630,122 @@ describe("MCP corrections and places", () => {
     await callTool(token, "delete_place", { placeId: homeId });
     expect((await callTool(token, "list_places")).data.places).toEqual([]);
     expect(stays((await callTool(token, "get_timeline", { date: "2026-10-11", timeZone: "Asia/Tokyo" })).data).every((stay: any) => stay.place === null)).toBe(true);
+  });
+});
+
+describe("MCP record edits", () => {
+  const timeZone = "Asia/Tokyo";
+  const at = Date.parse("2026-10-11T13:00:00+09:00");
+  const photo = { id: "photo-1", startedAt: at, latitude: 35, longitude: 139, source: "photo", mediaType: "photo", photoCount: 2, updatedAt: at };
+  const fix = (id: string, minutes: number, latitude: number) =>
+    ({ id, startedAt: at + minutes * 60_000, latitude, longitude: 139.7, source: "location", updatedAt: at });
+
+  const writer = async () => {
+    const context = setup();
+    const user = context.as("user-1");
+    const { token } = await user.issueToken("Claude", "write");
+    const head = async () => (await user.json("/events", "GET")).body.meta.cursor as string;
+    const since = async (cursor: string) => (await user.json(`/events?cursor=${encodeURIComponent(cursor)}`, "GET")).body;
+    return { ...context, user, head, since, call: (name: string, args: Record<string, unknown>) => context.callTool(token, name, { timeZone, ...args }) };
+  };
+
+  it("tells a client with a read token how the user can allow editing", async () => {
+    const { as, mcp } = setup();
+    const user = as("user-1");
+    const initialize = async (scope: "read" | "write") => (await mcp((await user.issueToken("x", scope)).token, "initialize", {
+      protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" },
+    })).body.result.instructions as string;
+    expect(await initialize("read")).toContain("記録の編集を許可");
+    expect(await initialize("write")).not.toContain("read-only");
+    expect(await initialize("write")).toContain("save_place");
+  });
+
+  it("changes a photo's location, keeps its own one and restores it", async () => {
+    const { user, call, head, since } = await writer();
+    // The device clock runs ahead: the edit still has to win on that device.
+    const updatedAt = Date.now() + 60_000;
+    await user.upload([{ ...photo, updatedAt }]);
+    const cursor = await head();
+
+    const moved = await call("set_photo_location", { photoId: "photo-1", latitude: 35.5, longitude: 139.5 });
+    expect(moved.data.photo).toMatchObject({ latitude: 35.5, longitude: 139.5, locationSource: "manual", originalLatitude: 35, originalLongitude: 139, count: 2 });
+    const [synced] = (await since(cursor)).data;
+    expect(synced).toMatchObject({ id: "photo-1", latitude: 35.5, locationSource: "manual", originalLatitude: 35, photoLocationAutoPlacementDisabled: false, photoCount: 2 });
+    expect(synced.updatedAt).toBeGreaterThan(updatedAt);
+
+    // A second change keeps the first coordinate, not the one in between.
+    await call("set_photo_location", { photoId: "photo-1", latitude: 36, longitude: 140 });
+    const removed = await call("remove_photo_location", { photoId: "photo-1" });
+    expect(removed.data.photo).toMatchObject({ latitude: null, longitude: null, locationSource: "removed", originalLatitude: 35 });
+    const restored = await call("restore_photo_location", { photoId: "photo-1" });
+    expect(restored.data.photo).toMatchObject({ latitude: 35, longitude: 139, locationSource: "exif" });
+    // As in the apps, a restored photo is not placed from the location log again.
+    expect((await since(cursor)).data[0].photoLocationAutoPlacementDisabled).toBe(true);
+  });
+
+  it("takes a photo's location from the location log, without excluded fixes", async () => {
+    const { user, call } = await writer();
+    await user.upload([{ ...photo, latitude: null, longitude: null }, { ...photo, id: "alone", startedAt: at + 5 * 3_600_000 }]);
+    expect((await call("set_photo_location", { photoId: "photo-1" })).isError).toBe(true);
+    await user.upload([fix("before", -2, 35.6), fix("after", 2, 35.602), fix("later", 10, 35.7)]);
+    const placed = await call("set_photo_location", { photoId: "photo-1" });
+    expect(placed.data.photo).toMatchObject({ latitude: 35.601, longitude: 139.7, locationSource: "inferred" });
+    // It came without a location, so there is none to go back to.
+    expect((await call("restore_photo_location", { photoId: "photo-1" })).isError).toBe(true);
+    expect((await call("set_photo_location", { photoId: "alone" })).isError).toBe(true);
+
+    await call("exclude_location_samples", { startedAt: "2026-10-11T13:02:00+09:00", endedAt: "2026-10-11T13:10:00+09:00" });
+    expect((await call("set_photo_location", { photoId: "photo-1" })).data.photo.latitude).toBe(35.6);
+  });
+
+  it("refuses incomplete locations and records it cannot find", async () => {
+    const { as, user, call } = await writer();
+    await user.upload([photo, fix("fix-1", 0, 35.6)]);
+    await as("user-2").upload([{ ...photo, id: "theirs" }, fix("their-fix", 0, 35.6)]);
+    expect((await call("set_photo_location", { photoId: "photo-1", latitude: 35 })).isError).toBe(true);
+    expect((await call("set_photo_location", { photoId: "photo-1", latitude: 0, longitude: 0 })).isError).toBe(true);
+    expect((await call("restore_photo_location", { photoId: "photo-1" })).isError).toBe(true);
+    for (const photoId of ["theirs", "fix-1", "nope"]) {
+      expect((await call("set_photo_location", { photoId, latitude: 1, longitude: 1 })).isError).toBe(true);
+      expect((await call("remove_photo_location", { photoId })).isError).toBe(true);
+      expect((await call("delete_photo_record", { photoId })).isError).toBe(true);
+    }
+    for (const sampleId of ["their-fix", "photo-1", "nope"]) expect((await call("delete_location_sample", { sampleId })).isError).toBe(true);
+    expect((await as("user-2").json("/events", "GET")).body.data).toHaveLength(2);
+    expect((await user.json("/events", "GET")).body.data).toHaveLength(2);
+  });
+
+  it("deletes a photo record with its previews on every device", async () => {
+    const { user, call, head, since, database } = await writer();
+    const updatedAt = Date.now() + 60_000;
+    await user.upload([{ ...photo, updatedAt }, { ...photo, id: "kept" }]);
+    await user.uploadImage("photo-1", new Uint8Array([0xff, 0xd8, 0xff, 1]));
+    const cursor = await head();
+    expect((await call("delete_photo_record", { photoId: "photo-1" })).data.deleted.photoId).toBe("photo-1");
+    const { deletions } = (await since(cursor)).meta;
+    expect(deletions).toEqual([{ id: "photo-1", deletedAt: expect.any(Number) }]);
+    // Not older than the copy on the device, which would then keep it.
+    expect(deletions[0].deletedAt).toBeGreaterThanOrEqual(updatedAt);
+    const photos = await call("list_photos", { from: "2026-10-11", to: "2026-10-11" });
+    expect(photos.data.photos.map((item: any) => item.photoId)).toEqual(["kept"]);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM photo_preview").get()).toEqual({ count: 0 });
+    expect(database.prepare("SELECT prefix FROM photo_cleanup").all()).toEqual([{ prefix: "user-1/photo-1/" }]);
+    expect((await call("delete_photo_record", { photoId: "photo-1" })).isError).toBe(true);
+  });
+
+  it("deletes one location fix on every device", async () => {
+    const { user, call, callTool, head, since } = await writer();
+    await user.upload([fix("fix-1", 0, 35.6), fix("fix-2", 1, 35.6)]);
+    const cursor = await head();
+    const window = { startedAt: "2026-10-11T12:59:00+09:00", endedAt: "2026-10-11T13:05:00+09:00" };
+    const samples = (await call("get_location_samples", window)).data.samples;
+    expect(samples.map((sample: any) => sample.sampleId)).toEqual(["fix-1", "fix-2"]);
+    const reader = await user.issueToken();
+    expect((await callTool(reader.token, "get_location_samples", { ...window, timeZone })).data.samples[0]).not.toHaveProperty("sampleId");
+
+    const deleted = await call("delete_location_sample", { sampleId: "fix-1" });
+    expect(deleted.data).toMatchObject({ deleted: { sampleId: "fix-1", at: "2026-10-11T13:00:00+09:00" }, days: [{ date: "2026-10-11", locationSamples: 1 }] });
+    expect((await since(cursor)).meta.deletedIds).toEqual(["fix-1"]);
+    expect((await call("delete_location_sample", { sampleId: "fix-1" })).isError).toBe(true);
   });
 });
