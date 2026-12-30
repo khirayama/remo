@@ -1,6 +1,6 @@
 # 外部 API（MCP）
 
-AI ツールから、クラウドにバックアップした記録を読み取り、補正と場所名を整えるための公開 API。MCP（Model Context Protocol）の Streamable HTTP を 1 つのエンドポイントで提供し、REST API は持たない。MCP は JSON-RPC over HTTP なので、MCP クライアント以外のスクリプトからも同じエンドポイントを呼べる。
+AI ツールから、クラウドにバックアップした記録を読み取り、アプリと同じように編集する（補正・場所名・写真の位置・記録の削除）ための公開 API。MCP（Model Context Protocol）の Streamable HTTP を 1 つのエンドポイントで提供し、REST API は持たない。MCP は JSON-RPC over HTTP なので、MCP クライアント以外のスクリプトからも同じエンドポイントを呼べる。
 
 ## エンドポイント
 
@@ -15,14 +15,14 @@ AI ツールから、クラウドにバックアップした記録を読み取�
 - `Authorization: Bearer <token>` だけを受け付ける。OAuth は提供しないため、Bearer token をヘッダーで渡せるクライアント（Claude Code、Cursor など）が対象で、OAuth 前提のリモートコネクタ（claude.ai のカスタムコネクタなど）は使えない。
 - トークンは `rm_` + 32 bytes の乱数の base64url（43 文字）。形式が違うトークンは D1 を読まずに `401`（`WWW-Authenticate: Bearer`）を返す。
 - 検証は `api_token` の主キー（`token_hash` = SHA-256 の小文字 hex）の読み取り 1 回で `user_id` を解決する。平文はどこにも保存せず、ログにも出さない。
-- 権限（`api_token.scope`）は `read`（バックアップ全体の読み取り）と `write`（読み取りに加えて、補正と場所の作成・変更・削除。記録そのものは変えない）。`0021` より前に発行したトークンは `read`。発行から180日で失効し、期限切れは認証で拒否され、一覧取得時と定期メンテナンスで削除される。それより早く失効させる場合はトークンを削除する。アカウント削除で `ON DELETE CASCADE` により消える。「すべての記録を削除」ではトークンは残る。パスワードリセットでは既存セッションを失効させるが、APIトークンは別credentialとして残るため、必要なら一覧から削除する。
+- 権限（`api_token.scope`）は `read`（バックアップ全体の読み取り）と `write`（読み取りに加えて、補正と場所の作成・変更・削除、写真の位置の変更、写真・位置の記録の 1 件ずつの削除）。発行済みのトークンの権限は変えられないので、`read` のトークンで編集したくなったら `write` で発行し直す。`0021` より前に発行したトークンは `read`。発行から180日で失効し、期限切れは認証で拒否され、一覧取得時と定期メンテナンスで削除される。それより早く失効させる場合はトークンを削除する。アカウント削除で `ON DELETE CASCADE` により消える。「すべての記録を削除」ではトークンは残る。パスワードリセットでは既存セッションを失効させるが、APIトークンは別credentialとして残るため、必要なら一覧から削除する。
 - トークンを確かめる前に、接続元 IP ごとに専用の `MCP_AUTH_RATE_LIMITER`（60 秒 3,000 回、キー `mcp-auth:<IP>`）で制限する。NAT の内側で IP を共有するクライアントが、書き込み用の `API_RATE_LIMITER` を使い切らないよう名前空間を分けている。
 - 認証後のリクエストはユーザーごとに `API_RATE_LIMITER`（60 秒 600 回、キー `mcp:<userId>`）で制限する。
 
 ## トークンの発行と失効
 
 - Web / Android / iOS の設定 →「バックアップ」→「AI ツールとの接続（MCP）」から開く（ログイン中のみ。Web と Android はダイアログ、iOS はシート）。
-- 発行・一覧・削除は `/api/v1/api-tokens`（`GET` / `POST {name, scope}` / `DELETE /:id`）。`scope` は `read`（既定）か `write`。一覧は各トークンの `scope` を返す。書き込みできるトークンは、発行のときに「場所と補正の編集を許可」をオンにすると作れる（Web・Android・iOS 共通。既定はオフ）。一覧には「編集可」と表示する。セッション（Cookie またはネイティブの Bearer セッション）で認証し、API トークン自身ではトークンを管理できない。
+- 発行・一覧・削除は `/api/v1/api-tokens`（`GET` / `POST {name, scope}` / `DELETE /:id`）。`scope` は `read`（既定）か `write`。一覧は各トークンの `scope` を返す。書き込みできるトークンは、発行のときに「記録の編集を許可」をオンにすると作れる（Web・Android・iOS 共通。既定はオフ）。一覧には「編集可」と表示する。セッション（Cookie またはネイティブの Bearer セッション）で認証し、API トークン自身ではトークンを管理できない。
 - 名前は任意で、前後の空白を除いて 50 文字以内。1 ユーザー 20 個まで（期限切れを除く。超えると `409 token_limit`）。上限の確認と挿入は 1 文で行い、同時発行でも超えない。一覧の `expiresAt` は Unix ミリ秒。
 - 平文は発行時の応答で 1 回だけ返す。画面は平文・接続先 URL・AI ツールの設定例（Claude Code / Codex / Cursor / VS Code / Gemini CLI。Web `mcp-clients.ts` / Android `McpClientExamples.kt` / iOS `McpClientExamples.swift`）をコピーできる形で表示し、閉じると再表示できない。
 - 表示する接続先は、Web が `apiOrigin` + `/api/mcp`、Android / iOS がビルドの API の URL + `/api/mcp`（Android の Debug ビルドはエミュレーター用の `10.0.2.2` を `localhost` に置き換える）。
@@ -94,7 +94,7 @@ curl -sS <endpoint> \
 
 ## ツール
 
-読み取りのツールはすべてのトークンで使え（`readOnlyHint`）、書き込みのツールは `write` のトークンにだけ `tools/list` で見える。補正と場所の規則は [corrections.md](./CORRECTIONS.md)。
+読み取りのツールはすべてのトークンで使え（`readOnlyHint`）、書き込みのツールは `write` のトークンにだけ `tools/list` で見える（`read` のトークンには、編集には `write` のトークンが要ることを `instructions` で伝える）。補正と場所の規則は [corrections.md](./CORRECTIONS.md)。
 
 | tool | 内容 |
 |---|---|
@@ -103,8 +103,8 @@ curl -sS <endpoint> \
 | `list_places` | 名前を付けた場所（削除済みを除く）。最初の基準点と半径、追加の基準点（`index` 付き）。 |
 | `list_corrections` | 期間（最大 31 日）に掛かる補正。`createdBy` は `app` か `ai`。 |
 | `suggest_corrections` | 期間（最大 31 日）の補正の候補。日ごとに `exclude`（飛んだ測位）・`join_stay`（同じ場所の滞在が 45 分以内に続く、または 250m 以内）・`not_stay`（5m/s 以上の移動に挟まれた 15 分以下の名前のない滞在）、期間全体で `name_place`（名前のない場所で 3 回以上か合計 3 時間以上）・`add_place_anchor`（名前付きの場所から 300m 以内だが範囲外で 2 回以上）。 |
-| `get_location_samples` | 1 つの現地の日の中で最大 3 時間の生の測位（時刻・座標・精度、除外されたか、滞在の中か、線に描く座標が違えばその座標）。 |
-| `list_photos` | 期間（最大 31 日）の写真・動画の記録を時刻順に返す。`photoId`・時刻・種別・枚数（`count`）・座標（不明なら `null`）・バックアップ済みの縮小画像の数（`imageCount`）、動画ならコマの数（`frameCount`）。1 回 200 件までで、続きは `nextOffset` を `offset` に渡す。 |
+| `get_location_samples` | 1 つの現地の日の中で最大 3 時間の生の測位（時刻・座標・精度、除外されたか、滞在の中か、線に描く座標が違えばその座標）。`write` のトークンには `sampleId` も返す。 |
+| `list_photos` | 期間（最大 31 日）の写真・動画の記録を時刻順に返す。`photoId`・時刻・種別・枚数（`count`）・座標（不明なら `null`）・位置の由来（`locationSource`、変更済みなら元の座標も）・バックアップ済みの縮小画像の数（`imageCount`）、動画ならコマの数（`frameCount`）。1 回 200 件までで、続きは `nextOffset` を `offset` に渡す。 |
 | `get_photo_images` | 1 つの写真記録（`photoId`）の縮小画像を MCP の image（JPEG、base64）で返す。1 回 4 枚までで、続きは `nextOffset` を `offset` に渡す。 |
 | `get_video_frames` | 1 つの動画記録（`photoId`）のコマを、動画ごと・時刻順に image で返す。`frames` は画像と同じ順で、どの動画か（`video`、`get_photo_images` の順）と動画の中の位置（`atSeconds`）。1 回 4 枚まで。 |
 | `exclude_location_samples`（write） | 範囲（最大 24 時間）の測位を除外する補正を作る。 |
@@ -115,14 +115,20 @@ curl -sS <endpoint> \
 | `add_place_anchor` / `remove_place_anchor`（write） | 基準点を足す・外す（最大 20）。 |
 | `merge_places`（write） | 元の場所の全基準点を統合先へ移し、元の場所を削除する（`mergedInto`）。 |
 | `delete_place`（write） | 場所を削除する。 |
+| `set_photo_location`（write） | 写真・動画の記録（`photoId`）の位置を変える。座標を渡せば `manual`、省けばアプリの候補と同じく前後 15 分以内の位置ログから求めて `inferred`。 |
+| `restore_photo_location` / `remove_photo_location`（write） | 撮影時の位置に戻す・位置なしにする。 |
+| `delete_photo_record`（write） | 写真・動画の記録を 1 件、縮小画像ごと削除する。元に戻せない。 |
+| `delete_location_sample`（write） | 位置の記録（`sampleId`）を 1 件削除し、その日の Timeline を返す。元に戻せない。飛んだ測位には、取り消せる `exclude_location_samples` を使う。 |
 
 - 滞在・移動は Web の Timeline と同じ `buildTimelineSnapshot`（`apps/web/src/timeline-map.ts`）に、その日の補正と場所を渡して求める。API は `@remo/timeline-map` という別名で読み込み（`vite.config.mts` と `vitest.config.ts` の `alias`）、型は `apps/api/src/types/timeline-map.d.ts` の宣言で検査する（Web のソースは DOM 前提・`noUncheckedIndexedAccess` なしのため）。`timeline-map.ts` は `day.ts` と型以外を import しない。返す形を変えたときは宣言も揃える。
 - 1 日は `timeZone` の現地 0 時から翌日 0 時まで（DST を考慮）。返す時刻は現地時刻のオフセット付き ISO 8601（秒単位）。書き込みのツールの時刻もオフセット付き ISO 8601 で受け取る。日付・タイムゾーン・時刻は入力検証で拒否する。
 - 場所は、滞在の座標がどれかの基準点の半径に入る場所のうち最も近い基準点の場所（アプリの表示と同じ）。
 - 補正の書き込みは `source: "mcp"` で保存し、応答に影響した日の Timeline を含める。アプリは補正を同期し、「この日の補正」に「AI」と表示して取り消せる。場所の書き込みは端末の時計より新しい `updatedAt` で保存する（端末の時計が進んでいても上書きされる）。
+- 写真の位置の変更は、最初の座標を `original_latitude` / `original_longitude` に残し、保存済みの `client_updated_at` より新しい時刻で書く。1 つの SQL 文で保存済みの行から求めるので、同時に届いたアップロード（枚数の変更など）を戻さない。記録の削除はアプリの削除と同じ経路（`writeEvents`）で墓標を残す。どちらも次の同期で各端末に届く。
+- アプリにあって MCP にない操作: 全記録の削除、アカウントとトークンの管理、JSON のインポート・エクスポート、テーマ・言語や位置の記録のオン・オフなど端末の設定。
 - 読むのはクラウドのバックアップだけ。未ログインで端末に残っている記録と、元の写真・動画は返さない（クラウドにない）。バックアップした低解像度の動画も返さない（MCP に動画を返す形式がない）。
 - 写真は、アプリがバックアップした縮小画像（長辺 640px 以下・160 KB 以下の JPEG、動画は最初の 1 コマ）を返す。動画の途中は `get_video_frames` のコマで見る（[video-backup.md](./VIDEO-BACKUP.md)）。1 つの記録に複数枚あるとき、画像の並びは撮影順ではなく、1 枚ごとの時刻は分からない。1 回 4 枚までなのは、base64 にしても、応答を 1 MB 程度に制限するクライアントで受け取れるようにするため。写真を見るのに `write` は要らず、発行済みの `read` のトークンでも見られる。
-- initialize の `instructions` で、Remo が利用者の位置・写真の記録であること（日本語の言い回しを含む）、相対日付と IANA タイムゾーンをクライアント側で解決すること、座標が個人の位置情報であることを伝える。`write` のトークンには、補正は記録を変えず取り消せること、候補を確かめてから適用し、大きな変更や場所の統合・削除の前には利用者に確認することも伝える。
+- initialize の `instructions` で、Remo が利用者の位置・写真の記録であること（日本語の言い回しを含む）、相対日付と IANA タイムゾーンをクライアント側で解決すること、座標が個人の位置情報であることを伝える。`write` のトークンには、補正は記録を変えず取り消せること、候補を確かめてから適用し、大きな変更や場所の統合・削除、記録の削除の前には利用者に確認することも伝える。
 
 ## 1 リクエストあたりの D1 操作
 
