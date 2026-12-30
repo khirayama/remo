@@ -39,6 +39,9 @@ targets:
         NSMotionUsageDescription: 静止しているかどうかを判定し、位置情報の記録間隔を広げてバッテリー消費を抑えるために使用します。
         NSPhotoLibraryUsageDescription: 写真ライブラリを読み込み、撮影日時と位置からタイムラインを作ります。ログイン中は縮小した写真と動画の静止画をバックアップし、設定でオンにした場合は動画も低解像度（先頭60秒まで・音声つき）でバックアップします。
         NSHealthShareUsageDescription: ヘルスケアの睡眠を読み取り、起床した日のタイムラインに表示します。睡眠はタイムライン表示のために読み取り、ログイン中はクラウドにバックアップします。
+        # The app never writes to Health, but App Store Connect rejects a build
+        # with the HealthKit entitlement and no text for it.
+        NSHealthUpdateUsageDescription: ヘルスケアへの書き込みは行いません。睡眠の読み取りだけに使用します。
         BGTaskSchedulerPermittedIdentifiers:
           - com.remo.timeline.backup-refresh
           - com.remo.timeline.video-backup

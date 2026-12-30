@@ -39,6 +39,8 @@
 	</dict>
 	<key>NSHealthShareUsageDescription</key>
 	<string>ヘルスケアの睡眠を読み取り、起床した日のタイムラインに表示します。睡眠はタイムライン表示のために読み取り、ログイン中はクラウドにバックアップします。</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>ヘルスケアへの書き込みは行いません。睡眠の読み取りだけに使用します。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>アプリを閉じている間も現在地を記録し、1日の移動と滞在を地図のタイムラインにまとめるために使用します。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
