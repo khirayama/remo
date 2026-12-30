@@ -51,7 +51,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
-        applicationId = providers.gradleProperty("applicationId").orElse("com.remo.app").get()
+        applicationId = providers.gradleProperty("applicationId").orElse("com.remo.timeline").get()
         minSdk = 24
         targetSdk = 36
         // Each store upload needs a higher code: pass -PversionCode=<n> (and

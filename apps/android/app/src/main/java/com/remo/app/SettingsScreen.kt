@@ -264,7 +264,7 @@ internal fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                         onClick = { toggleVideoClips() },
                     )
                     GroupDivider()
-                    ActionRow(Icons.Outlined.Key, tr("AIツールとの接続（MCP）"), subtitle = tr("バックアップした滞在・移動・写真をAIツールから読み取れるようにします"), trailing = { Chevron() }, onClick = actions.onApiTokens)
+                    ActionRow(Icons.Outlined.Key, tr("AIツールとの接続（MCP）"), subtitle = tr("バックアップした滞在・移動・写真をAIツールから読み取り、編集できるようにします"), trailing = { Chevron() }, onClick = actions.onApiTokens)
                 }
             }
             if (state.user != null) item {

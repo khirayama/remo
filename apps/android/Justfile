@@ -5,14 +5,14 @@ bundle := "app/build/outputs/bundle/release/app-release.aab"
 mapping := "app/build/outputs/mapping/release/mapping.txt"
 
 run: build && _launch
-    adb install -r {{ apk }} || { adb uninstall com.remo.app || true; adb install {{ apk }}; }
+    adb install -r {{ apk }} || { adb uninstall com.remo.timeline || true; adb install {{ apk }}; }
 
 run-clean: build && _launch
-    adb uninstall com.remo.app || true
+    adb uninstall com.remo.timeline || true
     adb install {{ apk }}
 
 _launch:
-    adb shell monkey -p com.remo.app -c android.intent.category.LAUNCHER 1
+    adb shell monkey -p com.remo.timeline -c android.intent.category.LAUNCHER 1
 
 lint:
     ./gradlew lintDebug
@@ -44,6 +44,18 @@ bundle version build api_base_url='https://remo-api.just-do-it-my-life.workers.d
     ./gradlew bundleRelease -PapiBaseUrl="{{ api_base_url }}" -PversionName="{{ version }}" -PversionCode="{{ build }}"
     test -f {{ bundle }}
 
+# Signed Play bundle: the upload key lives outside the repo at ~/.remo/android,
+# and its password is read from the login Keychain (service com.remo.android.upload-key).
+signed-bundle version build api_base_url='https://remo-api.just-do-it-my-life.workers.dev':
+    #!/usr/bin/env zsh
+    set -eu
+    export REMO_RELEASE_STORE_FILE="$HOME/.remo/android/upload-keystore.p12"
+    export REMO_RELEASE_KEY_ALIAS=upload
+    export REMO_RELEASE_STORE_PASSWORD="$(security find-generic-password -s com.remo.android.upload-key -a upload -w)"
+    export REMO_RELEASE_KEY_PASSWORD="$REMO_RELEASE_STORE_PASSWORD"
+    ./gradlew bundleRelease -PapiBaseUrl="{{ api_base_url }}" -PversionName="{{ version }}" -PversionCode="{{ build }}"
+    test -f {{ bundle }}
+
 # `alpha` is Play Console's default closed testing track. Pass status=draft
 # while the app has never passed a Play review: the API refuses `completed`.
 
@@ -51,7 +63,7 @@ bundle version build api_base_url='https://remo-api.just-do-it-my-life.workers.d
 upload track=env('REMO_PLAY_TRACK', 'alpha') status=env('REMO_PLAY_RELEASE_STATUS', 'completed'): preflight
     node scripts/play-upload.mjs \
       --credentials "$REMO_PLAY_SERVICE_ACCOUNT_JSON" \
-      --package com.remo.app \
+      --package com.remo.timeline \
       --bundle {{ bundle }} \
       --mapping {{ mapping }} \
       --track "{{ track }}" \

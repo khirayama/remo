@@ -2,7 +2,7 @@
 // Uploads an Android App Bundle to a Google Play test track through the
 // Google Play Developer API, with a service account key. No dependencies.
 //
-//   node scripts/play-upload.mjs --credentials key.json --package com.remo.app \
+//   node scripts/play-upload.mjs --credentials key.json --package com.remo.timeline \
 //     --bundle app-release.aab [--mapping mapping.txt] [--track alpha] \
 //     [--status completed] [--release-name 0.2.0] [--changes-not-sent-for-review]
 //
