@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
 ### 追加
 
 - **メールアドレスとパスワードの変更（Web・Android・iOS）:** 設定の「アカウント」から、今のパスワードを確認して変更する。メールアドレスは新しいアドレスに届くリンクを開くと変わる。パスワードを変えると他の端末はログアウトされる。
@@ -62,7 +64,7 @@
 ### デプロイ時の注意
 
 - 手順は [docs/RELEASE.md](docs/RELEASE.md) の「端末の時計の補正（0.2.0）」を参照。
-- D1 マイグレーション `0027_photo_cleanup_lock.sql`・`0028_video_media.sql` が増える（空の表を作るだけ）。`just deploy` が API の配信前に適用する。
+- D1 マイグレーション `0027_photo_cleanup_lock.sql`・`0028_video_media.sql`（空の表を作るだけ）と `0029_user_settings.sql`（列の追加のみ）が増える。`just deploy` が API の配信前に適用する。
 - 動画のコマと低解像度の動画を送る Android・iOS は、API を更新した後に配布する。ストアのデータの申告（Play のデータ セーフティ、App Store のプライバシー）に、動画の音声を加える。
 - Android の DB は v8、iOS の DB は v6 に上がる（列と表の追加のみ。アプリを前の版へ戻しても DB は下げられない）。
 
@@ -99,5 +101,6 @@
 - Android の DB は v7、iOS の DB は v5 に上がる（列の追加のみ）。
 - Web を先に、API を後にデプロイする（Web の Worker が `/api/*` を中継し、API は同一サイト（SameSite=Lax）の Cookie を前提とする）。
 
-[Unreleased]: https://github.com/khirayama/remo/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/khirayama/remo/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/khirayama/remo/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/khirayama/remo/releases/tag/v0.1.0
