@@ -42,6 +42,7 @@ final class StorageAndGroupingTests: XCTestCase {
         database.upsert([entry("a"), entry("b", 60), entry("p", 120, source: .photo)])
         database.delete(["a"])
         database.markSynced([entry("b", 60)])
+        database.flush()
 
         let reopened = LogDatabase(url: url, defaults: defaults())
         XCTAssertEqual(all(reopened).map(\.id), ["b", "p"])
