@@ -53,7 +53,7 @@ console.log(`Uploaded versionCode ${bundle.versionCode}`);
 if (args.mapping) {
   await call(
     "POST",
-    `${uploadApi}/${editPath}/deobfuscationFiles/${bundle.versionCode}/proguard?uploadType=media`,
+    `${uploadApi}/${editPath}/apks/${bundle.versionCode}/deobfuscationFiles/proguard?uploadType=media`,
     { body: await readFile(args.mapping), contentType: "application/octet-stream" },
   );
   console.log("Uploaded R8 mapping");
