@@ -53,22 +53,29 @@ Xcode 27でSimulator.appはDeviceHubに置き換わりました。DeviceHubは�
 ```bash
 just ios release 0.2.0 263541530   # 版（CFBundleShortVersionString）、ビルド番号（CFBundleVersion。同じ版でアップロードのたびに上げる）
 just ios upload                    # 直前の archive を出し直す
+just ios testflight                # アップロード済みのビルドの配布だけをやり直す
 ```
 
-`archive` が Release 構成を自動署名でアーカイブし（`build-release/Remo.xcarchive`）、`upload` が `ExportOptions.plist`（`app-store-connect`・`destination: upload`）で App Store Connect へ送ります。処理が終わると TestFlight にビルドが現れ、自動配信を有効にした内部テストグループに届きます。外部テスターへは App Store Connect でグループに追加し、ベータ版 App 審査を通します。HTTPS しか使わないため `ITSAppUsesNonExemptEncryption` を `false` にしてあり、ビルドごとの輸出コンプライアンスの質問は出ません。`project.yml` の `MARKETING_VERSION`・`CURRENT_PROJECT_VERSION` はローカルのビルド用で、配布ビルドではレシピの値で上書きします。
+`archive` が Release 構成を自動署名でアーカイブし（`build-release/Remo.xcarchive`）、配布用の署名で IPA を書き出して（`build-release/export/Remo.ipa`）、`verify` で証明書・プロファイル・HealthKit の権限を確かめます。`upload` が `ExportOptions.plist`（`app-store-connect`・`destination: upload`）で App Store Connect へ送り、`testflight`（`scripts/testflight.mjs`）が処理の完了を最大 90 分待ってからグループへ配ります。
+
+- 自動配信を有効にした内部テストグループには、何も設定しなくても届く。
+- ほかのグループには、`REMO_TESTFLIGHT_GROUPS` に名前を書くと追加する。外部グループを含むときは、ベータ版 App 審査へも提出する（初回だけ、App Store Connect の TestFlight →「テスト情報」の入力が必要。承認後にテスターへ届く）。
+
+HTTPS しか使わないため `ITSAppUsesNonExemptEncryption` を `false` にしてあり、ビルドごとの輸出コンプライアンスの質問は出ません。`project.yml` の `MARKETING_VERSION`・`CURRENT_PROJECT_VERSION` はローカルのビルド用で、配布ビルドではレシピの値で上書きします。
 
 ### 最初に一度だけ
 
 1. Apple Developer Program のチームで、App Store Connect にアプリ（バンドル ID `com.remo.timeline`）を作る。App ID の HealthKit などの機能は、自動署名（`-allowProvisioningUpdates`）が有効にする。
 2. TestFlight に内部テストグループを作り、自動配信を有効にする。
-3. 署名とアップロードの認証を用意する。App Store Connect の「ユーザとアクセス」→「統合」で Admin の API キー（.p8。自動署名が配布用の証明書とプロファイルを作るため）を発行して環境変数に設定するか、Xcode の設定の Accounts にチームの Apple アカウントを追加しておく（キーが無ければこちらを使う）。
+3. App Store Connect の「ユーザとアクセス」→「統合」で Admin の API キー（自動署名が配布用の証明書とプロファイルを作るため）を発行し、`.p8` を `~/.appstoreconnect/private_keys/` に置く。チームのキーなので、同じチームのほかのアプリと共用できる。
+4. `cp .env.example .env.local` で設定ファイルを作り、値を書く（Git の管理外。シェルの環境変数が優先）。
 
 | 変数 | 内容 |
 |---|---|
-| `REMO_IOS_TEAM_ID` | Apple Developer のチーム ID（必須） |
-| `REMO_ASC_KEY_ID` | App Store Connect API キーの ID |
-| `REMO_ASC_ISSUER_ID` | API キーの Issuer ID |
-| `REMO_ASC_KEY_PATH` | `AuthKey_<ID>.p8` のパス（リポジトリの外に置く） |
+| `REMO_ASC_KEY_ID` | App Store Connect API キーの ID（必須） |
+| `REMO_ASC_ISSUER_ID` | API キーの Issuer ID（必須） |
+| `REMO_TESTFLIGHT_GROUPS` | 配布先の TestFlight グループ名（カンマ区切り）。自動配信の内部グループだけなら省略 |
+| `REMO_ASC_KEY_PATH` | `.p8` のパス。省略時は `~/.appstoreconnect/private_keys/AuthKey_<ID>.p8` |
+| `REMO_IOS_TEAM_ID` | Apple Developer のチーム ID。省略時は `Justfile` の既定値 |
 
-API キーの 3 つは、すべて設定するか、すべて省略します。
-
+`just ios preflight` で、キー・アプリ・グループがそろっているかを確かめられます（何も変更しません）。
