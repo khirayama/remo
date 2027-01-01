@@ -6,21 +6,21 @@ Web・API・Android・iOS をそろえて出すときの手順。版ごとの注
 
 `just release` が検証から配布までを行う。iOS は TestFlight、Android は Google Play のクローズドテストに出る（App Store・Play の製品版への公開は、各コンソールで TestFlight・クローズドテストのビルドを昇格させる）。
 
-1. **版を上げる**: `CHANGELOG.md` の `[Unreleased]` を `[x.y.z] - YYYY-MM-DD` にし、末尾の比較リンクを足してコミットする。アプリの版番号は `just release` がこの見出しから取る（`apps/ios/project.yml` や Gradle を書き換える必要はない）。
+1. **版を上げる**: `CHANGELOG.md` の `[Unreleased]` を `[x.y.z] - YYYY-MM-DD` にし、末尾の比較リンクを足す。アプリの版番号は `just release` がこの見出しから取る（`apps/ios/project.yml` や Gradle を書き換える必要はない）。
 2. **バックアップ**（D1 の表を書き換えるマイグレーションがある版だけ）: `just api backup remo-db-backup-<日付>.sql`
 3. **配布**
    ```bash
    just release              # CHANGELOG.md の最新の版。just release 0.2.0 のように版を渡すこともできる
    ```
-   次の順に進み、どこかで失敗すればそこで止まる。
-   1. HEAD がコミット済みで、`v<版>` のタグがまだ無く、iOS・Android の配布用の認証（[apps/ios/README.md](../apps/ios/README.md#testflight-への配布)・[apps/android/README.md](../apps/android/README.md#google-play-のクローズドテストへの配布)）がそろっていることを確かめる。
+   作業ツリーの内容をそのまま出す。未コミットの変更があっても止まらず、含めて配布する（開始時に `with uncommitted changes` と表示する）。次の順に進み、どこかで失敗すればそこで止まる。
+   1. `v<版>` のタグがまだ無く、iOS・Android の配布用の認証（[apps/ios/README.md](../apps/ios/README.md#testflight-への配布)・[apps/android/README.md](../apps/android/README.md#google-play-のクローズドテストへの配布)）がそろっていることを確かめる。App Store Connect と Google Play には実際に接続し、アプリ・グループ・トラックの有無まで見る。
    2. `just check`（API・Web の型検査・テスト・ビルド、iOS・Android のテスト・ビルド）。
-   3. iOS のアーカイブと Android の App Bundle を作る。ビルド番号（iOS の `CFBundleVersion`・Android の `versionCode`）は UTC の日時から `YYDDDHHMM`（年・年内の通し日・時刻）で作る。署名やビルドの失敗は、本番に触れる前にここで分かる。
+   3. iOS の IPA と Android の App Bundle を配布用の署名で作り、署名を確かめる。ビルド番号（iOS の `CFBundleVersion`・Android の `versionCode`）は UTC の日時から `YYDDDHHMM`（年・年内の通し日・時刻）で作る。署名やビルドの失敗は、本番に触れる前にここで分かる。
    4. **Web → API の順にデプロイ**（`just deploy`。Web の Worker が `/api/*` を中継し、API は同一サイトの Cookie を前提とするため。API は未適用の D1 マイグレーションを当ててからデプロイする）。
-   5. iOS を App Store Connect へ、Android を Play のクローズドテストへアップロードする。アプリは新しいアプリが送るものを受け取れる API の後に出す。
-4. **途中で失敗したとき**: 失敗した段から先だけを個別に実行する。Web・API は `just web deploy`・`just api deploy`、アプリは直前のビルドを `just ios upload`・`just android upload` で出し直す。作り直すときは `just ios archive <版> <ビルド番号>`・`just android bundle <版> <ビルド番号>` で、ビルド番号は前回より大きくする（`just release` をやり直してもよい。ビルド番号は新しくなる）。
+   5. Android を Play のクローズドテストへ、iOS を App Store Connect へアップロードする。iOS は処理の完了を待って TestFlight のグループへ配るため、最後に行う。アプリは新しいアプリが送るものを受け取れる API の後に出す。
+4. **途中で失敗したとき**: 失敗した段から先だけを個別に実行する。Web・API は `just web deploy`・`just api deploy`、アプリは直前のビルドを `just ios upload`・`just android upload` で出し直す。iOS のアップロードは済んで配布だけが失敗したときは `just ios testflight`。作り直すときは `just ios archive <版> <ビルド番号>`・`just android bundle <版> <ビルド番号>` で、ビルド番号は前回より大きくする（`just release` をやり直してもよい。ビルド番号は新しくなる）。
 5. **確認**: 本番の Web にログインして記録が表示されること、TestFlight・Play のテスト版から入れた各アプリで「今すぐ同期」が成功することを確かめる。
-6. **タグ**: `git tag vx.y.z && git push origin vx.y.z`
+6. **タグ**: 未コミットの変更を含めて出したときは、先にその内容をコミットする。`git tag vx.y.z && git push origin vx.y.z`
 
 本番の地図タイルは環境変数 `REMO_MAP_TILE_URL`・`REMO_MAP_TILE_ATTRIBUTION` で渡す（`just web deploy` の `tiles=`・`attribution=` の既定値になる）。
 

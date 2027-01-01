@@ -58,15 +58,14 @@ deploy:
     just web deploy
     just api deploy
 
-# Releases the version of the newest CHANGELOG.md entry from a clean HEAD. The
-# apps are built before anything is deployed, so a signing or build error stops
-# the release while production is untouched. They are uploaded after the API,
-# which must already accept what the new apps send. The build number is the UTC
-# time as YYDDDHHMM (year, day of year, time): it rises with each release and
-# stays below Google Play's versionCode limit.
+# Releases the version of the newest CHANGELOG.md entry from the working tree,
+# uncommitted changes included. The apps are built before anything is deployed,
+# so a signing or build error stops the release while production is untouched.
+# They are uploaded after the API, which must already accept what the new apps
+# send. The build number is the UTC time as YYDDDHHMM (year, day of year, time):
+# it rises with each release and stays below Google Play's versionCode limit.
 
 # Checks, deploys web and API, and uploads iOS to TestFlight and Android to Play closed testing
-[confirm("Deploy web and API to production and upload the iOS and Android builds?")]
 release version='' build='':
     #!/usr/bin/env zsh
     set -euo pipefail
@@ -83,25 +82,27 @@ release version='' build='':
       echo "v$version is already tagged. Add a new CHANGELOG.md entry first." >&2
       exit 1
     fi
+    source=$(git rev-parse --short HEAD)
+    tag_hint="Tag it:"
     if [[ -n $(git status --porcelain) ]]; then
-      echo "Commit or stash your changes first: a release builds HEAD." >&2
-      exit 1
+      source+=" with uncommitted changes"
+      tag_hint="Commit what was released, then tag it:"
     fi
     build="{{ build }}"
     if [[ -z $build ]]; then
       build=$(date -u +%y%j%H%M)
     fi
 
-    echo "Releasing $version (build $build) from $(git rev-parse --short HEAD)"
+    echo "Releasing $version (build $build) from $source"
     just ios preflight
     just android preflight
     just check
     just ios archive "$version" "$build"
     just android bundle "$version" "$build"
     just deploy
-    just ios upload
     just android upload
-    echo "Released $version (build $build). Tag it: git tag v$version && git push origin v$version"
+    just ios upload
+    echo "Released $version (build $build). $tag_hint git tag v$version && git push origin v$version"
 
 # Summarizes how a JSON export was recorded (fixes, holes, capture diagnostics).
 [no-cd]
