@@ -57,22 +57,27 @@ just android release 0.2.0 263541530   # 版、versionCode（アップロード�
 just android upload                    # 直前の bundle を出し直す
 ```
 
-`bundle` が App Bundle（`app/build/outputs/bundle/release/app-release.aab`）を作り、`upload` が `scripts/play-upload.mjs` で Google Play Developer API へ送ります。R8 の mapping も一緒に送るため、Play Console のクラッシュは難読化を戻して表示されます。
+`bundle` がアップロード鍵で署名した App Bundle（`app/build/outputs/bundle/release/app-release.aab`）を作り、`verify` で署名を確かめ、`upload` が `scripts/play-upload.mjs` で Google Play Developer API へ送ります。R8 の mapping も一緒に送るため、Play Console のクラッシュは難読化を戻して表示されます。
 
 ### 最初に一度だけ
 
-1. Play Console でアプリ（`com.remo.timeline`）を作り、Play アプリ署名を使う。リリース署名の鍵（`releaseStoreFile`）がアップロード鍵になる。
-2. 最初の App Bundle だけは API で送れないため、`just android bundle <版> <versionCode>` で作った AAB を Play Console のクローズドテスト（Alpha）に手でアップロードし、テスターのリストを設定する。
-3. Google Cloud でサービスアカウントを作って JSON キーを発行し、Play Console の「ユーザーと権限」でそのアカウントを招待して、このアプリのリリース権限を与える。
-4. 環境変数を設定する。
+1. Play Console でアプリ（`com.remo.timeline`）を作り、Play アプリ署名を使う。
+2. アップロード鍵を `~/.remo/android/upload-keystore.p12`（別名 `upload`）に置き、パスワードをログインキーチェーンのサービス `com.remo.android.upload-key`・アカウント `upload` に入れる。鍵とパスワードは別の安全な場所にもバックアップする。
+3. `local.properties` に `mapsApiKey` を書く。
+4. 最初の App Bundle だけは API で送れないため、`just android bundle <版> <versionCode>` で作った AAB を Play Console のクローズドテスト（Alpha）に手でアップロードし、テスターのリストを設定する。
+5. Google Cloud で Google Play Android Developer API を有効にし、サービスアカウントの JSON キーを `~/.remo/android/play-service-account.json` に置く（`chmod 600`）。Play Console の「ユーザーと権限」でそのアカウントを招待し、このアプリをテスト用トラックにリリースする権限を与える。
+
+既定値を変えるときだけ、`cp .env.example .env.local` で設定ファイルを作って書きます（Git の管理外。シェルの環境変数が優先）。
 
 | 変数 | 内容 |
 |---|---|
-| `REMO_PLAY_SERVICE_ACCOUNT_JSON` | サービスアカウントの JSON キーのパス（必須。リポジトリの外に置く） |
+| `REMO_PLAY_SERVICE_ACCOUNT_JSON` | サービスアカウントの JSON キーのパス |
 | `REMO_PLAY_TRACK` | 送り先のトラック。省略時は `alpha`（クローズドテストの既定のトラック）。自分で作ったクローズドテストのトラックならその名前 |
-| `REMO_PLAY_RELEASE_STATUS` | 省略時は `completed`（テスターへすぐ配る）。アプリが一度も Play の審査を通っていない間は API が `completed` を受け付けないため `draft` にし、Play Console から公開する |
+| `REMO_PLAY_RELEASE_STATUS` | 省略時は `completed`（審査後にテスターへ配る）。アプリが一度も Play の審査を通っていない間は API が `completed` を受け付けないため `draft` にし、Play Console から公開する |
+| `REMO_RELEASE_STORE_FILE`・`REMO_RELEASE_KEY_ALIAS` | アップロード鍵のパスと別名 |
+| `REMO_RELEASE_STORE_PASSWORD`・`REMO_RELEASE_KEY_PASSWORD` | キーチェーンを使わないときのパスワード |
 
-署名（`REMO_RELEASE_*` か `local.properties`）と `mapsApiKey` も必要です。
+`just android preflight` で、鍵・`mapsApiKey`・Play への権限・トラックがそろっているかを確かめられます（何も公開しません）。
 
 ## 検証
 

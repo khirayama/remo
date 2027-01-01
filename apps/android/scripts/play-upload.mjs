@@ -6,6 +6,9 @@
 //     --bundle app-release.aab [--mapping mapping.txt] [--track alpha] \
 //     [--status completed] [--release-name 0.2.0] [--changes-not-sent-for-review]
 //
+// With --check, only confirms that the key can edit the app and that the track
+// exists. Nothing is uploaded or changed.
+//
 // `alpha` is Play Console's default closed testing track. The first bundle of an
 // app has to be uploaded in Play Console by hand; the API only adds to an app
 // that already has one.
@@ -16,6 +19,7 @@ import { parseArgs } from "node:util";
 
 const { values: args } = parseArgs({
   options: {
+    check: { type: "boolean", default: false },
     credentials: { type: "string" },
     package: { type: "string" },
     bundle: { type: "string" },
@@ -27,7 +31,7 @@ const { values: args } = parseArgs({
   },
 });
 
-for (const name of ["credentials", "package", "bundle"]) {
+for (const name of ["credentials", "package", ...(args.check ? [] : ["bundle"])]) {
   if (!args[name]) fail(`--${name} is required`);
 }
 if (!["completed", "draft"].includes(args.status)) {
@@ -42,6 +46,13 @@ const token = await accessToken(JSON.parse(await readFile(args.credentials, "utf
 
 const edit = await call("POST", `${api}/${app}/edits`);
 const editPath = `${app}/edits/${encodeURIComponent(edit.id)}`;
+
+if (args.check) {
+  await call("GET", `${api}/${editPath}/tracks/${encodeURIComponent(args.track)}`);
+  await call("DELETE", `${api}/${editPath}`);
+  console.log(`Google Play access to ${args.package} (${args.track} track) is ready`);
+  process.exit(0);
+}
 
 console.log(`Uploading ${args.bundle}`);
 const bundle = await call("POST", `${uploadApi}/${editPath}/bundles?uploadType=media`, {
